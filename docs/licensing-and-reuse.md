@@ -140,3 +140,62 @@ Beispiel:
 - Documentation generated: 2026-01-19
 - Concrete reference: `Coding/Mühlbauer Arbeit/artifact_excluding_raw_coverage/icse22_supplementary-main/LICENCSE.md`
 
+---
+
+## Konkreter Fall: Lesoil et al. / `input_sensitivity` (+ lokaler Snapshot `Lesoil Arbeit/`)
+
+### Welche Lizenz ist im Repository `input_sensitivity/` angegeben?
+In `Coding/input_sensitivity/LICENSE` steht (Observed):
+- **MIT License**
+- Copyright (c) 2023 Luc Lesoil
+
+Praktische Konsequenz (vereinfacht):
+- **Du darfst**: den Code/Notebooks/Repo-Inhalt grundsätzlich kopieren, verändern und weitergeben.
+- **Du musst**:
+  - Copyright- und Lizenztext (MIT) **beilegen**,
+  - keine Garantie erwarten (Disclaimer).
+
+Wichtiger Hinweis:
+- Die MIT-Lizenz ist eine **Software-Lizenz**. Ob *alle* im Repo enthaltenen Messdaten/Abbildungen ebenfalls unter denselben Bedingungen stehen, ist im Repo nur über diese Datei ableitbar. Für “sicheres Publizieren” ist es trotzdem sinnvoll, Daten als „Third-party data“ zu behandeln und Attribution + Lizenzhinweis sauber daneben zu dokumentieren (siehe Rezepte).
+
+### Subjekt-Systeme und Third-party Code innerhalb des lokalen Snapshots
+User-Note: `Coding/Lesoil Arbeit/` wurde lokal erstellt, u.a. durch Extrahieren von Dateien aus heruntergeladenen Docker-Containern (damit Inputs/Skripte/Outputs sichtbar sind). Dadurch enthält dieser Ordner:
+- Teile von Subjekt-Systemen (z.B. Node.js, poppler, lingeling),
+- sowie sehr viele OS-/Dependency-Komponenten aus Container-Dateisystemen (`usr/`, `etc/`, `var/`), jeweils mit eigenen Lizenzen.
+
+Beispiele für sichtbare Upstream-Lizenzen (Observed):
+- **lingeling**: `Coding/Lesoil Arbeit/Docker-Code/lingeling/lingeling/COPYING` → **MIT License**
+- **poppler**: `Coding/Lesoil Arbeit/Docker-Code/poppler/poppler/COPYING` → **GNU GPL v2**; zusätzlich `COPYING3` → **GNU GPL v3** (im Tree vorhanden; genaue Zuordnung zu Teilkomponenten im Projekt wird hier nicht aufgeschlüsselt)
+- **Node.js**: `Coding/Lesoil Arbeit/Docker-Code/nodeJS/node-15.14.0/LICENSE` → Node.js License (MIT-artig) + Liste vieler third-party Komponenten mit eigenen Lizenzen
+
+Konsequenz:
+- Wenn du nur **Messdaten** benutzt und **nicht redistribuierst**: primär Attribution/Zitation.
+- Wenn du **Code/Container-Extracts** oder komplette Source Trees redistribuierst (Repo/Anhang): du übernimmst ggf. **Copyleft-Pflichten** (z.B. GPL bei poppler) und musst third-party Lizenztexte korrekt beilegen.
+
+### Praktische Empfehlung für deine Bachelorarbeit (Lesoil-Kontext)
+Für ein sauberes, risikoarmes Setup ist meist sinnvoll:
+- **Repo/Abgabe möglichst ohne Container-Dateisystem-Extracts** (`Lesoil Arbeit/Docker-Code/**/usr/**`, etc.).
+- Stattdessen:
+  - Mess-CSVs (falls du sie wirklich mit abgeben willst) in einem klaren `data/external/...` Ordner,
+  - plus `README`/Attribution-Block (Quelle, Lizenz, Importdatum, Modifikationen).
+- Für “wie kam es zustande?”: Dokumentiere die Replikationsanleitung (DockerHub-Images, Notebook-Entry-Points) statt komplette Container-Snapshots zu veröffentlichen.
+
+### Rezept D: Du nutzt Lesoil-Daten lokal, aber veröffentlichst nur Links + Provenance
+Empfohlen, wenn du später auf GitHub veröffentlichst.
+- In deinem Repo:
+  - keine Mess-CSVs/Inputs aus `input_sensitivity/data/` oder `Lesoil Arbeit/Measurement Daten/`
+  - stattdessen Download-/Reproduktionsanleitung + Hash/Version/Importdatum
+- In der Thesis:
+  - Paper zitieren
+  - Lizenz nennen: MIT (Repo) + Hinweis auf Subjekt-System-Lizenzen (z.B. poppler GPL)
+
+### Open Questions (Lessoil-spezifisch)
+- Wenn du `Lesoil Arbeit/` (lokaler Snapshot) weitergeben willst: welche Teile davon sind “dein Material” (z.B. selbst extrahierte Outputs/CSVs) vs. third-party (Container-FS, Upstream Source Trees)?
+- Soll die Abgabe öffentlich sein (GitHub) oder nur intern? (ändert nicht die Lizenzpflichten, aber die praktische Risikobewertung)
+
+## Provenance (Lesoil-Teil)
+- `Coding/input_sensitivity/LICENSE` (MIT)
+- `Coding/Lesoil Arbeit/Docker-Code/lingeling/lingeling/COPYING` (MIT)
+- `Coding/Lesoil Arbeit/Docker-Code/poppler/poppler/COPYING` (GPL v2) und `COPYING3` (GPL v3)
+- `Coding/Lesoil Arbeit/Docker-Code/nodeJS/node-15.14.0/LICENSE` (Node.js + third-party notices)
+
