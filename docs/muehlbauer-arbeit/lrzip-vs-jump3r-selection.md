@@ -102,7 +102,22 @@ Für CP/Unsicherheitsmetriken brauchst du:
 **lrzip ist theoretisch möglich**, aber:
 - mit 191 Punkten pro Workload sind CP-Metriken empfindlicher gegenüber Split-Wahl.
 
-### 4.2 RQ2 (gezielte Workload-Änderungen)
+### 4.2 CP-spezifische Implikation (Betreuer-Ergebnisse + deine geplanten CP-Methoden)
+Du hast als internes Ergebnisdokument aus der Arbeit deines Betreuers notiert, dass Conformal Prediction (CP) stark von der **absoluten Datenmenge** abhängt und insbesondere die **Größe des Kalibrierungssets** zentral ist (siehe Obsidian-Notiz `Bachelorarbeit Obsidian/Inhaltliche Notizen/Wie viele Messungen braucht Conformal Prediction.md` im Kontext der Masterarbeit von Stefan Jahns).
+
+Wichtige Konsequenzen für deine Systemwahl – bezogen auf deinen Plan (CV+ + Localized CP):
+- **Absolute Stichprobengröße zählt**: Kleine Datensätze liefern oft **instabile empirische Coverage** und damit unzuverlässige Unsicherheitsvergleiche zwischen Workloads.
+- **Kalibrierungsgröße bleibt relevant**:
+  - Auch wenn du nicht CQR nutzt: CP-Verfahren brauchen ein „Signal“ aus genügend Beispielen, damit Intervalle stabil sind.
+  - Bei kleinen \(n\) dominieren Split-Varianz und Zufallseffekte (du müsstest das dann explizit über viele Seeds/Resampling abfedern).
+- **CV+** (geplant): Hilft oft gegenüber sehr kleinen, fixen Calib-Sets, weil es über mehrere Folds aggregiert – ist aber trotzdem von ausreichendem \(n\) abhängig.
+- **Localized CP** (geplant): Ist tendenziell **datenhungriger**, weil du Intervalle „lokal“/konditional stabil schätzen willst (z.B. Nachbarschaften/Regionen im Konfigurationsraum). Dafür ist ein großes \(n\) pro Workload besonders wertvoll.
+
+Einordnung auf Basis der Observed Datengrößen:
+- `jump3r`: **4196** Messpunkte pro Workload → sehr gute Basis für CV+ und vor allem für Localized-Auswertungen.
+- `lrzip`: **191** Messpunkte pro Workload → CP ist möglich, aber Localized-Auswertungen werden schnell instabil (kleine lokale Nachbarschaften, hohe Varianz).
+
+### 4.3 RQ2 (gezielte Workload-Änderungen)
 Dein Plan sagt: nützlich wären Workloads, die sich **metrisch oder strukturell granular** verändern lassen.
 
 **lrzip (starkes Plus für RQ2)**:
@@ -126,6 +141,7 @@ Begründung (praktisch + theoretisch, aus Observed Fakten):
 - **Stichprobengröße**: 4196 configs pro Workload (vs. 191 bei lrzip) → deutlich bessere Basis für CP-Kalibration und stabile Unsicherheitsmetriken.
 - **Sauberes Schema**: `jump3r/measurements.csv` ist minimal (`time,workload,config_id`) → weniger Preprocessing-Overhead und weniger Interpretationsrisiken.
 - **Komplettes Grid**: Keine fehlenden config×workload Kombinationen → Workload-Vergleiche sind einfach und fair.
+- **CP-Methoden-Fit (CV+ + Localized)**: Deine geplanten Verfahren profitieren stark von großem \(n\); das spricht klar für jump3r in Phase 1.
 
 **Wenn/ sobald RQ2 (Workload-Gradienten) später wichtig wird: nimm `lrzip` als sekundäres System (oder als RQ2-Fokus-System).**
 

@@ -50,6 +50,18 @@ Heuristik (praktisch):
 - \(n=50) ist machbar, aber immer noch begrenzt.
 - \(n=100) ist deutlich entspannter und erlaubt robustere Splits/CV-Varianten.
 
+#### Ergänzung aus der Masterarbeit deines Betreuers (FF1: Einfluss der Datenmenge)
+Aus `Bachelorarbeit Obsidian/Inhaltliche Notizen/Wie viele Messungen braucht Conformal Prediction.md` (Observed Zusammenfassung) und der Masterarbeitszusammenfassung (Stefan Jahns):
+- Entscheidend ist primär die **absolute Stichprobengröße** (nicht „relativ zum Konfigurationsraum“).
+- Sehr kleine Datensätze liefern oft **instabile empirische Coverage**.
+- Besonders wichtig ist die **Größe des Kalibrierungssets** (je kleiner, desto unzuverlässiger die Quantile/Intervalle).
+- Es gibt **keine feste Schwelle** „ab \(n=X) ist CP valide“, aber: zu kleine \(n) sind ein klarer Risikofaktor.
+
+Konsequenz für die Systemwahl in Lesoil:
+- `poppler` (16 configs/workload) ist aus CP-Sicht **hoch riskant** (Calib wird extrem klein).
+- `nodejs` (50 configs/workload) ist **machbar**, aber erwartbar split-/seed-sensitiv.
+- `lingeling` (100 configs/workload) ist am ehesten geeignet, **stabile** CP-Intervalle zu kalibrieren.
+
 ### 2.2 Für RQ2 (gezielte Workload-Änderungen)
 Wichtig ist, ob du Workloads **metrisch/strukturell** graduell variieren kannst – idealerweise ohne sehr domänenspezifische Toolchains.
 
@@ -105,6 +117,19 @@ Unterschiedliche Wege:
 
 **Schwächste Option**: **poppler**, weil \(n \approx 16\) pro Workload für CP in der Praxis sehr eng ist (kleine Calib/Test Sets).
 
+#### Einfluss deines geplanten CP-Setups: Localized + CV+
+Du planst laut deinem Vorgehen:
+- **Localized Conformal Prediction** (lokale/feature-stratifizierte Betrachtung)
+- **CV+ (CrossValidation+)** als robuste CP-Variante
+
+Konsequenzen für die Auswahl (Interpretation, aber stark durch Betreuer-Resultate gestützt):
+- **Localized CP reduziert die „effektive“ Datenmenge** pro Testpunkt/Region (du kalibrierst mit Nachbarschaften/Clustern/Weights statt dem ganzen Workload-Datensatz).
+  - Damit werden kleine \(n) noch problematischer: `poppler` wird praktisch kaum kalibrierbar; `nodejs` wird schnell wacklig; `lingeling` bleibt am ehesten tragfähig.
+- **CV+ stabilisiert** Intervalle gegenüber einem einzelnen Split, **ersetzt aber keine Datenmenge**:
+  - Bei sehr kleinem \(n) bleiben Fold-spezifische Calib-Sets winzig.
+  - Bei mittlerem \(n) (nodejs) ist CV+ hilfreich, aber die Varianz kann weiterhin groß sein.
+  - Bei \(n≈100) (lingeling) ist CV+ am sinnvollsten/robustesten.
+
 ### 4.2 RQ2 (gezielte Workload-Änderungen)
 **poppler**: sehr gut für „Workload-Gradienten“ aus existierenden Daten (z.B. PDFs nach `nbpages`, `pdfsize`, `nbimage` sortieren). Das ist eher „observational RQ2“ (du variierst entlang natürlicher Skalen), nicht zwingend synthetisch.
 
@@ -117,7 +142,7 @@ Unterschiedliche Wege:
 ## 5) Empfehlung (begründet) + Vorgehensvorschlag
 
 ### Empfehlung für deine Bachelorarbeit (ein System auswählen)
-**Wenn RQ1 (Unsicherheitsvergleich über Workloads) dein Hauptfokus ist: wähle `lingeling`.**
+**Wenn RQ1 (Unsicherheitsvergleich über Workloads) dein Hauptfokus ist – und du Localized + CV+ nutzen willst: wähle `lingeling`.**
 
 Begründung (Observed Fakten):
 - Beste Datenbasis pro Workload: **100 Konfigurationen**.
@@ -126,13 +151,13 @@ Begründung (Observed Fakten):
 Wichtige Bedingung:
 - Du brauchst einen klaren Umgang mit „Null-Workloads“ (Filter/Timeout-Handling), sonst drohen Artefakte.
 
-**Wenn RQ2 (kontrollierte Workload-Variation) wirklich zentral wird und du stark auf viele Workloads setzt: `nodejs` ist die Alternative.**
+**Wenn RQ2 (kontrollierte Workload-Variation) wirklich zentral wird und du stark auf viele Workloads setzt: `nodejs` ist die Alternative** (aber dann musst du Localized/CV+ gegen \(n≈50) pro Workload abwägen).
 
 Begründung:
 - Sehr viele Workloads (**1932**), Workload-Features vorhanden.
 - Parametrisches Workload-Design wirkt plausibel (Benchmark-Config-Strings), aber ist ohne Ausführung nicht vollständig verifizierbar.
 
-**`poppler` würde ich nur wählen, wenn du bewusst mit extrem kleinem Konfigurationsraum arbeiten willst** (z.B. Fokus auf Workload-Effekte bei quasi-fixem Config-Space). Für CP-basierte Unsicherheitsanalysen ist es aufgrund \(n=16\) pro Workload der riskanteste Kandidat.
+**`poppler` würde ich nur wählen, wenn du bewusst mit extrem kleinem Konfigurationsraum arbeiten willst** (z.B. Fokus auf Workload-Effekte bei quasi-fixem Config-Space) **und** du akzeptierst, dass CP (insb. Localized/CV+) mit \(n=16) pro Workload voraussichtlich sehr instabil wird. Für CP-basierte Unsicherheitsanalysen ist es daher der riskanteste Kandidat.
 
 ### Praktischer Fahrplan (phased)
 - **Phase 1 (Start, existierende Messungen)**:
@@ -152,10 +177,15 @@ Begründung:
 - **lingeling Nullwerte**: Sind das Timeouts? Abbrüche? „UNSAT/SAT“-Encoding? (Das muss vor Modellierung klar entschieden werden.)
 - **nodejs Workload-Semantik**: Entspricht jede `*.csv` einer Benchmark-Konfiguration aus `listInputs.txt` (Container-Kontext) und ist die Parameter-Variation “einfach genug” für RQ2?
 - **Zielvariable**: Welche Performance-Metrik nutzt du final (poppler: `time` vs `size`; lingeling: `conflicts` vs `cps` vs `reductions`)? (Für UQ ist eine klare, stabile Zielvariable wichtig.)
+- **Localized CP Design**: Wie definierst du „Lokalität“ (über Workload-Features? über Konfigurationsfeatures? über Cluster)? Das beeinflusst die effektive Kalibrierungsmenge und damit Interval-Stabilität.
+- **CV+ Parameter**: Wie viele Folds sind bei \(n=50) bzw. \(n=100) pro Workload sinnvoll, ohne dass Calib-Sets zu klein werden?
 
 ## Provenance
 - Datenbasis: `Coding/input_sensitivity/data/poppler|lingeling|nodejs/`
 - Workload-Properties (lokaler Snapshot): `Coding/Lesoil Arbeit/Measurement Daten/*/others/properties.csv`
 - Plan-Kontext: `Bachelorarbeit Obsidian/Überarbeiteter Plan.md`
+- Betreuer-Kontext:
+  - `Bachelorarbeit Obsidian/Inhaltliche Notizen/Wie viele Messungen braucht Conformal Prediction.md`
+  - `Bachelorarbeit Obsidian/Paper Zusammenfassungen/Masterarbeit Stefan Jahns - Quantifizierung von Unsicherheit in Vorhersagen nicht-funktionalerEigenschaften konfigurierbarerSoftwaresysteme mitConformal-Prediction.md`
 - Documentation generated: 2026-01-19
 

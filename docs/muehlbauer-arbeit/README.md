@@ -35,6 +35,17 @@ Damit kannst du workload-spezifische Effekte (und Code-Coverage-getriebene Erkl�
   - **RQ2**: Workload-abhängige Performance-„Influences“ einzelner Konfigurationsoptionen (lineare Modelle, standardisierte Koeffizienten)
   - **RQ3**: Vergleich workload-spezifischer option-relevanter Code-Abschnitte (Jaccard-Similarity + Hierarchie-Clustering/Dendrogramme)
 
+## Weitere Dokumente in diesem Ordner
+- **[`structure.md`](./structure.md)**: Grobstruktur des Artefakts, Entry Points und Datenstruktur pro System.
+- **[`run-and-reproduce.md`](./run-and-reproduce.md)**: Wie man das Dashboard (Docker) reproduzierbar startet und typische Failure Modes.
+- **[`data-and-results.md`](./data-and-results.md)**: Welche Input-/Output-Dateien es gibt (CSV-Schemata, Code-derived Coverage-CSV, Provenance).
+- **[`dependencies.md`](./dependencies.md)**: Abhängigkeiten/Umgebung (Docker/Python fürs Dashboard, Kontext zum experiment_setup).
+- **[`coverage.md`](./coverage.md)**: Traceability: was wurde gelesen/geskimmt/excluded und welche Budgets wurden genutzt.
+- **[`cluster-and-slurm.md`](./cluster-and-slurm.md)**: Ableitung, wie Cluster-/Slurm-Messungen im Setup gedacht sind + Slurm-Grundlagen.
+- **[`lrzip-and-jump3r-measurements.md`](./lrzip-and-jump3r-measurements.md)**: Detaillierte Erklärung, wie lrzip/jump3r Messdaten entstanden sind und wie man sie korrekt nutzt.
+- **[`configuration-sampling.md`](./configuration-sampling.md)**: Paper-Sampling-Text vs. Artefakt: was ist observed und welche Checks du auf `sample.csv` machen kannst.
+- **[`lrzip-vs-jump3r-selection.md`](./lrzip-vs-jump3r-selection.md)**: Begründete Systemauswahl (praktisch/theoretisch) für deine Bachelorarbeit.
+
 ## Nicht-Ziele
 - Keine Ausführung der Experimente/Workloads (nur Dokumentation, was im Artefakt erkennbar ist).
 - Kein Extrahieren/Neuberechnen der Raw Coverage (im Original ~60GB unkomprimiert).
