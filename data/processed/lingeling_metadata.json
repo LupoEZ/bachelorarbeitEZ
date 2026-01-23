@@ -1,0 +1,82 @@
+{
+  "columns": {
+    "feature_columns": [
+      "--boost",
+      "--carduse",
+      "--decompose",
+      "--gluescale",
+      "--lkhd",
+      "--memlim",
+      "--minimize",
+      "--prbsimple",
+      "--sweepirr",
+      "--sweepred"
+    ],
+    "id_columns": [
+      "system",
+      "source",
+      "workload_id",
+      "config_id"
+    ],
+    "metric_columns": [
+      "conflicts",
+      "cps",
+      "reductions"
+    ]
+  },
+  "generated_at_utc": "2026-01-23T12:30:26+00:00",
+  "notes": {
+    "units": {
+      "conflicts": "unknown",
+      "cps": "unknown",
+      "reductions": "unknown"
+    },
+    "zero_vector_as_missing": true
+  },
+  "output_paths": {
+    "processed_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\data\\processed\\lingeling.csv"
+  },
+  "quality_checks": {
+    "configs_per_workload": {
+      "max": 100,
+      "median": 100.0,
+      "min": 100
+    },
+    "conflicts": {
+      "count": 26992,
+      "max": 225001.0,
+      "median": 77389.0,
+      "min": 1.0,
+      "missing": 8108
+    },
+    "cps": {
+      "count": 26992,
+      "max": 22963.6,
+      "median": 7735.8,
+      "min": 0.1,
+      "missing": 8108
+    },
+    "duplicate_pairs_config_workload": 0,
+    "expected_pairs_config_workload_sum": 35100,
+    "missing_pairs_config_workload_sum": 0,
+    "n_cols": 17,
+    "n_configs": 100,
+    "n_rows": 35100,
+    "n_workloads": 351,
+    "reductions": {
+      "count": 26992,
+      "max": 44.0,
+      "median": 17.0,
+      "min": 0.0,
+      "missing": 8108
+    },
+    "zero_vector_rows_set_to_missing": 8108
+  },
+  "raw_paths": {
+    "n_files": 351,
+    "raw_dir": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\input_sensitivity\\data\\lingeling"
+  },
+  "schema_version": "2026-01-23",
+  "source": "lesoil",
+  "system": "lingeling"
+}

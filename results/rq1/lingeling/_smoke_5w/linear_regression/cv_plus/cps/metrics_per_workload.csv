@@ -1,0 +1,6 @@
+system,source,workload_id,model,cp_method,target_col,alpha,n_total,n_total_before_dropna,n_test,coverage,mean_interval_width,median_interval_width,mae,mape,skipped,skip_reason
+lingeling,lesoil,g2-ACG-15-10p1,linear_regression,cv_plus,cps,0.1,4,100,0,,,,,,True,too_few_samples_after_dropna
+lingeling,,g2-ACG-20-10p1,linear_regression,cv_plus,cps,0.1,0,100,0,,,,,,True,too_few_samples_after_dropna
+lingeling,,g2-ACG-20-5p1,linear_regression,cv_plus,cps,0.1,0,100,0,,,,,,True,too_few_samples_after_dropna
+lingeling,lesoil,g2-Sz512_15128_1.smt2-cvc4,linear_regression,cv_plus,cps,0.1,100,100,20,0.85,1265.884917118297,1261.6603819097254,316.2258270341981,0.036597327142936745,False,
+lingeling,,g2-T1.2.1,linear_regression,cv_plus,cps,0.1,0,100,0,,,,,,True,too_few_samples_after_dropna

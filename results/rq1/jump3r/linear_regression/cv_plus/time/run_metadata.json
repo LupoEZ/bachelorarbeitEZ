@@ -1,0 +1,54 @@
+{
+  "cp_method": "cv_plus",
+  "env": {
+    "mapie": "0.9.2",
+    "numpy": "2.3.3",
+    "pandas": "2.3.3",
+    "platform": "Windows-10-10.0.26200-SP0",
+    "python": "3.11.0 (main, Oct 24 2022, 18:26:48) [MSC v.1933 64 bit (AMD64)]",
+    "sklearn": "1.5.2"
+  },
+  "feature_columns": [
+    "NoRes",
+    "NoReplayGain",
+    "Downmix",
+    "ReplayGainFast",
+    "MidSideStereo",
+    "Freeformat",
+    "Mono",
+    "DualChannels",
+    "Stereo",
+    "CRC",
+    "JointStereo",
+    "SwapBytes",
+    "ReplayGainAccurate",
+    "Resampling",
+    "CBR",
+    "VBRRange"
+  ],
+  "generated_at_utc": "2026-01-23T12:34:15+00:00",
+  "model": "linear_regression",
+  "paths": {
+    "metrics_per_workload": "c:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\jump3r\\linear_regression\\cv_plus\\time\\metrics_per_workload.csv",
+    "predictions_test": "c:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\jump3r\\linear_regression\\cv_plus\\time\\predictions_test.csv"
+  },
+  "spec": {
+    "alpha": 0.1,
+    "cv_plus": {
+      "alpha": 0.1,
+      "n_splits": 5,
+      "random_state": 42
+    },
+    "localized": {
+      "alpha": 0.1,
+      "n_neighbors": 200
+    },
+    "split": {
+      "calib_size": 0.2,
+      "random_state": 42,
+      "test_size": 0.2
+    },
+    "system": "jump3r",
+    "target_col": "time"
+  }
+}

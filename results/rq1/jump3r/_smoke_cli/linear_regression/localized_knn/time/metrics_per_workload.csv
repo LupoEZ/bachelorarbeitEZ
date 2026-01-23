@@ -1,0 +1,2 @@
+system,source,workload_id,model,cp_method,target_col,alpha,n_total,n_test,coverage,mean_interval_width,median_interval_width,mae,mape
+jump3r,muehlbauer,beethoven.wav,linear_regression,localized_knn,time,0.1,4196,840,0.9238095238095239,9.933904517946692,10.016934704162246,2.2208406041987496,0.25803450849693327
