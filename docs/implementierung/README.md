@@ -10,6 +10,7 @@ Dieses Verzeichnis dokumentiert **meine eigene Implementierung** (nicht die Refe
 ## Navigation
 
 - [Implementierungsplan (Kopie)](./implementation-plan.md)
+- [Entry Points & Ablauf](./entrypoints-and-flow.md)
 - [Dataset-Schema](./dataset-schema.md)
 - [Importer: Mühlbauer / jump3r](./data-import-jump3r.md)
 - [Importer: Lesoil / lingeling](./data-import-lingeling.md)
