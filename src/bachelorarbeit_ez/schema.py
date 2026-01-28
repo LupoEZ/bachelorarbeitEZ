@@ -1,8 +1,12 @@
 """Dataset schema + lightweight validation helpers.
 
+This module defines the canonical processed dataset format used across the thesis artefact.
+
 Design goals:
 - Keep metric columns as named targets (no generic 'y' in processed datasets).
-- Use a single processed schema for all systems (system/source/workload_id/config_id + features + metrics).
+- Use one stable schema for all systems:
+  `system`, `source`, `workload_id`, (`config_id` or `config_signature`) + metric columns + feature columns.
+- Make it cheap to validate import outputs early (fail fast if required columns are missing).
 """
 
 from __future__ import annotations
@@ -42,18 +46,24 @@ DEFAULT_TARGET: Mapping[str, str] = {
 }
 
 def get_allowed_targets(system: str) -> Sequence[str]:
+    """Return the allowed target/metric column names for a given system."""
+
     if system not in ALLOWED_TARGETS:
         raise KeyError(f"Unknown system '{system}'. Known: {sorted(ALLOWED_TARGETS.keys())}")
     return ALLOWED_TARGETS[system]
 
 
 def get_default_target(system: str) -> str:
+    """Return the default target/metric column name for a given system."""
+
     if system not in DEFAULT_TARGET:
         raise KeyError(f"Unknown system '{system}'. Known: {sorted(DEFAULT_TARGET.keys())}")
     return DEFAULT_TARGET[system]
 
 
 def validate_target_col(*, system: str, target_col: str) -> None:
+    """Validate that `target_col` is a supported metric column for `system`."""
+
     allowed = set(get_allowed_targets(system))
     if target_col not in allowed:
         raise ValueError(
@@ -82,6 +92,14 @@ class ProcessedDatasetSchema:
         columns: Iterable[str],
         required_metrics: Sequence[str] | None = None,
     ) -> None:
+        """Validate that `columns` satisfy the processed dataset schema.
+
+        Checks:
+        - required id columns are present (`system`, `source`, `workload_id`)
+        - at least one config identifier exists (`config_id` or `config_signature`)
+        - (optional) required metric columns are present (e.g. `time` for jump3r)
+        """
+
         colset = set(columns)
 
         missing = [c for c in self.required_id_columns if c not in colset]

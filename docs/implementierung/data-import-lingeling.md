@@ -19,12 +19,12 @@ Importer für Lesoil-Messungen (ein CSV pro Workload/Input):
 
 ## Wie
 ### Code / Entry Point
-- Implementiert in: `Coding/BachelorarbeitEZ/src/bachelorarbeit_ez/data_import/lingeling.py`
+- Implementiert in: `Coding/BachelorarbeitEZ/src/bachelorarbeit_ez/data_import/import_lingeling.py`
 - Ausführen (PowerShell, mit venv-Python):
 
 ```bash
 $env:PYTHONPATH="c:\Users\ericz\Desktop\Bachelorarbeit\Coding\BachelorarbeitEZ\src"
-& "c:\Users\ericz\Desktop\Bachelorarbeit\Coding\.venv\Scripts\python.exe" -m bachelorarbeit_ez.data_import.lingeling
+& "c:\Users\ericz\Desktop\Bachelorarbeit\Coding\.venv\Scripts\python.exe" -m bachelorarbeit_ez.data_import.import_lingeling
 ```
 
 ### Transformationslogik

@@ -20,12 +20,12 @@ Importer für die Daten aus dem Mühlbauer-Referenzartefakt (Dashboard-Resources
 
 ## Wie
 ### Code / Entry Point
-- Implementiert in: `Coding/BachelorarbeitEZ/src/bachelorarbeit_ez/data_import/jump3r.py`
+- Implementiert in: `Coding/BachelorarbeitEZ/src/bachelorarbeit_ez/data_import/import_jump3r.py`
 - Ausführen (PowerShell, mit venv-Python):
 
 ```bash
 $env:PYTHONPATH="c:\Users\ericz\Desktop\Bachelorarbeit\Coding\BachelorarbeitEZ\src"
-& "c:\Users\ericz\Desktop\Bachelorarbeit\Coding\.venv\Scripts\python.exe" -m bachelorarbeit_ez.data_import.jump3r
+& "c:\Users\ericz\Desktop\Bachelorarbeit\Coding\.venv\Scripts\python.exe" -m bachelorarbeit_ez.data_import.import_jump3r
 ```
 
 ### Transformationslogik
