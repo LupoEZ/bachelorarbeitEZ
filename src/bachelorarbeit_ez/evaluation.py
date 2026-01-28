@@ -1,7 +1,11 @@
 """Evaluation metrics for regression with prediction intervals.
 
-This module provides small, dependency-light helpers used by the RQ1 pipeline to evaluate
-both point predictions and conformal prediction intervals.
+This module provides metric helpers used by the RQ1 pipeline to evaluate:
+- point prediction error (MAPE/MAE)
+- uncertainty quality via prediction intervals (coverage, interval width)
+
+TODO:
+- Implement Feature-stratified Coverage (FSC) later (see `Bachelorarbeit Obsidian/.../Metriken.md`).
 """
 
 from __future__ import annotations
@@ -9,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from mapie.metrics import regression_coverage_score
+from sklearn.metrics import mean_absolute_percentage_error, mean_absolute_error
 
 
 @dataclass(frozen=True)
@@ -27,12 +33,8 @@ def coverage_score(y_true: np.ndarray, y_lower: np.ndarray, y_upper: np.ndarray)
 
     Coverage is the fraction of samples where `y_true` lies within `[y_lower, y_upper]`.
     """
-
-    y_true = np.asarray(y_true, dtype=float)
-    y_lower = np.asarray(y_lower, dtype=float)
-    y_upper = np.asarray(y_upper, dtype=float)
-    ok = (y_true >= y_lower) & (y_true <= y_upper)
-    return float(np.mean(ok))
+    # Delegate to MAPIE to match the supervisor's reference pipeline.
+    return float(regression_coverage_score(y_true, y_lower, y_upper))
 
 
 def mean_interval_width(y_lower: np.ndarray, y_upper: np.ndarray) -> float:
@@ -52,21 +54,14 @@ def median_interval_width(y_lower: np.ndarray, y_upper: np.ndarray) -> float:
 def mae(y_true: np.ndarray, y_pred: np.ndarray) -> float:
     """Mean absolute error (MAE) of point predictions."""
 
-    y_true = np.asarray(y_true, dtype=float)
-    y_pred = np.asarray(y_pred, dtype=float)
-    return float(np.mean(np.abs(y_true - y_pred)))
+    return float(mean_absolute_error(y_true=y_true, y_pred=y_pred))
 
 
-def mape(y_true: np.ndarray, y_pred: np.ndarray, *, eps: float = 1e-9) -> float:
-    """Mean absolute percentage error (MAPE) with an epsilon safeguard.
+def mape(y_true: np.ndarray, y_pred: np.ndarray) -> float:
+    """Mean absolute percentage error (MAPE)."""
 
-    The epsilon avoids division-by-zero when `y_true` contains zeros.
-    """
-
-    y_true = np.asarray(y_true, dtype=float)
-    y_pred = np.asarray(y_pred, dtype=float)
-    denom = np.maximum(np.abs(y_true), eps)
-    return float(np.mean(np.abs(y_true - y_pred) / denom))
+    # scikit-learn handles array-like inputs and applies an internal epsilon safeguard.
+    return float(mean_absolute_percentage_error(y_true=y_true, y_pred=y_pred))
 
 
 def regression_metrics(

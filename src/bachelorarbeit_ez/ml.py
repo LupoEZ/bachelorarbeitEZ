@@ -1,7 +1,7 @@
 """Model and splitting utilities for the RQ1 pipeline.
 
 This module keeps ML-related helpers in one place:
-- baseline model factory (Linear Regression / Random Forest)
+- baseline model factory (Lasso Regression / Random Forest)
 - reproducible train/test and train/calib/test splits
 - conversion helpers (pandas -> numpy arrays) for sklearn / MAPIE
 """
@@ -14,8 +14,10 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.linear_model import LinearRegression
+from sklearn.linear_model import Lasso
 from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 
 ModelName = Literal["linear_regression", "random_forest"]
 
@@ -43,14 +45,33 @@ def make_model(model: ModelName, *, random_state: int) -> Any:
     """
 
     if model == "linear_regression":
-        return LinearRegression()
+        # Use Lasso (L1-regularized linear regression) to allow sparse coefficients.
+        #
+        # TODO(ml/hyperparams): tune `alpha` (and potentially polynomial features) similar to
+        # `Coding/Masterthesis-Pipeline/conf_pred.py` ("lin_lasso").
+        lasso = Lasso(alpha=0.001, max_iter=10_000)
+        return Pipeline(
+            steps=[
+                ("scaler", StandardScaler()),
+                ("model", lasso),
+            ]
+        )
     if model == "random_forest":
-        return RandomForestRegressor(
+        # TODO(ml/hyperparams): add optional hyperparameter tuning (RandomizedSearchCV) similar to
+        # `Coding/Masterthesis-Pipeline/conf_pred.py` (e.g. tune n_estimators/max_features).
+        #
+        # TODO(parallelism): make n_jobs configurable (e.g. via CLI/env) so local runs can use more
+        # workers, while Slurm runs can respect cpus-per-task and avoid oversubscription.
+        rf = RandomForestRegressor(
             n_estimators=200,
             random_state=random_state,
-            # Use a single worker by default to avoid oversubscription in shared environments
-            # (e.g. Slurm). Increase locally if desired.
             n_jobs=1,
+        )
+        return Pipeline(
+            steps=[
+                ("scaler", StandardScaler()),
+                ("model", rf),
+            ]
         )
     raise ValueError(f"Unknown model: {model}")
 
