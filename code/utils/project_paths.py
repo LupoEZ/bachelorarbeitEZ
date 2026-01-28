@@ -16,13 +16,13 @@ from pathlib import Path
 
 
 def coding_root_from_file(from_file: str | Path) -> Path:
-    """Return the `Coding/` directory for a file inside `Coding/BachelorarbeitEZ/src/...`."""
+    """Return the `Coding/` directory for a file inside `Coding/BachelorarbeitEZ/code/...`."""
 
-    return Path(from_file).resolve().parents[4]
+    return Path(from_file).resolve().parents[3]
 
 
 def bachelorarbeit_ez_root_from_file(from_file: str | Path) -> Path:
-    """Return the `Coding/BachelorarbeitEZ/` directory for a file inside `Coding/BachelorarbeitEZ/src/...`."""
+    """Return the `Coding/BachelorarbeitEZ/` directory for a file inside `Coding/BachelorarbeitEZ/code/...`."""
 
     return coding_root_from_file(from_file) / "BachelorarbeitEZ"
 
