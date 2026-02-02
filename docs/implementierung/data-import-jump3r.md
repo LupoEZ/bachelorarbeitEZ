@@ -25,7 +25,17 @@ Importer für die Daten aus dem Mühlbauer-Referenzartefakt als **lokale Kopie i
 ### Ausführen
 Stand **2026-02-02**: Die Outputs unter `BachelorarbeitEZ/data/processed/` sind bereits im Repo vorhanden und werden vom Notebook direkt genutzt.
 
-Wenn du den Importer erneut laufen lassen willst, muss zuerst das Import-Namespace im Importer bereinigt werden (siehe „Open Questions / Limitations“).
+Wenn du den Importer erneut laufen lassen willst (z.B. nach Änderungen an der Transformationslogik), kannst du ihn direkt per CLI ausführen.
+
+PowerShell (aus `Coding/`, mit venv-Python):
+
+```bash
+$env:PYTHONPATH="$PWD\BachelorarbeitEZ\code"
+.\.venv\Scripts\python.exe -m data_import.import_jump3r --help
+.\.venv\Scripts\python.exe -m data_import.import_jump3r
+```
+
+> Hinweis: Standardmäßig werden die Default-Pfade im Artefakt genutzt (`BachelorarbeitEZ/data/raw/jump3r/*` → `BachelorarbeitEZ/data/processed/*`). Über `--measurements/--sample/--out-csv/--out-metadata` kannst du Pfade explizit überschreiben.
 
 ### Transformationslogik
 - `measurements.csv` und `sample.csv` werden über `config_id` gejoint.

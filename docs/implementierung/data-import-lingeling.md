@@ -24,7 +24,17 @@ Importer für Lesoil-Messungen (ein CSV pro Workload/Input) als **lokale Kopie i
 ### Ausführen
 Stand **2026-02-02**: Die Outputs unter `BachelorarbeitEZ/data/processed/` sind bereits im Repo vorhanden und werden vom Notebook direkt genutzt.
 
-Wenn du den Importer erneut laufen lassen willst, muss zuerst das Import-Namespace im Importer bereinigt werden (siehe „Open Questions / Limitations“).
+Wenn du den Importer erneut laufen lassen willst (z.B. nach Änderungen an der Transformationslogik), kannst du ihn direkt per CLI ausführen.
+
+PowerShell (aus `Coding/`, mit venv-Python):
+
+```bash
+$env:PYTHONPATH="$PWD\BachelorarbeitEZ\code"
+.\.venv\Scripts\python.exe -m data_import.import_lingeling --help
+.\.venv\Scripts\python.exe -m data_import.import_lingeling
+```
+
+> Hinweis: Standardmäßig liest der Importer aus `BachelorarbeitEZ/data/raw/lingeling/*.csv` und schreibt nach `BachelorarbeitEZ/data/processed/`. Mit `--raw-dir/--out-csv/--out-metadata` kannst du Pfade überschreiben. Mit `--keep-zero-vectors` deaktivierst du das „Zero-Vektor → Missing“-Verhalten.
 
 ### Transformationslogik
 - Für jede Datei:
