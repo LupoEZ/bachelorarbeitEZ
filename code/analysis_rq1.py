@@ -14,7 +14,7 @@ import pandas as pd
 import seaborn as sns
 from scipy.stats import spearmanr, wilcoxon
 
-from bachelorarbeit_ez.io_utils import write_json
+from utils.io_utils import write_json
 
 
 @dataclass(frozen=True)
@@ -105,12 +105,26 @@ def _plot_heatmap(matrix: pd.DataFrame, *, out_path: Path, title: str, vmin: flo
     plt.close()
 
 
+def _plot_workload_boxplot(df: pd.DataFrame, *, spec: PairwiseSpec, out_path: Path, title: str) -> None:
+    """Plot the distribution of `spec.value_col` per workload as a boxplot."""
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    n_w = int(df[spec.workload_col].nunique())
+    plt.figure(figsize=(max(8, 0.4 * n_w), 4))
+    sns.boxplot(data=df, x=spec.workload_col, y=spec.value_col)
+    plt.xticks(rotation=30, ha="right")
+    plt.title(title)
+    plt.tight_layout()
+    plt.savefig(out_path, dpi=200)
+    plt.close()
+
+
 def analyze_run_dir(
     *,
     run_dir: Path,
     spec: PairwiseSpec = PairwiseSpec(),
 ) -> dict[str, Any]:
-    """Analyze one pipeline run directory produced by `rq1_pipeline.run_rq1`."""
+    """Analyze one pipeline run directory produced by `pipeline.run_pipeline`."""
     preds_path = run_dir / "predictions_test.csv"
     if not preds_path.exists():
         raise FileNotFoundError(f"Missing {preds_path}")
@@ -138,6 +152,17 @@ def analyze_run_dir(
         "aggregate_csv": str(agg_path),
         "pairwise": {},
     }
+
+    # Basic plot: distribution per workload (kept in `run_dir/figures` for consistency with older runs).
+    if not df.empty and len(workloads) <= spec.max_workloads_for_plots:
+        boxplot_path = run_dir / "figures" / f"{spec.value_col}_boxplot.png"
+        _plot_workload_boxplot(
+            df,
+            spec=spec,
+            out_path=boxplot_path,
+            title=f"Boxplot per workload – {spec.value_col}",
+        )
+        result["boxplot_png"] = str(boxplot_path)
 
     # Pairwise only if multiple workloads
     if len(workloads) >= 2:

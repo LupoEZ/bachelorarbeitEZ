@@ -12,7 +12,7 @@ Design goals:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 SCHEMA_VERSION = "2026-01-23"
 
@@ -76,6 +76,31 @@ def infer_feature_columns(*, columns: Sequence[str], metric_columns: Sequence[st
     """Infer feature columns as 'everything that's not ids or metrics'."""
     exclude = set(CORE_ID_COLUMNS) | {COL_CONFIG_ID, COL_CONFIG_SIGNATURE} | set(metric_columns)
     return [c for c in columns if c not in exclude]
+
+
+def get_feature_columns_from_metadata(meta: Mapping[str, Any]) -> list[str] | None:
+    """Return feature columns as stored in importer metadata.
+
+    Importers are expected to store the resolved feature columns under:
+    `meta["columns"]["feature_columns"]`.
+
+    This explicit list is preferred over inferring features from the dataframe columns,
+    because it avoids accidentally treating derived/auxiliary columns as model inputs.
+
+    Args:
+        meta: Parsed metadata JSON (dict-like).
+
+    Returns:
+        The list of feature column names, or `None` if missing/invalid.
+    """
+
+    cols = meta.get("columns", {})
+    if not isinstance(cols, Mapping):
+        return None
+    feats = cols.get("feature_columns")
+    if isinstance(feats, list) and all(isinstance(x, str) for x in feats):
+        return feats
+    return None
 
 
 @dataclass(frozen=True)

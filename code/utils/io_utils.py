@@ -19,6 +19,24 @@ def now_utc_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+def ensure_dirs(out_dir: str | Path, *, create_figures_dir: bool = True) -> Path:
+    """Ensure that a run output directory (and optional subdirs) exist.
+
+    Args:
+        out_dir: Base output directory to create.
+        create_figures_dir: If True, also create `<out_dir>/figures`.
+
+    Returns:
+        The base output directory as a `Path` object.
+    """
+
+    p = Path(out_dir)
+    p.mkdir(parents=True, exist_ok=True)
+    if create_figures_dir:
+        (p / "figures").mkdir(parents=True, exist_ok=True)
+    return p
+
+
 def ensure_parent_dir(path: str | Path) -> Path:
     """Ensure `path.parent` exists and return `path` as a `Path` object."""
 
