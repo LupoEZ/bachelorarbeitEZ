@@ -5,14 +5,14 @@ title: "Importer – Mühlbauer / jump3r"
 # Importer – Mühlbauer / jump3r
 
 ## Was
-Importer für die Daten aus dem Mühlbauer-Referenzartefakt (Dashboard-Resources):
+Importer für die Daten aus dem Mühlbauer-Referenzartefakt als **lokale Kopie im Abgabe-Artefakt**.
 
-- Input:
-  - `Coding/Mühlbauer Arbeit/.../dashboard/resources/jump3r/measurements.csv`
-  - `Coding/Mühlbauer Arbeit/.../dashboard/resources/jump3r/sample.csv`
+- Input (lokale Kopie im Artefakt):
+  - `BachelorarbeitEZ/data/raw/jump3r/measurements.csv`
+  - `BachelorarbeitEZ/data/raw/jump3r/sample.csv`
 - Output:
-  - `Coding/BachelorarbeitEZ/data/processed/jump3r.csv`
-  - `Coding/BachelorarbeitEZ/data/processed/jump3r_metadata.json`
+  - `BachelorarbeitEZ/data/processed/jump3r.csv`
+  - `BachelorarbeitEZ/data/processed/jump3r_metadata.json`
 
 ## Warum
 - `jump3r` hat einen **klaren Join-Key** (`config_id`) und ist damit ein stabiler Start für RQ1.
@@ -20,26 +20,27 @@ Importer für die Daten aus dem Mühlbauer-Referenzartefakt (Dashboard-Resources
 
 ## Wie
 ### Code / Entry Point
-- Implementiert in: `Coding/BachelorarbeitEZ/src/bachelorarbeit_ez/data_import/import_jump3r.py`
-- Ausführen (PowerShell, mit venv-Python):
+- Implementiert in: `BachelorarbeitEZ/code/data_import/import_jump3r.py`
 
-```bash
-$env:PYTHONPATH="c:\Users\ericz\Desktop\Bachelorarbeit\Coding\BachelorarbeitEZ\src"
-& "c:\Users\ericz\Desktop\Bachelorarbeit\Coding\.venv\Scripts\python.exe" -m bachelorarbeit_ez.data_import.import_jump3r
-```
+### Ausführen
+Stand **2026-02-02**: Die Outputs unter `BachelorarbeitEZ/data/processed/` sind bereits im Repo vorhanden und werden vom Notebook direkt genutzt.
+
+Wenn du den Importer erneut laufen lassen willst, muss zuerst das Import-Namespace im Importer bereinigt werden (siehe „Open Questions / Limitations“).
 
 ### Transformationslogik
 - `measurements.csv` und `sample.csv` werden über `config_id` gejoint.
-- `workload` wird zu `workload_id` normalisiert.
+- `workload` wird zu `workload_id` normalisiert (falls noch nicht vorhanden).
 - `time` bleibt als Zielmetrikspalte erhalten (kein Umbenennen zu `y`).
 - Es werden Metadatenfelder ergänzt: `system="jump3r"`, `source="muehlbauer"`.
+- Bool-/String-Optionen werden in der `sample.csv` nach **0/1** normalisiert (stabile Feature-Dtypes).
+- Feature-Spalten werden explizit als `meta["columns"]["feature_columns"]` gespeichert (wird von der Pipeline genutzt).
 
 ### Quality Checks (in Metadata dokumentieren)
-- Anzahl eindeutiger `config_id` in `sample` vs. in `measurements`
 - Anzahl eindeutiger `workload_id`
 - Duplikate je (`config_id`, `workload_id`)
-- Missing Kombinationen `config_id×workload_id` (falls messungsseitig unvollständig)
-- Basic Stats für `time` (min/median/max, missing, negatives)
+- Missing Kombinationen `config_id×workload_id` (als `expected_pairs_config_workload` vs. `missing_pairs_config_workload`)
+- Basic Stats für `time` (count/missing/min/median/max/mean)
+- Anzahl Zeilen mit fehlenden Feature-Werten (`rows_with_any_missing_feature`)
 
 ## Reproduzierbarkeit
 - Import ist deterministisch (keine Randomness).

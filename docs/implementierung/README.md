@@ -9,14 +9,14 @@ Dieses Verzeichnis dokumentiert **meine eigene Implementierung** (nicht die Refe
 
 ## Navigation
 
-- [Implementierungsplan (Kopie)](./implementation-plan.md)
+- [Implementierungsplan (legacy; initialer Agent)](./implementation-plan.md)
 - [Entry Points & Ablauf](./entrypoints-and-flow.md)
 - [Python Environments & requirements.txt](./environments-and-requirements.md)
 - [Dataset-Schema](./dataset-schema.md)
 - [Importer: Mühlbauer / jump3r](./data-import-jump3r.md)
 - [Importer: Lesoil / lingeling](./data-import-lingeling.md)
 - [ML + Conformal Prediction (CV+ / Localized)](./ml-and-conformal.md)
-- [Evaluation & Plots](./evaluation-and-plots.md)
+- [Evaluation & Plots (WIP)](./evaluation-and-plots.md)
 
 ## Konventionen
 

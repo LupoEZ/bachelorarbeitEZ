@@ -15,7 +15,7 @@ Expected local raw inputs (copied into the artefact beforehand):
 - `BachelorarbeitEZ/data/raw/jump3r/sample.csv`
 
 Run:
-    python -m bachelorarbeit_ez.data_import.jump3r --help
+    python -m data_import.import_jump3r --help
 
 See also (German implementation notes):
 - `BachelorarbeitEZ/docs/implementierung/data-import-jump3r.md`
@@ -29,9 +29,9 @@ from typing import Any
 
 import pandas as pd
 
-from bachelorarbeit_ez.io_utils import now_utc_iso, write_json
-from bachelorarbeit_ez.project_paths import coding_root_from_file
-from bachelorarbeit_ez.schema import (
+from utils.io_utils import now_utc_iso, write_json
+from utils.project_paths import coding_root_from_file
+from utils.schema import (
     COL_CONFIG_ID,
     COL_SOURCE,
     COL_SYSTEM,

@@ -94,7 +94,7 @@ class WorkloadMetricsRow:
     skip_reason: str | None
 
     @classmethod
-    def skipped(
+    def make_skipped(
         cls,
         *,
         system: str,
@@ -293,7 +293,7 @@ def run_pipeline(
         # Guard: skip workloads with too few usable samples
         if n_after_dropna < 20:
             metrics_rows.append(
-                WorkloadMetricsRow.skipped(
+                WorkloadMetricsRow.make_skipped(
                     system=spec.system,
                     source=df_workload[COL_SOURCE].iloc[0] if n_after_dropna else None,
                     workload_id=workload_id,
@@ -317,7 +317,7 @@ def run_pipeline(
             train_df, test_df = split_train_test(df_workload, split=spec.split)
             if len(train_df) < 2 or len(test_df) < 2:
                 metrics_rows.append(
-                    WorkloadMetricsRow.skipped(
+                    WorkloadMetricsRow.make_skipped(
                         system=spec.system,
                         source=df_workload[COL_SOURCE].iloc[0],
                         workload_id=workload_id,
@@ -339,7 +339,7 @@ def run_pipeline(
             n_splits = int(min(spec.cv_plus.n_splits, len(train_df)))
             if n_splits < 2:
                 metrics_rows.append(
-                    WorkloadMetricsRow.skipped(
+                    WorkloadMetricsRow.make_skipped(
                         system=spec.system,
                         source=df_workload[COL_SOURCE].iloc[0],
                         workload_id=workload_id,
@@ -373,7 +373,7 @@ def run_pipeline(
             train_df, calib_df, test_df = split_train_calib_test(df_workload, split=spec.split)
             if len(calib_df) < 2 or len(train_df) < 2 or len(test_df) < 2:
                 metrics_rows.append(
-                    WorkloadMetricsRow.skipped(
+                    WorkloadMetricsRow.make_skipped(
                         system=spec.system,
                         source=df_workload[COL_SOURCE].iloc[0],
                         workload_id=workload_id,

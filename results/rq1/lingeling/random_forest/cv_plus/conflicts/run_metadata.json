@@ -1,0 +1,49 @@
+{
+  "cp_method": "cv_plus",
+  "env": {
+    "mapie": "0.8.3",
+    "numpy": "1.26.3",
+    "pandas": "1.5.3",
+    "platform": "Windows-10-10.0.26200-SP0",
+    "python": "3.10.1 (tags/v3.10.1:2cd268a, Dec  6 2021, 19:10:37) [MSC v.1929 64 bit (AMD64)]",
+    "sklearn": "1.4.0"
+  },
+  "feature_columns": [
+    "--boost",
+    "--carduse",
+    "--decompose",
+    "--gluescale",
+    "--lkhd",
+    "--memlim",
+    "--minimize",
+    "--prbsimple",
+    "--sweepirr",
+    "--sweepred"
+  ],
+  "generated_at_utc": "2026-02-02T14:03:56+00:00",
+  "model": "random_forest",
+  "paths": {
+    "metrics_per_workload": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\random_forest\\cv_plus\\conflicts\\metrics_per_workload.csv",
+    "predictions_test": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\random_forest\\cv_plus\\conflicts\\predictions_test.csv"
+  },
+  "spec": {
+    "alpha": 0.1,
+    "cv_plus": {
+      "alpha": 0.1,
+      "conformity_score": "absolute",
+      "n_splits": 5,
+      "random_state": 42
+    },
+    "localized": {
+      "alpha": 0.1,
+      "n_neighbors": 200
+    },
+    "split": {
+      "calib_size": 0.2,
+      "random_state": 42,
+      "test_size": 0.2
+    },
+    "system": "lingeling",
+    "target_col": "conflicts"
+  }
+}

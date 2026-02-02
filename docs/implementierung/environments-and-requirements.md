@@ -26,17 +26,30 @@ Diese Seite beschreibt, wie die Python-Umgebung für `BachelorarbeitEZ/` lokal (
 .\.venv\Scripts\python.exe -m pip install numpy pandas scikit-learn mapie scipy matplotlib seaborn
 ```
 
-### Code ausführen (PYTHONPATH)
-Der Code liegt unter `Coding/BachelorarbeitEZ/src/`. Damit `import bachelorarbeit_ez...` funktioniert, gibt es zwei einfache Optionen:
+### Installierte Versionen (aktueller Stand in `Coding/.venv/`)
+Stand: **2026-02-02** (lokale Windows-venv).
 
-- **Option A (empfohlen für Skripte/Slurm-ähnlich):** `PYTHONPATH` setzen:
+- `MAPIE==0.8.3`
+- `scikit-learn==1.4.0`
+- `numpy==1.26.3`
+- `pandas==1.5.3`
+- `scipy==1.12.0`
+- `matplotlib==3.8.2`
+- `seaborn==0.13.2`
+
+### Code ausführen (Import-Pfad / `sys.path`)
+Der ausführbare Code liegt unter `Coding/BachelorarbeitEZ/code/`. Das Orchestrierungs-Notebook `BachelorarbeitEZ/code/RQ1.ipynb` bootstrapped den Import-Pfad bereits selbst (setzt `BachelorarbeitEZ/code/` in `sys.path`).
+
+Für eigene Skripte/CLI gibt es zwei robuste Optionen:
+
+- **Option A (empfohlen):** `PYTHONPATH` auf `BachelorarbeitEZ/code` setzen (damit `import pipeline`, `import utils...` etc. funktioniert):
 
 ```bash
-$env:PYTHONPATH="$PWD\BachelorarbeitEZ\src"
-.\.venv\Scripts\python.exe -m bachelorarbeit_ez.data_import.import_jump3r --help
+$env:PYTHONPATH="$PWD\BachelorarbeitEZ\code"
+.\.venv\Scripts\python.exe -c "import pipeline; print(pipeline.__file__)"
 ```
 
-- **Option B:** Working Directory so wählen, dass `src/` bereits im Import-Pfad ist (abhängig davon, wie du startest; Option A ist robuster).
+- **Option B:** Working Directory direkt auf `Coding/BachelorarbeitEZ/code/` setzen (dann liegen `pipeline.py`, `ml.py`, `utils/` usw. automatisch im Import-Pfad).
 
 ## Uni-VM / Cluster (Linux, Slurm)
 
@@ -61,11 +74,11 @@ python -m pip install -r BachelorarbeitEZ/requirements.txt
 
 ### Slurm-Run (Prinzip)
 - Slurm-Jobs sind **non-interactive**: du startest Python per CLI im Batch-Job.
-- Typisch ist: venv aktivieren → `PYTHONPATH` setzen → `python -m ...` ausführen.
+- Typisch ist: venv aktivieren → `PYTHONPATH` setzen → einen Driver ausführen, der `pipeline.run_pipeline(...)` aufruft.
 
 ```bash
-export PYTHONPATH="$(pwd)/BachelorarbeitEZ/src"
-python -m bachelorarbeit_ez.rq1_pipeline  # nur falls es einen CLI-Entry-Point gibt
+export PYTHONPATH="$(pwd)/BachelorarbeitEZ/code"
+python -c "import pipeline; print(pipeline.__file__)"
 ```
 
 > Hinweis: Wenn Compute Nodes kein Internet haben, installiere Dependencies vorab (z.B. auf der VM/Login-Node) oder arbeite mit einem lokalen Wheel-Cache (`pip download ...` + `pip install --no-index ...`).
@@ -74,6 +87,8 @@ python -m bachelorarbeit_ez.rq1_pipeline  # nur falls es einen CLI-Entry-Point g
 
 ### Wo liegt die Datei?
 Empfohlen: `Coding/BachelorarbeitEZ/requirements.txt` (Teil des Abgabe-Artefakts).
+
+> Stand **2026-02-02**: `BachelorarbeitEZ/requirements.txt` liegt noch nicht im Repo; diese Seite beschreibt das Ziel-Setup und das empfohlene Vorgehen für einen reproduzierbaren Freeze (idealerweise auf Linux/VM als „kanonische“ Umgebung).
 
 ### Wie erstellen?
 Automatisch ist sinnvoll, aber nur dann stabil, wenn die Umgebung “sauber” ist.
@@ -98,7 +113,7 @@ python -m pip install -r BachelorarbeitEZ/requirements.txt
 ```
 
 ## Minimal-Dependency-Liste (aktueller Code-Stand)
-Basierend auf Imports unter `BachelorarbeitEZ/src/` werden aktuell benötigt:
+Basierend auf Imports unter `BachelorarbeitEZ/code/` werden aktuell benötigt:
 - `numpy`
 - `pandas`
 - `scikit-learn`
@@ -111,7 +126,7 @@ Optional (nur für Notebooks):
 - `jupyter` / `jupyterlab`, `ipykernel`
 
 ## Troubleshooting (häufig)
-- **`ModuleNotFoundError: bachelorarbeit_ez`**: `PYTHONPATH` zeigt nicht auf `BachelorarbeitEZ/src` → `PYTHONPATH` setzen (siehe oben).
+- **`ModuleNotFoundError: pipeline` / `utils` / `uq`**: `PYTHONPATH` zeigt nicht auf `BachelorarbeitEZ/code` → `PYTHONPATH` setzen (siehe oben) oder Working Directory nach `BachelorarbeitEZ/code/` wechseln.
 - **Falsche Python-Version**: sicherstellen, dass wirklich `.venv/.../python` genutzt wird (`python --version`).
 - **Fehlende Pakete**: `python -m pip install <paket>` bzw. `python -m pip install -r requirements.txt`.
 

@@ -5,13 +5,13 @@ title: "Importer – Lesoil / lingeling"
 # Importer – Lesoil / lingeling
 
 ## Was
-Importer für Lesoil-Messungen (ein CSV pro Workload/Input):
+Importer für Lesoil-Messungen (ein CSV pro Workload/Input) als **lokale Kopie im Abgabe-Artefakt**.
 
-- Input (empfohlen):
-  - `Coding/input_sensitivity/data/lingeling/*.csv`
+- Input (lokale Kopie im Artefakt):
+  - `BachelorarbeitEZ/data/raw/lingeling/*.csv`
 - Output:
-  - `Coding/BachelorarbeitEZ/data/processed/lingeling.csv`
-  - `Coding/BachelorarbeitEZ/data/processed/lingeling_metadata.json`
+  - `BachelorarbeitEZ/data/processed/lingeling.csv`
+  - `BachelorarbeitEZ/data/processed/lingeling_metadata.json`
 
 ## Warum
 - Lesoil liefert viele Workloads/Inputs und eignet sich gut, um RQ1 auch auf einem zweiten System zu prüfen.
@@ -19,13 +19,12 @@ Importer für Lesoil-Messungen (ein CSV pro Workload/Input):
 
 ## Wie
 ### Code / Entry Point
-- Implementiert in: `Coding/BachelorarbeitEZ/src/bachelorarbeit_ez/data_import/import_lingeling.py`
-- Ausführen (PowerShell, mit venv-Python):
+- Implementiert in: `BachelorarbeitEZ/code/data_import/import_lingeling.py`
 
-```bash
-$env:PYTHONPATH="c:\Users\ericz\Desktop\Bachelorarbeit\Coding\BachelorarbeitEZ\src"
-& "c:\Users\ericz\Desktop\Bachelorarbeit\Coding\.venv\Scripts\python.exe" -m bachelorarbeit_ez.data_import.import_lingeling
-```
+### Ausführen
+Stand **2026-02-02**: Die Outputs unter `BachelorarbeitEZ/data/processed/` sind bereits im Repo vorhanden und werden vom Notebook direkt genutzt.
+
+Wenn du den Importer erneut laufen lassen willst, muss zuerst das Import-Namespace im Importer bereinigt werden (siehe „Open Questions / Limitations“).
 
 ### Transformationslogik
 - Für jede Datei:
@@ -33,11 +32,19 @@ $env:PYTHONPATH="c:\Users\ericz\Desktop\Bachelorarbeit\Coding\BachelorarbeitEZ\s
   - `configurationID` wird zu `config_id`
   - Metrikspalten bleiben erhalten: `conflicts`, `cps`, `reductions`
 - Ergänze `system="lingeling"`, `source="lesoil"`.
+- Typ-Casts:
+  - `config_id` wird zu `int` geparst
+  - Metriken werden numerisch geparst
+  - Feature-Spalten werden „best-effort“ numerisch geparst
+- Optional: **Zero-Vektor-Timeout-Encoding** wird als Missing behandelt (siehe unten) und in Metadaten dokumentiert.
+- Feature-Spalten werden explizit als `meta["columns"]["feature_columns"]` gespeichert (wird von der Pipeline genutzt).
 
 ### Quality Checks (in Metadata dokumentieren)
 - Anzahl Workloads (Anzahl Dateien)
 - `config_id`-Coverage über Workloads (sind alle config_ids überall gemessen?)
-- Häufigkeit von „Null-Vektoren“ (z.B. `conflicts=0`, `cps=0`) als Indikator für Timeout/Fehler-Encoding
+- Duplikate je (`config_id`, `workload_id`)
+- Häufigkeit von „Null-Vektoren“ (alle Metriken 0) als Indikator für Timeout/Fehler-Encoding (`zero_vector_rows_set_to_missing`)
+- Pro Metrik: count/missing/min/median/max
 
 ## Reproduzierbarkeit
 - Import deterministisch; Metadaten enthalten Pfadliste/Counts/Checks.

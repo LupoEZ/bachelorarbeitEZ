@@ -14,7 +14,7 @@ Expected local raw inputs (copied into the artefact beforehand):
 - `BachelorarbeitEZ/data/raw/lingeling/*.csv` (file names are used as workload ids)
 
 Run:
-    python -m bachelorarbeit_ez.data_import.lingeling --help
+    python -m data_import.import_lingeling --help
 
 See also (German implementation notes):
 - `BachelorarbeitEZ/docs/implementierung/data-import-lingeling.md`
@@ -28,9 +28,9 @@ from typing import Any
 
 import pandas as pd
 
-from bachelorarbeit_ez.io_utils import now_utc_iso, write_json
-from bachelorarbeit_ez.project_paths import coding_root_from_file
-from bachelorarbeit_ez.schema import (
+from utils.io_utils import now_utc_iso, write_json
+from utils.project_paths import coding_root_from_file
+from utils.schema import (
     COL_CONFIG_ID,
     COL_SOURCE,
     COL_SYSTEM,

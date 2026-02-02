@@ -1,0 +1,20 @@
+{
+  "aggregate_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\jump3r\\random_forest\\localized_knn\\time\\analysis\\workload_aggregate_interval_width.csv",
+  "boxplot_png": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\jump3r\\random_forest\\localized_knn\\time\\figures\\interval_width_boxplot.png",
+  "pairwise": {
+    "spearman_corr_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\jump3r\\random_forest\\localized_knn\\time\\analysis\\pairwise_spearman_interval_width.csv",
+    "spearman_n_common_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\jump3r\\random_forest\\localized_knn\\time\\analysis\\pairwise_n_common_interval_width.csv",
+    "wilcoxon_n_common_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\jump3r\\random_forest\\localized_knn\\time\\analysis\\pairwise_wilcoxon_n_common_interval_width.csv",
+    "wilcoxon_pvalues_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\jump3r\\random_forest\\localized_knn\\time\\analysis\\pairwise_wilcoxon_pvalues_interval_width.csv"
+  },
+  "run_dir": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\jump3r\\random_forest\\localized_knn\\time",
+  "value_col": "interval_width",
+  "workloads": [
+    "beethoven.wav",
+    "dual-channel.wav",
+    "helix.wav",
+    "single-channel.wav",
+    "speech.wav",
+    "sweep.wav"
+  ]
+}

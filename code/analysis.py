@@ -176,11 +176,18 @@ def pairwise_wilcoxon_pvalues(
                         merged[f"{spec.value_col}_1"].to_numpy(),
                         merged[f"{spec.value_col}_2"].to_numpy(),
                     )
+                except ValueError:
+                    # SciPy raises if all paired differences are exactly zero.
+                    # In that case the two paired samples are identical -> no evidence for a shift.
+                    p = 1.0
                 except TypeError:
                     # very old scipy versions may have different signatures; fall back to difference vector
-                    _stat, p = wilcoxon(
-                        (merged[f"{spec.value_col}_1"] - merged[f"{spec.value_col}_2"]).to_numpy()
-                    )
+                    try:
+                        _stat, p = wilcoxon(
+                            (merged[f"{spec.value_col}_1"] - merged[f"{spec.value_col}_2"]).to_numpy()
+                        )
+                    except ValueError:
+                        p = 1.0
             pvals.loc[w1, w2] = p
             pvals.loc[w2, w1] = p
 
