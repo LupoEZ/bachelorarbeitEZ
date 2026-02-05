@@ -122,8 +122,15 @@ def pairwise_spearman(
             if n < spec.min_common:
                 c = np.nan
             else:
-                # Spearman correlation of paired values (rank-based, robust to monotonic transforms).
-                c, _p = spearmanr(merged[f"{spec.value_col}_1"], merged[f"{spec.value_col}_2"])
+                x = merged[f"{spec.value_col}_1"].to_numpy(dtype=float, copy=False)
+                y = merged[f"{spec.value_col}_2"].to_numpy(dtype=float, copy=False)
+
+                # Spearman is undefined if either input is constant (SciPy would warn and return NaN).
+                if np.nanmax(x) == np.nanmin(x) or np.nanmax(y) == np.nanmin(y):
+                    c = np.nan
+                else:
+                    # Spearman correlation of paired values (rank-based, robust to monotonic transforms).
+                    c, _p = spearmanr(x, y)
             corr.loc[w1, w2] = c
             corr.loc[w2, w1] = c
 
@@ -171,23 +178,25 @@ def pairwise_wilcoxon_pvalues(
             if n < spec.min_common:
                 p = np.nan
             else:
-                try:
-                    _stat, p = wilcoxon(
-                        merged[f"{spec.value_col}_1"].to_numpy(),
-                        merged[f"{spec.value_col}_2"].to_numpy(),
-                    )
-                except ValueError:
-                    # SciPy raises if all paired differences are exactly zero.
-                    # In that case the two paired samples are identical -> no evidence for a shift.
+                x = merged[f"{spec.value_col}_1"].to_numpy(dtype=float, copy=False)
+                y = merged[f"{spec.value_col}_2"].to_numpy(dtype=float, copy=False)
+                d = x - y
+
+                # SciPy raises if all paired differences are exactly zero.
+                # In that case the two paired samples are identical -> no evidence for a shift.
+                if np.all(d == 0):
                     p = 1.0
-                except TypeError:
-                    # very old scipy versions may have different signatures; fall back to difference vector
+                else:
                     try:
-                        _stat, p = wilcoxon(
-                            (merged[f"{spec.value_col}_1"] - merged[f"{spec.value_col}_2"]).to_numpy()
-                        )
+                        _stat, p = wilcoxon(x, y)
                     except ValueError:
                         p = 1.0
+                    except TypeError:
+                        # very old scipy versions may have different signatures; fall back to difference vector
+                        try:
+                            _stat, p = wilcoxon(d)
+                        except ValueError:
+                            p = 1.0
             pvals.loc[w1, w2] = p
             pvals.loc[w2, w1] = p
 
