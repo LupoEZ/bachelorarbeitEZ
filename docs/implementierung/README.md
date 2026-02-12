@@ -11,6 +11,7 @@ Dieses Verzeichnis dokumentiert **meine eigene Implementierung** (nicht die Refe
 
 - [Implementierungsplan (legacy; initialer Agent)](./implementation-plan.md)
 - [Entry Points & Ablauf](./entrypoints-and-flow.md)
+- [Workflow – Datenfluss (Messdaten → Analyse)](./workflow-datenfluss.md)
 - [Python Environments & requirements.txt](./environments-and-requirements.md)
 - [Dataset-Schema](./dataset-schema.md)
 - [Importer: Mühlbauer / jump3r](./data-import-jump3r.md)

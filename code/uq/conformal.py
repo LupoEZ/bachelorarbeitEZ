@@ -10,8 +10,7 @@ This module implements uncertainty quantification (UQ) primitives used by the RQ
   - Uses calibration residuals and nearest neighbors in feature space to compute a *per test point*
     conformal quantile.
 
-TODO:
-- Localized conformal not used or code-verified yet
+Guan's Localized Conformal Prediction (LCP, distance localizer) lives in `uq/lcp.py`.
 """
 
 from __future__ import annotations
@@ -25,6 +24,8 @@ from mapie.regression import MapieRegressor
 from sklearn.model_selection import KFold
 from sklearn.neighbors import NearestNeighbors
 from sklearn.preprocessing import StandardScaler
+
+from uq.lcp import GuanLcpSpec, predict_intervals_guan_lcp_split
 
 
 @dataclass(frozen=True)
@@ -62,7 +63,6 @@ def _validate_alpha(alpha: float) -> None:
 
     if not (0 < alpha < 1):
         raise ValueError("alpha must be in (0,1)")
-
 
 def predict_intervals_cv_plus(
     *,
