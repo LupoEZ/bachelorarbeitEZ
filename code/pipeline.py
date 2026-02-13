@@ -35,7 +35,7 @@ import pandas as pd
 
 from evaluation import regression_metrics
 from utils.io_utils import ensure_dirs, now_utc_iso, write_json
-from ml import ModelName, SplitSpec, as_numpy_xy, make_model, split_train_calib_test, split_train_test
+from ml import ModelName, SplitSpec, as_numpy_xy, make_model, split_train_test
 from utils.schema import (
     COL_CONFIG_ID,
     COL_SOURCE,
@@ -44,10 +44,10 @@ from utils.schema import (
     get_feature_columns_from_metadata,
     validate_target_col,
 )
-from uq.conformal import CvPlusSpec, LocalizedKnnSpec, predict_intervals_cv_plus, predict_intervals_localized_knn_split
+from uq.conformal import CvPlusSpec, predict_intervals_cv_plus
 
 
-CpMethod = Literal["cv_plus", "localized_knn"]
+CpMethod = Literal["cv_plus"]
 
 
 @dataclass(frozen=True)
@@ -60,7 +60,6 @@ class RunSpec:
         alpha: Miscoverage level for prediction intervals (target coverage: 1 - alpha).
         split: Train/calibration/test split specification (ratios + random seeds).
         cv_plus: Settings specific to CV+ prediction intervals.
-        localized: Settings specific to the localized KNN-based prediction intervals.
     """
 
     system: str
@@ -68,7 +67,6 @@ class RunSpec:
     alpha: float = 0.1
     split: SplitSpec = SplitSpec()
     cv_plus: CvPlusSpec = CvPlusSpec()
-    localized: LocalizedKnnSpec = LocalizedKnnSpec()
 
 
 @dataclass(frozen=True)
@@ -244,7 +242,7 @@ def run_pipeline(
             and the target column specified in `spec.target_col`.
         meta: Importer metadata dictionary. Must contain `columns.feature_columns`.
         model: Base regression model identifier used by `make_model`.
-        cp_method: Conformal Prediction method ("cv_plus" or "localized_knn").
+        cp_method: Conformal Prediction method (currently only "cv_plus").
         spec: Run specification (system/target/alpha + split + method settings).
         out_dir: Output directory for this run; will be created if missing.
 
@@ -363,45 +361,6 @@ def run_pipeline(
                 y_train=y_train,
                 X_test=X_test,
                 spec=cv_spec,
-            )
-
-            # Keep IDs to reattach configuration identifiers to test predictions.
-            test_ids = test_df[[COL_CONFIG_ID]].reset_index(drop=True)
-
-        elif cp_method == "localized_knn":
-            # Localized KNN method uses an explicit calibration split in addition to train/test.
-            train_df, calib_df, test_df = split_train_calib_test(df_workload, split=spec.split)
-            if len(calib_df) < 2 or len(train_df) < 2 or len(test_df) < 2:
-                metrics_rows.append(
-                    WorkloadMetricsRow.make_skipped(
-                        system=spec.system,
-                        source=df_workload[COL_SOURCE].iloc[0],
-                        workload_id=workload_id,
-                        model=model,
-                        cp_method=cp_method,
-                        target_col=spec.target_col,
-                        alpha=spec.alpha,
-                        n_total=int(len(df_workload)),
-                        n_total_before_dropna=n_before_dropna,
-                        n_test=int(len(test_df)),
-                        skip_reason="too_few_samples_for_localized_split",
-                    )
-                )
-                continue
-            X_train, y_train = as_numpy_xy(train_df, feature_cols=feature_cols, target_col=spec.target_col)
-            X_calib, y_calib = as_numpy_xy(calib_df, feature_cols=feature_cols, target_col=spec.target_col)
-            X_test, y_test = as_numpy_xy(test_df, feature_cols=feature_cols, target_col=spec.target_col)
-
-            # Use per-run alpha, but method-specific neighborhood size.
-            loc_spec = LocalizedKnnSpec(alpha=spec.alpha, n_neighbors=spec.localized.n_neighbors)
-            y_pred, y_lower, y_upper = predict_intervals_localized_knn_split(
-                estimator=estimator,
-                X_train=X_train,
-                y_train=y_train,
-                X_calib=X_calib,
-                y_calib=y_calib,
-                X_test=X_test,
-                spec=loc_spec,
             )
 
             # Keep IDs to reattach configuration identifiers to test predictions.

@@ -1,16 +1,10 @@
-"""Conformal prediction helpers (CV+ and localized split conformal).
+"""Conformal prediction helpers (CV+).
 
-This module implements uncertainty quantification (UQ) primitives used by the RQ1 pipeline:
+This module implements uncertainty quantification (UQ) primitives used by the RQ1 pipeline.
 
 - **CV+** (Cross-Validation+) via MAPIE's `MapieRegressor(method="plus")`
-  - See notes: `Bachelorarbeit Obsidian/.../Conformal Prediction Algorithmen.md`
-  - Reference implementation (supervisor): `Coding/Masterthesis-Pipeline/conf_pred.py`
-
-- **Localized conformal** (k-NN, split conformal)
-  - Uses calibration residuals and nearest neighbors in feature space to compute a *per test point*
-    conformal quantile.
-
-Guan's Localized Conformal Prediction (LCP, distance localizer) lives in `uq/lcp.py`.
+    - See notes: `Bachelorarbeit Obsidian/.../Conformal Prediction Algorithmen.md`
+    - Reference implementation (supervisor): `Coding/Masterthesis-Pipeline/conf_pred.py`
 """
 
 from __future__ import annotations
@@ -22,10 +16,6 @@ import numpy as np
 from mapie.conformity_scores import AbsoluteConformityScore, GammaConformityScore
 from mapie.regression import MapieRegressor
 from sklearn.model_selection import KFold
-from sklearn.neighbors import NearestNeighbors
-from sklearn.preprocessing import StandardScaler
-
-from uq.lcp import GuanLcpSpec, predict_intervals_guan_lcp_split
 
 
 @dataclass(frozen=True)
@@ -45,24 +35,12 @@ class CvPlusSpec:
     conformity_score: Literal["absolute", "gamma"] = "absolute"
 
 
-@dataclass(frozen=True)
-class LocalizedKnnSpec:
-    """Configuration for localized split conformal using k-NN on calibration residuals.
-
-    Attributes:
-        alpha: Miscoverage level (target coverage is approximately 1 - alpha).
-        n_neighbors: Number of nearest calibration points used per test point.
-    """
-
-    alpha: float = 0.1
-    n_neighbors: int = 200
-
-
 def _validate_alpha(alpha: float) -> None:
     """Validate that a miscoverage level alpha is in the open interval (0, 1)."""
 
     if not (0 < alpha < 1):
         raise ValueError("alpha must be in (0,1)")
+
 
 def predict_intervals_cv_plus(
     *,
@@ -124,47 +102,4 @@ def conformal_quantile(residuals: np.ndarray, *, alpha: float) -> float:
     q_level = float(np.ceil((r.size + 1) * (1 - alpha)) / r.size)
     q_level = min(max(q_level, 0.0), 1.0)
     return float(np.quantile(r, q_level, method="higher"))
-
-
-def predict_intervals_localized_knn_split(
-    *,
-    estimator: Any,
-    X_train: np.ndarray,
-    y_train: np.ndarray,
-    X_calib: np.ndarray,
-    y_calib: np.ndarray,
-    X_test: np.ndarray,
-    spec: LocalizedKnnSpec,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Localized conformal using k-NN on calibration residuals (split conformal).
-
-    This captures feature-dependent uncertainty by computing a per-test-point quantile
-    over residuals of nearest calibration points in feature space.
-    """
-    _validate_alpha(spec.alpha)
-
-    estimator.fit(X_train, y_train)
-
-    y_cal_pred = estimator.predict(X_calib)
-    calib_res = np.abs(y_calib - y_cal_pred)
-
-    scaler = StandardScaler().fit(X_train)
-    X_cal_s = scaler.transform(X_calib)
-    X_test_s = scaler.transform(X_test)
-
-    k = int(min(spec.n_neighbors, len(X_cal_s)))
-    if k < 2:
-        raise ValueError("Need at least 2 calibration points for localized conformal.")
-
-    nn = NearestNeighbors(n_neighbors=k).fit(X_cal_s)
-    _, indices = nn.kneighbors(X_test_s)
-
-    q = np.empty(len(X_test_s), dtype=float)
-    for i in range(len(X_test_s)):
-        q[i] = conformal_quantile(calib_res[indices[i]], alpha=spec.alpha)
-
-    y_pred = estimator.predict(X_test)
-    y_lower = y_pred - q
-    y_upper = y_pred + q
-    return y_pred, y_lower, y_upper
 
