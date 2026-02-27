@@ -18,6 +18,10 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+import os
+import shutil
+import subprocess
+import tempfile
 
 import numpy as np
 
@@ -29,6 +33,37 @@ if str(CODE_ROOT) not in sys.path:
 import uq.lcp as uq_lcp
 from uq.conformal import conformal_quantile
 from uq.lcp import GuanLcp, GuanLcpSpec
+
+
+def _docker_available() -> bool:
+    if shutil.which("docker") is None:
+        return False
+    try:
+        subprocess.run(["docker", "version"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except Exception:
+        return False
+
+
+def _docker_image_exists(tag: str) -> bool:
+    try:
+        subprocess.run(
+            ["docker", "image", "inspect", tag],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return True
+    except Exception:
+        return False
+
+
+def _docker_mount_path(host_dir: Path) -> str:
+    p = host_dir.resolve()
+    # For Docker Desktop on Windows, forward-slash paths are accepted (e.g. C:/Users/...).
+    if os.name == "nt":
+        return p.as_posix()
+    return str(p)
 
 
 def _sim_data_generator_1d_example2(*, sim_name: str, n: int, n0: int, m: int, alpha: float, seed: int) -> dict[str, np.ndarray]:
@@ -259,6 +294,150 @@ class TestGuanLcpDistance(unittest.TestCase):
         low = delta[s_test <= q25].mean()
         high = delta[s_test >= q75].mean()
         self.assertGreater(high, low)
+
+
+class TestGuanLcpOracleDocker(unittest.TestCase):
+    def test_docker_oracle_matches_python_small_instance(self) -> None:
+        docker_tag = os.environ.get("LCP_ORACLE_DOCKER_IMAGE", "bachelorarbeit-ez-lcp-oracle:1")
+        if not _docker_available():
+            self.skipTest("docker is not available")
+        if not _docker_image_exists(docker_tag):
+            self.skipTest(f"docker image not found: {docker_tag} (build it via BachelorarbeitEZ/lcp_oracle/Dockerfile)")
+
+        rng = np.random.default_rng(42)
+        n = 17
+        m = 5
+        alpha = 0.2
+        h = 0.7
+
+        V = np.abs(rng.normal(size=n))
+
+        A = rng.uniform(0.0, 1.0, size=(n, n))
+        D = (A + A.T) / 2.0
+        np.fill_diagonal(D, 0.0)
+
+        D_new = rng.uniform(0.0, 1.0, size=(m, n))
+
+        spec = GuanLcpSpec(alpha=alpha, h=h)
+        lcp = GuanLcp(spec=spec).fit(calib_scores=V, calib_distances=D)
+        delta_py = lcp.predict_band(test_distances=D_new)
+
+        with tempfile.TemporaryDirectory(prefix="lcp_oracle_") as tmp:
+            tmp_path = Path(tmp)
+            v_csv = tmp_path / "V.csv"
+            d_csv = tmp_path / "D.csv"
+            dnew_csv = tmp_path / "Dnew.csv"
+            out_csv = tmp_path / "band_V.csv"
+
+            np.savetxt(v_csv, V.reshape(-1, 1), delimiter=",")
+            np.savetxt(d_csv, D, delimiter=",")
+            np.savetxt(dnew_csv, D_new, delimiter=",")
+
+            host_mount = _docker_mount_path(tmp_path)
+
+            cmd = [
+                "docker",
+                "run",
+                "--rm",
+                "-v",
+                f"{host_mount}:/io",
+                docker_tag,
+                "--v",
+                "/io/V.csv",
+                "--d",
+                "/io/D.csv",
+                "--dnew",
+                "/io/Dnew.csv",
+                "--alpha",
+                str(alpha),
+                "--h",
+                str(h),
+                "--out",
+                "/io/band_V.csv",
+            ]
+            subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=180)
+
+            delta_r = np.loadtxt(out_csv, delimiter=",")
+            delta_r = np.asarray(delta_r, dtype=float).reshape(-1)
+
+        self.assertEqual(delta_py.shape, delta_r.shape)
+        np.testing.assert_allclose(delta_py, delta_r, rtol=0.0, atol=1e-8)
+
+    def test_docker_oracle_matches_python_example1_style(self) -> None:
+        """End-to-end oracle check mirroring `LCP-main/man/examples/example1.R`.
+
+        Notes:
+            - We do not rely on R's RNG. Instead, we generate deterministic inputs in Python
+              and pass the exact same matrices to the R oracle.
+            - The dimensions are scaled down compared to the example to keep the unit test fast.
+        """
+
+        docker_tag = os.environ.get("LCP_ORACLE_DOCKER_IMAGE", "bachelorarbeit-ez-lcp-oracle:1")
+        if not _docker_available():
+            self.skipTest("docker is not available")
+        if not _docker_image_exists(docker_tag):
+            self.skipTest(f"docker image not found: {docker_tag} (build it via BachelorarbeitEZ/lcp_oracle/Dockerfile)")
+
+        alpha = 0.05
+        h = 0.2
+
+        # Scaled-down sizes compared to example1.R (1000/1000/1000) to keep runtime low.
+        n0 = 250
+        m = 250
+
+        data = _sim_data_generator_1d_example2(sim_name="1D_setA", n=50, n0=n0, m=m, alpha=alpha, seed=2021)
+        x_cal = data["x_cal"].reshape(-1)
+        x_test = data["x_test"].reshape(-1)
+        y_cal = data["y_cal"]
+
+        D_cal = np.abs(x_cal[:, None] - x_cal[None, :])
+        D_new = np.abs(x_test[:, None] - x_cal[None, :])
+
+        eps = np.abs(y_cal)
+
+        spec = GuanLcpSpec(alpha=alpha, h=h)
+        delta_py = GuanLcp(spec=spec).fit(calib_scores=eps, calib_distances=D_cal).predict_band(test_distances=D_new)
+
+        with tempfile.TemporaryDirectory(prefix="lcp_oracle_example1_") as tmp:
+            tmp_path = Path(tmp)
+            v_csv = tmp_path / "V.csv"
+            d_csv = tmp_path / "D.csv"
+            dnew_csv = tmp_path / "Dnew.csv"
+            out_csv = tmp_path / "band_V.csv"
+
+            np.savetxt(v_csv, eps.reshape(-1, 1), delimiter=",")
+            np.savetxt(d_csv, D_cal, delimiter=",")
+            np.savetxt(dnew_csv, D_new, delimiter=",")
+
+            host_mount = _docker_mount_path(tmp_path)
+
+            cmd = [
+                "docker",
+                "run",
+                "--rm",
+                "-v",
+                f"{host_mount}:/io",
+                docker_tag,
+                "--v",
+                "/io/V.csv",
+                "--d",
+                "/io/D.csv",
+                "--dnew",
+                "/io/Dnew.csv",
+                "--alpha",
+                str(alpha),
+                "--h",
+                str(h),
+                "--out",
+                "/io/band_V.csv",
+            ]
+            subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=180)
+
+            delta_r = np.loadtxt(out_csv, delimiter=",")
+            delta_r = np.asarray(delta_r, dtype=float).reshape(-1)
+
+        self.assertEqual(delta_py.shape, delta_r.shape)
+        np.testing.assert_allclose(delta_py, delta_r, rtol=0.0, atol=1e-8)
 
     def test_auto_tune_distance_h_runs_and_returns_candidate(self) -> None:
         # Inspired by: `LCP-main/man/examples/example2.R`

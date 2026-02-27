@@ -26,6 +26,7 @@ Ein Run ist genau eine Kombination aus:
 - **Zielmetrik** \(T\): `target_col` (pro System eine oder mehrere Metrikspalten)
 - **ML-Modell** \(M\): `linear_regression` oder `random_forest`
 - **CP-Algorithmus** \(C\): `cv_plus` oder `localized_knn`
+ - **CP-Algorithmus** \(C\): `cv_plus` oder `lcp`
 
 Im Notebook sind diese Achsen explizit definiert:
 

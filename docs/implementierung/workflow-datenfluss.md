@@ -171,12 +171,12 @@ Ein Run ist eine Kombination aus:
 - **System** \(S\): z.B. `jump3r`
 - **Zielmetrik / Target-Spalte** \(T\): z.B. `time` (oder `cps`)
 - **ML-Modell** \(M\): `linear_regression` oder `random_forest` (siehe `code/ml.py`)
-- **CP-Methode** \(C\): `cv_plus` oder `localized_knn` (siehe `code/uq/conformal.py`)
+- **CP-Methode** \(C\): `cv_plus` oder `lcp`
 - **Split/Seed**: `SplitSpec(test_size, calib_size, random_state)` (siehe `code/ml.py`)
 - **Alpha**: z.B. `alpha=0.1` (target coverage \(= 1-\alpha\))
 
 Konfigurations-Bundles:
-- `code/pipeline.py::RunSpec` (system, target_col, alpha, split, cv_plus, localized)
+- `code/pipeline.py::RunSpec` (system, target_col, alpha, split, cv_plus, lcp)
 
 ## 4) Pipeline: Processed Dataset → Predictions + CP-Metriken
 
@@ -205,10 +205,10 @@ Für jedes `workload_id` passiert:
    - Wenn nach `dropna` weniger als 20 Samples: Workload wird **skipped**
 4. Split + Model Fit:
    - `cv_plus`: `split_train_test` (train/test)
-   - `localized_knn`: `split_train_calib_test` (train/calib/test)
+  - `lcp`: `split_train_calib_test` (train/calib/test)
 5. Prediction Intervals:
    - `cv_plus` via MAPIE: `code/uq/conformal.py::predict_intervals_cv_plus`
-   - `localized_knn`: `code/uq/conformal.py::predict_intervals_localized_knn_split`
+  - `lcp`: `code/uq/lcp.py::predict_intervals_guan_lcp_split`
 6. Metrics:
    - `code/evaluation.py::regression_metrics` (Coverage, Interval Width, MAE, MAPE)
 
@@ -230,6 +230,7 @@ Ansatzpunkte:
 - **Pfadpattern**:
   - `results/rq1/<system>/<model>/<cp_method>/<target_col>/metrics_per_workload.csv`
 - **Granularität**: 1 Zeile pro Workload
+- **Berechnungsbasis**: Alle Metriken in dieser Zeile werden **nur über das Testset** dieses Workloads berechnet (d.h. über genau die Test-Samples, die auch in `predictions_test.csv` für denselben `workload_id` stehen). Die Trainingsdaten werden nur für den Fit genutzt.
 - **Schema (aus `code/pipeline.py::WorkloadMetricsRow`)**:
   - Run IDs: `system, source, workload_id, model, cp_method, target_col, alpha`
   - Counts: `n_total, n_total_before_dropna, n_test`
@@ -248,10 +249,16 @@ Ansatzpunkte:
 - **Pfadpattern**:
   - `results/rq1/<system>/<model>/<cp_method>/<target_col>/predictions_test.csv`
 - **Granularität**: 1 Zeile pro Test-Sample
+- **Wichtig**: Dieses Artefakt enthält **ausschließlich Samples aus dem Test-Split** (keine Train- und keine Calibration-Samples).
 - **Schema (aus `code/pipeline.py`)**:
   - IDs/Run: `system, source, workload_id, config_id, model, cp_method, target_col, alpha`
   - Predictions: `y_true, y_pred`
   - Intervalle: `pi_lower, pi_upper, interval_width`
+- **Interpretation der Werte**:
+  - `y_true`: gemessener Zielwert (`target_col`) für den Testpunkt (aus dem processed Dataset, nach `dropna` und Split).
+  - `y_pred`: Punktvorhersage des pro-Workload trainierten Modells für denselben Testpunkt.
+  - `pi_lower`, `pi_upper`: untere/obere Grenze des Prediction Intervals der gewählten CP-Methode für denselben Testpunkt.
+  - `interval_width`: Breite des Intervalls (`pi_upper - pi_lower`), ggf. bereinigt (nicht-finite Breiten werden als `NaN` gespeichert, damit Downstream-Analysen robuste numerische Werte haben).
 - **Konkret (Beispiele)**:
   - jump3r:
     - `workload_id=beethoven.wav, config_id=102, y_true=5.91, y_pred≈8.34, pi=[4.16, 12.53]`

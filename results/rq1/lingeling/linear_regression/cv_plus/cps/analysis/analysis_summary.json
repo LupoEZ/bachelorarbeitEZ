@@ -1,13 +1,113 @@
 {
-  "aggregate_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\workload_aggregate_interval_width.csv",
-  "pairwise": {
-    "spearman_corr_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_spearman_interval_width.csv",
-    "spearman_n_common_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_n_common_interval_width.csv",
-    "wilcoxon_n_common_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_wilcoxon_n_common_interval_width.csv",
-    "wilcoxon_pvalues_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_wilcoxon_pvalues_interval_width.csv"
+  "artifacts": {
+    "abs_error": {
+      "aggregate_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\workload_aggregate_abs_error.csv",
+      "boxplot_pngs": [
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\abs_error_boxplot_part01of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\abs_error_boxplot_part02of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\abs_error_boxplot_part03of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\abs_error_boxplot_part04of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\abs_error_boxplot_part05of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\abs_error_boxplot_part06of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\abs_error_boxplot_part07of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\abs_error_boxplot_part08of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\abs_error_boxplot_part09of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\abs_error_boxplot_part10of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\abs_error_boxplot_part11of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\abs_error_boxplot_part12of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\abs_error_boxplot_part13of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\abs_error_boxplot_part14of14.png"
+      ],
+      "pairwise": {
+        "spearman_corr_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_spearman_abs_error.csv",
+        "spearman_n_common_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_n_common_abs_error.csv",
+        "wilcoxon_n_common_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_wilcoxon_n_common_abs_error.csv",
+        "wilcoxon_pvalues_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_wilcoxon_pvalues_abs_error.csv"
+      }
+    },
+    "ape": {
+      "aggregate_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\workload_aggregate_ape.csv",
+      "boxplot_pngs": [
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\ape_boxplot_part01of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\ape_boxplot_part02of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\ape_boxplot_part03of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\ape_boxplot_part04of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\ape_boxplot_part05of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\ape_boxplot_part06of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\ape_boxplot_part07of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\ape_boxplot_part08of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\ape_boxplot_part09of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\ape_boxplot_part10of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\ape_boxplot_part11of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\ape_boxplot_part12of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\ape_boxplot_part13of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\ape_boxplot_part14of14.png"
+      ],
+      "pairwise": {
+        "spearman_corr_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_spearman_ape.csv",
+        "spearman_n_common_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_n_common_ape.csv",
+        "wilcoxon_n_common_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_wilcoxon_n_common_ape.csv",
+        "wilcoxon_pvalues_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_wilcoxon_pvalues_ape.csv"
+      }
+    },
+    "covered": {
+      "aggregate_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\workload_aggregate_covered.csv",
+      "boxplot_pngs": [
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\covered_boxplot_part01of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\covered_boxplot_part02of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\covered_boxplot_part03of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\covered_boxplot_part04of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\covered_boxplot_part05of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\covered_boxplot_part06of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\covered_boxplot_part07of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\covered_boxplot_part08of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\covered_boxplot_part09of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\covered_boxplot_part10of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\covered_boxplot_part11of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\covered_boxplot_part12of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\covered_boxplot_part13of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\covered_boxplot_part14of14.png"
+      ],
+      "pairwise": {
+        "spearman_corr_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_spearman_covered.csv",
+        "spearman_n_common_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_n_common_covered.csv",
+        "wilcoxon_n_common_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_wilcoxon_n_common_covered.csv",
+        "wilcoxon_pvalues_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_wilcoxon_pvalues_covered.csv"
+      }
+    },
+    "interval_width": {
+      "aggregate_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\workload_aggregate_interval_width.csv",
+      "boxplot_pngs": [
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\interval_width_boxplot_part01of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\interval_width_boxplot_part02of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\interval_width_boxplot_part03of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\interval_width_boxplot_part04of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\interval_width_boxplot_part05of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\interval_width_boxplot_part06of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\interval_width_boxplot_part07of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\interval_width_boxplot_part08of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\interval_width_boxplot_part09of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\interval_width_boxplot_part10of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\interval_width_boxplot_part11of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\interval_width_boxplot_part12of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\interval_width_boxplot_part13of14.png",
+        "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\figures\\interval_width_boxplot_part14of14.png"
+      ],
+      "pairwise": {
+        "spearman_corr_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_spearman_interval_width.csv",
+        "spearman_n_common_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_n_common_interval_width.csv",
+        "wilcoxon_n_common_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_wilcoxon_n_common_interval_width.csv",
+        "wilcoxon_pvalues_csv": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps\\analysis\\pairwise_wilcoxon_pvalues_interval_width.csv"
+      }
+    }
   },
+  "metrics": [
+    "interval_width",
+    "abs_error",
+    "ape",
+    "covered"
+  ],
   "run_dir": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\rq1\\lingeling\\linear_regression\\cv_plus\\cps",
-  "value_col": "interval_width",
   "workloads": [
     "g2-Sz512_15128_1.smt2-cvc4",
     "g2-T65.2.0",

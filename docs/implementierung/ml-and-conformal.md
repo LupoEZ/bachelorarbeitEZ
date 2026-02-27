@@ -12,7 +12,8 @@ Implementierung der ML- und UQ-Schritte für RQ1:
   - `random_forest` (implementiert als `RandomForestRegressor` + `StandardScaler`)
 - Conformal Prediction Varianten:
   - `cv_plus` (CV+ via MAPIE)
-  - `localized_knn` (localized split conformal via k-NN auf Kalibrierungs-Residualen)
+  - `lcp` (Guan's Localized Conformal Prediction, distance-localized split conformal)
+
 
 Outputs pro Run-Konfiguration (`system × model × cp_method × target_col`):
 - `metrics_per_workload.csv`
@@ -31,7 +32,8 @@ Outputs pro Run-Konfiguration (`system × model × cp_method × target_col`):
 - Modell-/Split-Utilities: `BachelorarbeitEZ/code/ml.py` (`SplitSpec`, `make_model(...)`, Split-Funktionen)
 - CP-Methoden: `BachelorarbeitEZ/code/uq/conformal.py`
   - CV+ (MAPIE): `predict_intervals_cv_plus(...)`
-  - Localized k-NN (Split Conformal): `predict_intervals_localized_knn_split(...)`
+- LCP: `BachelorarbeitEZ/code/uq/lcp.py`
+  - Guan LCP (Split-Workflow): `predict_intervals_guan_lcp_split(...)`
 - Schema/Targets: `BachelorarbeitEZ/code/utils/schema.py` (`ALLOWED_TARGETS`)
 
 ### Inputs
@@ -40,12 +42,47 @@ Outputs pro Run-Konfiguration (`system × model × cp_method × target_col`):
 - Feature-Liste aus Importer-Metadaten: `meta["columns"]["feature_columns"]` (Pflicht; sonst bricht die Pipeline ab)
 - Seed + Split-Parameter: `SplitSpec` (train/test bzw. train/calib/test)
 
+## Interfaces: Welche Daten erwarten die CP-Algorithmen, was geben sie aus?
+
+Die Pipeline erwartet für jede CP-Methode dieselbe Rückgabeform:
+
+- Output: `(y_pred, y_lower, y_upper)` als NumPy Arrays für das Testset.
+
+### `cv_plus` (MAPIE CV+)
+
+- **Code**: `code/uq/conformal.py::predict_intervals_cv_plus`
+- **Split**: train/test (Calibration passiert *implizit* via KFold auf dem Trainingsset)
+- **Erwartete Inputs**:
+  - `estimator` (sklearn-Regressor)
+  - `X_train, y_train` (Train)
+  - `X_test` (Test)
+  - `CvPlusSpec(alpha, n_splits, random_state, conformity_score)`
+- **Output**:
+  - `y_pred` (Point predictions)
+  - `y_lower, y_upper` (MAPIE Interval bounds)
+
+### `lcp` (Guan LCP, distance-localized split conformal)
+
+- **Code**: `code/uq/lcp.py::predict_intervals_guan_lcp_split` (Wrapper)
+- **Split**: train/calib/test (Calibration ist explizit)
+- **Erwartete Inputs**:
+  - `estimator` (sklearn-Regressor)
+  - `X_train, y_train` (Train)
+  - `X_calib, y_calib` (Calibration)
+  - `X_test` (Test)
+  - `GuanLcpSpec(alpha, h)`
+- **Output**:
+  - `y_pred` (Point predictions)
+  - `y_lower, y_upper` (symmetrisch um `y_pred`: `y_pred ± delta(x)`)
+
 ### CV+ (High-level)
 - Split: train/test (deterministisch über `SplitSpec.random_state`)
 - Implementiert via **MAPIE**: `MapieRegressor(method="plus", cv=KFold(...), agg_function="median")` auf dem Trainingsset.
 - Danach Vorhersageintervalle für das Testset (für Coverage/Width Evaluation).
 
 ### Localized (High-level)
+
+Aktuell wird statt einer k-NN-Variante `lcp` genutzt (distance-localized Gewichte nach Guan).
 - Split: train/calib/test (Calibration ist explizit)
 - Nutzt Residuen und Feature-Distanzen (k-NN im standardisierten Feature-Space).
 - Für jeden Testpunkt: quantilbasierte Intervallbreite aus Residuen der k nächsten Calibration-Nachbarn → Intervall \(y_\text{pred} \pm q\).

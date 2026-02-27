@@ -30,7 +30,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
+
+import gc
 
 import matplotlib
 
@@ -47,21 +49,66 @@ from utils.io_utils import write_json
 
 @dataclass(frozen=True)
 class PairwiseSpec:
-    """Configuration for pairwise workload comparisons and plots.
+    """Configuration for workload-level analysis, pairwise comparisons, and plots.
 
     Attributes:
-        value_col: Numeric column to compare across workloads (default: interval width).
+        value_col: Backwards-compatible single metric to analyze.
+        value_cols: Optional list of metrics to analyze. If set, it takes precedence over `value_col`.
+            Metrics can be either columns already present in `predictions_test.csv` (e.g. `interval_width`)
+            or derived metrics that this module can compute from predictions:
+            - `abs_error`: |y_true - y_pred|
+            - `ape`: |y_true - y_pred| / max(|y_true|, eps)
+            - `covered`: 1 if y_true in [pi_lower, pi_upper] else 0
         id_col: Identifier column used to align rows across workloads (default: config id).
         workload_col: Column name that identifies workloads.
         min_common: Minimum number of common ids required to compute a statistic.
-        max_workloads_for_plots: Safety guard to avoid generating huge plots/matrices.
+        max_workloads_for_plots: Safety guard to avoid generating huge pairwise plots/matrices (heatmaps).
+        boxplot_chunk_size: If the number of workloads is large, generate multiple boxplots in chunks of this size.
     """
 
     value_col: str = "interval_width"
+    value_cols: list[str] | None = None
     id_col: str = "config_id"
     workload_col: str = "workload_id"
     min_common: int = 10
     max_workloads_for_plots: int = 50
+    boxplot_chunk_size: int = 20
+
+
+def _metrics_to_analyze(spec: PairwiseSpec) -> list[str]:
+    if spec.value_cols is not None:
+        return list(spec.value_cols)
+    return [spec.value_col]
+
+
+def _ensure_derived_metrics(df: pd.DataFrame) -> pd.DataFrame:
+    """Add derived, per-test-sample metric columns if possible.
+
+    This keeps the analysis centered on `predictions_test.csv` (per test sample / config)
+    and enables analyzing performance-related metrics (MAE/MAPE) at the same granularity.
+    """
+
+    required = {"y_true", "y_pred", "pi_lower", "pi_upper"}
+    if not required.issubset(df.columns):
+        return df
+
+    y_true = df["y_true"].to_numpy(dtype=float, copy=False)
+    y_pred = df["y_pred"].to_numpy(dtype=float, copy=False)
+    pi_lower = df["pi_lower"].to_numpy(dtype=float, copy=False)
+    pi_upper = df["pi_upper"].to_numpy(dtype=float, copy=False)
+
+    abs_error = np.abs(y_true - y_pred)
+    eps = np.finfo(float).eps
+    ape = abs_error / np.maximum(np.abs(y_true), eps)
+    covered = ((y_true >= pi_lower) & (y_true <= pi_upper)).astype(float)
+
+    if "abs_error" not in df.columns:
+        df = df.assign(abs_error=abs_error)
+    if "ape" not in df.columns:
+        df = df.assign(ape=ape)
+    if "covered" not in df.columns:
+        df = df.assign(covered=covered)
+    return df
 
 
 def load_predictions(path: Path) -> pd.DataFrame:
@@ -106,31 +153,44 @@ def pairwise_spearman(
     corr = pd.DataFrame(index=workloads, columns=workloads, dtype=float)
     n_common = pd.DataFrame(index=workloads, columns=workloads, dtype=int)
 
-    # Pre-slice per workload to avoid repeating filters inside the nested loops.
-    by_w = {w: df[df[spec.workload_col] == w][[spec.id_col, spec.value_col]].dropna() for w in workloads}
+    # Memory-efficient representation per workload: sorted arrays for fast intersection.
+    arrays_by_w: dict[Any, tuple[np.ndarray, np.ndarray]] = {}
+    for w, g in df[[spec.workload_col, spec.id_col, spec.value_col]].dropna().groupby(spec.workload_col, sort=True):
+        ids = g[spec.id_col].to_numpy(copy=False)
+        vals = g[spec.value_col].to_numpy(dtype=float, copy=False)
+        order = np.argsort(ids)
+        arrays_by_w[w] = (ids[order], vals[order])
 
     for i, w1 in enumerate(workloads):
         corr.loc[w1, w1] = 1.0
-        n_common.loc[w1, w1] = len(by_w[w1])
+        ids1, x1 = arrays_by_w.get(w1, (np.array([], dtype=float), np.array([], dtype=float)))
+        n_common.loc[w1, w1] = int(len(ids1))
         for j in range(i + 1, len(workloads)):
             w2 = workloads[j]
-            # Inner join on config ids to align the same configuration across workloads.
-            merged = by_w[w1].merge(by_w[w2], on=spec.id_col, suffixes=("_1", "_2"))
-            n = len(merged)
+            ids2, x2 = arrays_by_w.get(w2, (np.array([], dtype=float), np.array([], dtype=float)))
+            # Align via intersection of config ids without allocating a merged DataFrame.
+            _common, idx1, idx2 = np.intersect1d(ids1, ids2, assume_unique=False, return_indices=True)
+            n = int(len(idx1))
             n_common.loc[w1, w2] = n
             n_common.loc[w2, w1] = n
+
             if n < spec.min_common:
                 c = np.nan
             else:
-                x = merged[f"{spec.value_col}_1"].to_numpy(dtype=float, copy=False)
-                y = merged[f"{spec.value_col}_2"].to_numpy(dtype=float, copy=False)
+                x = x1[idx1]
+                y = x2[idx2]
 
-                # Spearman is undefined if either input is constant (SciPy would warn and return NaN).
+                # Spearman is undefined if either input is constant.
                 if np.nanmax(x) == np.nanmin(x) or np.nanmax(y) == np.nanmin(y):
                     c = np.nan
                 else:
-                    # Spearman correlation of paired values (rank-based, robust to monotonic transforms).
-                    c, _p = spearmanr(x, y)
+                    res = spearmanr(x, y)
+                    if hasattr(res, "statistic"):
+                        c_val = cast(Any, res).statistic
+                    else:
+                        c_val = cast(Any, res)[0]
+                    c = float(c_val)
+
             corr.loc[w1, w2] = c
             corr.loc[w2, w1] = c
 
@@ -162,28 +222,32 @@ def pairwise_wilcoxon_pvalues(
     pvals = pd.DataFrame(index=workloads, columns=workloads, dtype=float)
     n_common = pd.DataFrame(index=workloads, columns=workloads, dtype=int)
 
-    # Pre-slice per workload to avoid repeating filters inside the nested loops.
-    by_w = {w: df[df[spec.workload_col] == w][[spec.id_col, spec.value_col]].dropna() for w in workloads}
+    arrays_by_w: dict[Any, tuple[np.ndarray, np.ndarray]] = {}
+    for w, g in df[[spec.workload_col, spec.id_col, spec.value_col]].dropna().groupby(spec.workload_col, sort=True):
+        ids = g[spec.id_col].to_numpy(copy=False)
+        vals = g[spec.value_col].to_numpy(dtype=float, copy=False)
+        order = np.argsort(ids)
+        arrays_by_w[w] = (ids[order], vals[order])
 
     for i, w1 in enumerate(workloads):
         pvals.loc[w1, w1] = 1.0
-        n_common.loc[w1, w1] = len(by_w[w1])
+        ids1, x1 = arrays_by_w.get(w1, (np.array([], dtype=float), np.array([], dtype=float)))
+        n_common.loc[w1, w1] = int(len(ids1))
         for j in range(i + 1, len(workloads)):
             w2 = workloads[j]
-            # Inner join on ids to ensure paired comparisons over the same configurations.
-            merged = by_w[w1].merge(by_w[w2], on=spec.id_col, suffixes=("_1", "_2"))
-            n = len(merged)
+            ids2, x2 = arrays_by_w.get(w2, (np.array([], dtype=float), np.array([], dtype=float)))
+            _common, idx1, idx2 = np.intersect1d(ids1, ids2, assume_unique=False, return_indices=True)
+            n = int(len(idx1))
             n_common.loc[w1, w2] = n
             n_common.loc[w2, w1] = n
+
             if n < spec.min_common:
                 p = np.nan
             else:
-                x = merged[f"{spec.value_col}_1"].to_numpy(dtype=float, copy=False)
-                y = merged[f"{spec.value_col}_2"].to_numpy(dtype=float, copy=False)
+                x = x1[idx1]
+                y = x2[idx2]
                 d = x - y
 
-                # SciPy raises if all paired differences are exactly zero.
-                # In that case the two paired samples are identical -> no evidence for a shift.
                 if np.all(d == 0):
                     p = 1.0
                 else:
@@ -192,11 +256,11 @@ def pairwise_wilcoxon_pvalues(
                     except ValueError:
                         p = 1.0
                     except TypeError:
-                        # very old scipy versions may have different signatures; fall back to difference vector
                         try:
                             _stat, p = wilcoxon(d)
                         except ValueError:
                             p = 1.0
+
             pvals.loc[w1, w2] = p
             pvals.loc[w2, w1] = p
 
@@ -236,6 +300,45 @@ def _plot_workload_boxplot(df: pd.DataFrame, *, spec: PairwiseSpec, out_path: Pa
     plt.close()
 
 
+def _plot_workload_boxplots_chunked(
+    df: pd.DataFrame,
+    *,
+    spec: PairwiseSpec,
+    out_dir: Path,
+    title_prefix: str,
+) -> list[str]:
+    """Generate one or multiple boxplots, chunked by workload to keep plots readable."""
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    workloads = sorted(df[spec.workload_col].unique())
+    if not workloads:
+        return []
+
+    chunk_size = int(spec.boxplot_chunk_size)
+    if chunk_size <= 0:
+        raise ValueError("boxplot_chunk_size must be positive")
+
+    n_parts = int(np.ceil(len(workloads) / chunk_size))
+    out_paths: list[str] = []
+    for part_idx in range(n_parts):
+        start = part_idx * chunk_size
+        end = min((part_idx + 1) * chunk_size, len(workloads))
+        w_chunk = workloads[start:end]
+        df_chunk = df[df[spec.workload_col].isin(w_chunk)]
+
+        if n_parts == 1:
+            filename = f"{spec.value_col}_boxplot.png"
+            title = f"{title_prefix} – {spec.value_col}"
+        else:
+            filename = f"{spec.value_col}_boxplot_part{part_idx + 1:02d}of{n_parts:02d}.png"
+            title = f"{title_prefix} – {spec.value_col} (part {part_idx + 1}/{n_parts})"
+
+        out_path = out_dir / filename
+        _plot_workload_boxplot(df_chunk, spec=spec, out_path=out_path, title=title)
+        out_paths.append(str(out_path))
+    return out_paths
+
+
 def analyze_run_dir(
     *,
     run_dir: Path,
@@ -262,78 +365,118 @@ def analyze_run_dir(
         raise FileNotFoundError(f"Missing {preds_path}")
 
     df = load_predictions(preds_path)
+    df = _ensure_derived_metrics(df)
     workloads = sorted(df[spec.workload_col].unique())
+
+    metrics = _metrics_to_analyze(spec)
 
     out_dir = run_dir / "analysis"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Workload-level aggregates
-    # Aggregate the value distribution per workload to enable workload-level comparisons.
-    agg = (
-        df.groupby(spec.workload_col)[spec.value_col]
-        .agg(["count", "mean", "median", "std", "min", "max"])
-        .reset_index()
-        .rename(columns={spec.workload_col: "workload_id"})
-    )
-    agg_path = out_dir / f"workload_aggregate_{spec.value_col}.csv"
-    agg.to_csv(agg_path, index=False)
-
     result: dict[str, Any] = {
         "run_dir": str(run_dir),
         "workloads": workloads,
-        "value_col": spec.value_col,
-        "aggregate_csv": str(agg_path),
-        "pairwise": {},
+        "metrics": metrics,
+        "artifacts": {},
     }
 
-    # Basic plot: distribution per workload (kept in `run_dir/figures` for consistency with older runs).
-    if not df.empty and len(workloads) <= spec.max_workloads_for_plots:
-        boxplot_path = run_dir / "figures" / f"{spec.value_col}_boxplot.png"
-        _plot_workload_boxplot(
-            df,
-            spec=spec,
-            out_path=boxplot_path,
-            title=f"Boxplot per workload – {spec.value_col}",
+    for metric in metrics:
+        if metric not in df.columns:
+            raise KeyError(
+                f"Metric '{metric}' not found in predictions dataframe. "
+                f"Available columns: {sorted(df.columns)}"
+            )
+
+        # Coverage is a bounded/binary indicator at sample-level.
+        # Pairwise Spearman/Wilcoxon and boxplots are typically not meaningful for it,
+        # and can be misleading. We therefore only aggregate it.
+        aggregate_only = metric == "covered"
+
+        # Create a temporary spec for this metric to re-use pairwise/plot helpers.
+        spec_m = PairwiseSpec(
+            value_col=metric,
+            value_cols=None,
+            id_col=spec.id_col,
+            workload_col=spec.workload_col,
+            min_common=spec.min_common,
+            max_workloads_for_plots=spec.max_workloads_for_plots,
+            boxplot_chunk_size=spec.boxplot_chunk_size,
         )
-        result["boxplot_png"] = str(boxplot_path)
 
-    # Pairwise only if multiple workloads
-    if len(workloads) >= 2:
-        corr, n_corr = pairwise_spearman(df, spec=spec)
-        corr_path = out_dir / f"pairwise_spearman_{spec.value_col}.csv"
-        n_corr_path = out_dir / f"pairwise_n_common_{spec.value_col}.csv"
-        corr.to_csv(corr_path)
-        n_corr.to_csv(n_corr_path)
+        # Reduce working set for this metric to keep memory bounded.
+        df_metric = df[[spec_m.workload_col, spec_m.id_col, spec_m.value_col]].dropna()
 
-        pvals, n_wx = pairwise_wilcoxon_pvalues(df, spec=spec)
-        pvals_path = out_dir / f"pairwise_wilcoxon_pvalues_{spec.value_col}.csv"
-        n_wx_path = out_dir / f"pairwise_wilcoxon_n_common_{spec.value_col}.csv"
-        pvals.to_csv(pvals_path)
-        n_wx.to_csv(n_wx_path)
+        # Workload-level aggregates (per metric)
+        agg = (
+            df_metric.groupby(spec_m.workload_col)[spec_m.value_col]
+            .agg(["count", "mean", "median", "std", "min", "max"])
+            .reset_index()
+            .rename(columns={spec_m.workload_col: "workload_id"})
+        )
+        agg_path = out_dir / f"workload_aggregate_{metric}.csv"
+        agg.to_csv(agg_path, index=False)
 
-        result["pairwise"] = {
-            "spearman_corr_csv": str(corr_path),
-            "spearman_n_common_csv": str(n_corr_path),
-            "wilcoxon_pvalues_csv": str(pvals_path),
-            "wilcoxon_n_common_csv": str(n_wx_path),
+        metric_result: dict[str, Any] = {
+            "aggregate_csv": str(agg_path),
         }
 
-        # Plots (guard for huge matrices)
-        if len(workloads) <= spec.max_workloads_for_plots:
-            _plot_heatmap(
-                corr,
-                out_path=out_dir / f"heatmap_spearman_{spec.value_col}.png",
-                title=f"Spearman (pairwise) – {spec.value_col}",
-                vmin=-1.0,
-                vmax=1.0,
+        # Boxplots: chunked to keep readability (stored in `run_dir/figures`).
+        if not aggregate_only and not df_metric.empty:
+            boxplot_paths = _plot_workload_boxplots_chunked(
+                df_metric,
+                spec=spec_m,
+                out_dir=run_dir / "figures",
+                title_prefix="Boxplot per workload",
             )
-            _plot_heatmap(
-                pvals,
-                out_path=out_dir / f"heatmap_wilcoxon_pvalues_{spec.value_col}.png",
-                title=f"Wilcoxon p-values (pairwise) – {spec.value_col}",
-                vmin=0.0,
-                vmax=1.0,
-            )
+            metric_result["boxplot_pngs"] = boxplot_paths
+
+        # Pairwise only if multiple workloads
+        if (not aggregate_only) and len(workloads) >= 2:
+            corr, n_corr = pairwise_spearman(df_metric, spec=spec_m)
+            corr_path = out_dir / f"pairwise_spearman_{metric}.csv"
+            n_corr_path = out_dir / f"pairwise_n_common_{metric}.csv"
+            corr.to_csv(corr_path)
+            n_corr.to_csv(n_corr_path)
+
+            pvals, n_wx = pairwise_wilcoxon_pvalues(df_metric, spec=spec_m)
+            pvals_path = out_dir / f"pairwise_wilcoxon_pvalues_{metric}.csv"
+            n_wx_path = out_dir / f"pairwise_wilcoxon_n_common_{metric}.csv"
+            pvals.to_csv(pvals_path)
+            n_wx.to_csv(n_wx_path)
+
+            metric_result["pairwise"] = {
+                "spearman_corr_csv": str(corr_path),
+                "spearman_n_common_csv": str(n_corr_path),
+                "wilcoxon_pvalues_csv": str(pvals_path),
+                "wilcoxon_n_common_csv": str(n_wx_path),
+            }
+
+            # Heatmaps (guard for huge matrices)
+            if len(workloads) <= spec_m.max_workloads_for_plots:
+                _plot_heatmap(
+                    corr,
+                    out_path=out_dir / f"heatmap_spearman_{metric}.png",
+                    title=f"Spearman (pairwise) – {metric}",
+                    vmin=-1.0,
+                    vmax=1.0,
+                )
+                _plot_heatmap(
+                    pvals,
+                    out_path=out_dir / f"heatmap_wilcoxon_pvalues_{metric}.png",
+                    title=f"Wilcoxon p-values (pairwise) – {metric}",
+                    vmin=0.0,
+                    vmax=1.0,
+                )
+                metric_result["heatmaps"] = {
+                    "spearman_png": str(out_dir / f"heatmap_spearman_{metric}.png"),
+                    "wilcoxon_pvalues_png": str(out_dir / f"heatmap_wilcoxon_pvalues_{metric}.png"),
+                }
+
+        result["artifacts"][metric] = metric_result
+
+        # Proactively free memory (important for long notebook runs / limited-RAM VMs).
+        del df_metric
+        gc.collect()
 
     summary_path = out_dir / "analysis_summary.json"
     write_json(summary_path, result)

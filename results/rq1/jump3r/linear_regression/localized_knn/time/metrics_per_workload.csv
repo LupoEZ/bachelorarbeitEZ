@@ -1,7 +1,0 @@
-system,source,workload_id,model,cp_method,target_col,alpha,n_total,n_total_before_dropna,n_test,coverage,mean_interval_width,median_interval_width,mae,mape,skipped,skip_reason
-jump3r,muehlbauer,beethoven.wav,linear_regression,localized_knn,time,0.1,4196,4196,840,0.9238095238095239,9.935117991652081,10.027566209212498,2.2205692196627664,0.25788938010923185,False,
-jump3r,muehlbauer,dual-channel.wav,linear_regression,localized_knn,time,0.1,4196,4196,840,0.9428571428571428,2.754143825643083,2.831203350599285,0.5993544233676995,0.23245015706296324,False,
-jump3r,muehlbauer,helix.wav,linear_regression,localized_knn,time,0.1,4196,4196,840,0.9416666666666667,5.0027415412365155,5.08485850815844,1.0579499941318025,0.24246995437788943,False,
-jump3r,muehlbauer,single-channel.wav,linear_regression,localized_knn,time,0.1,4196,4196,840,0.9261904761904762,1.4021880231907826,1.420753112952685,0.326254891098314,0.188608557483698,False,
-jump3r,muehlbauer,speech.wav,linear_regression,localized_knn,time,0.1,4196,4196,840,0.9202380952380952,3.32732588348975,3.392645114911579,0.7933309567570597,0.19556835599021843,False,
-jump3r,muehlbauer,sweep.wav,linear_regression,localized_knn,time,0.1,4196,4196,840,0.9238095238095239,0.28971022582626615,0.3002030012223331,0.06834145810192882,0.11750291324802654,False,

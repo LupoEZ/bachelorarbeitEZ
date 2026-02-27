@@ -33,6 +33,20 @@ def coverage_score(y_true: np.ndarray, y_lower: np.ndarray, y_upper: np.ndarray)
 
     Coverage is the fraction of samples where `y_true` lies within `[y_lower, y_upper]`.
     """
+    y_true = np.asarray(y_true, dtype=float).reshape(-1)
+    y_lower = np.asarray(y_lower, dtype=float).reshape(-1)
+    y_upper = np.asarray(y_upper, dtype=float).reshape(-1)
+    if not (y_true.size == y_lower.size == y_upper.size):
+        raise ValueError("y_true, y_lower, y_upper must have the same length")
+
+    # MAPIE rejects +/-inf bounds, but some CP methods (e.g., LCP) can legitimately
+    # return unbounded intervals (Inf) for certain inputs.
+    if np.isinf(y_lower).any() or np.isinf(y_upper).any():
+        if np.isnan(y_true).any() or np.isnan(y_lower).any() or np.isnan(y_upper).any():
+            raise ValueError("coverage_score does not support NaN values")
+        covered = (y_true >= y_lower) & (y_true <= y_upper)
+        return float(np.mean(covered))
+
     # Delegate to MAPIE to match the supervisor's reference pipeline.
     return float(regression_coverage_score(y_true, y_lower, y_upper))
 

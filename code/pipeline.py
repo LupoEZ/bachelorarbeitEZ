@@ -35,7 +35,7 @@ import pandas as pd
 
 from evaluation import regression_metrics
 from utils.io_utils import ensure_dirs, now_utc_iso, write_json
-from ml import ModelName, SplitSpec, as_numpy_xy, make_model, split_train_test
+from ml import ModelName, SplitSpec, as_numpy_xy, make_model, split_train_calib_test, split_train_test
 from utils.schema import (
     COL_CONFIG_ID,
     COL_SOURCE,
@@ -45,9 +45,10 @@ from utils.schema import (
     validate_target_col,
 )
 from uq.conformal import CvPlusSpec, predict_intervals_cv_plus
+from uq.lcp import GuanLcpSpec, predict_intervals_guan_lcp_split
 
 
-CpMethod = Literal["cv_plus"]
+CpMethod = Literal["cv_plus", "lcp"]
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,7 @@ class RunSpec:
         alpha: Miscoverage level for prediction intervals (target coverage: 1 - alpha).
         split: Train/calibration/test split specification (ratios + random seeds).
         cv_plus: Settings specific to CV+ prediction intervals.
+        lcp: Settings specific to Guan's LCP (distance-localized split conformal).
     """
 
     system: str
@@ -67,6 +69,7 @@ class RunSpec:
     alpha: float = 0.1
     split: SplitSpec = SplitSpec()
     cv_plus: CvPlusSpec = CvPlusSpec()
+    lcp: GuanLcpSpec = GuanLcpSpec()
 
 
 @dataclass(frozen=True)
@@ -88,6 +91,8 @@ class WorkloadMetricsRow:
     median_interval_width: float
     mae: float
     mape: float
+    n_non_finite_intervals: int
+    frac_non_finite_intervals: float
     skipped: bool
     skip_reason: str | None
 
@@ -125,6 +130,8 @@ class WorkloadMetricsRow:
             median_interval_width=float(np.nan),
             mae=float(np.nan),
             mape=float(np.nan),
+            n_non_finite_intervals=0,
+            frac_non_finite_intervals=float(np.nan),
             skipped=True,
             skip_reason=skip_reason,
         )
@@ -148,6 +155,8 @@ class WorkloadMetricsRow:
         median_interval_width: float,
         mae: float,
         mape: float,
+        n_non_finite_intervals: int,
+        frac_non_finite_intervals: float,
     ) -> "WorkloadMetricsRow":
         """Create a successful workload row."""
 
@@ -167,6 +176,8 @@ class WorkloadMetricsRow:
             median_interval_width=float(median_interval_width),
             mae=float(mae),
             mape=float(mape),
+            n_non_finite_intervals=int(n_non_finite_intervals),
+            frac_non_finite_intervals=float(frac_non_finite_intervals),
             skipped=False,
             skip_reason=None,
         )
@@ -186,7 +197,13 @@ def _env_versions() -> dict[str, Any]:
     import numpy
     import pandas
     import sklearn
-    import mapie
+
+    try:
+        import mapie  # type: ignore
+
+        mapie_version: str | None = mapie.__version__
+    except Exception:
+        mapie_version = None
 
     return {
         "python": sys.version,
@@ -194,7 +211,7 @@ def _env_versions() -> dict[str, Any]:
         "numpy": numpy.__version__,
         "pandas": pandas.__version__,
         "sklearn": sklearn.__version__,
-        "mapie": mapie.__version__,
+        "mapie": mapie_version,
     }
 
 
@@ -242,7 +259,7 @@ def run_pipeline(
             and the target column specified in `spec.target_col`.
         meta: Importer metadata dictionary. Must contain `columns.feature_columns`.
         model: Base regression model identifier used by `make_model`.
-        cp_method: Conformal Prediction method (currently only "cv_plus").
+        cp_method: Conformal Prediction method ("cv_plus" or "lcp").
         spec: Run specification (system/target/alpha + split + method settings).
         out_dir: Output directory for this run; will be created if missing.
 
@@ -366,8 +383,52 @@ def run_pipeline(
             # Keep IDs to reattach configuration identifiers to test predictions.
             test_ids = test_df[[COL_CONFIG_ID]].reset_index(drop=True)
 
+        elif cp_method == "lcp":
+            # LCP uses an explicit calibration set: train/calib/test.
+            train_df, calib_df, test_df = split_train_calib_test(df_workload, split=spec.split)
+            if len(train_df) < 2 or len(calib_df) < 2 or len(test_df) < 2:
+                metrics_rows.append(
+                    WorkloadMetricsRow.make_skipped(
+                        system=spec.system,
+                        source=df_workload[COL_SOURCE].iloc[0],
+                        workload_id=workload_id,
+                        model=model,
+                        cp_method=cp_method,
+                        target_col=spec.target_col,
+                        alpha=spec.alpha,
+                        n_total=int(len(df_workload)),
+                        n_total_before_dropna=n_before_dropna,
+                        n_test=int(len(test_df)),
+                        skip_reason="too_few_samples_after_split",
+                    )
+                )
+                continue
+
+            X_train, y_train = as_numpy_xy(train_df, feature_cols=feature_cols, target_col=spec.target_col)
+            X_calib, y_calib = as_numpy_xy(calib_df, feature_cols=feature_cols, target_col=spec.target_col)
+            X_test, y_test = as_numpy_xy(test_df, feature_cols=feature_cols, target_col=spec.target_col)
+
+            # Keep per-run alpha; allow h to be configured separately in the spec.
+            lcp_spec = GuanLcpSpec(alpha=spec.alpha, h=spec.lcp.h)
+            y_pred, y_lower, y_upper = predict_intervals_guan_lcp_split(
+                estimator=estimator,
+                X_train=X_train,
+                y_train=y_train,
+                X_calib=X_calib,
+                y_calib=y_calib,
+                X_test=X_test,
+                spec=lcp_spec,
+            )
+
+            test_ids = test_df[[COL_CONFIG_ID]].reset_index(drop=True)
+
         else:
             raise ValueError(f"Unknown cp_method: {cp_method}")
+
+        interval_width_raw = np.asarray(y_upper, dtype=float) - np.asarray(y_lower, dtype=float)
+        non_finite_mask = ~np.isfinite(interval_width_raw)
+        n_non_finite = int(np.sum(non_finite_mask))
+        frac_non_finite = float(n_non_finite / len(interval_width_raw)) if len(interval_width_raw) else float(np.nan)
 
         # Compute metrics on the held-out test set for this workload.
         m = regression_metrics(y_true=y_test, y_pred=y_pred, y_lower=y_lower, y_upper=y_upper)
@@ -389,8 +450,13 @@ def run_pipeline(
                 median_interval_width=m.median_interval_width,
                 mae=m.mae,
                 mape=m.mape,
+                n_non_finite_intervals=n_non_finite,
+                frac_non_finite_intervals=frac_non_finite,
             )
         )
+
+        interval_width_clean = interval_width_raw.copy()
+        interval_width_clean[non_finite_mask] = np.nan
 
         pred_df = pd.DataFrame(
             {
@@ -407,7 +473,9 @@ def run_pipeline(
                 "y_pred": y_pred,
                 "pi_lower": y_lower,
                 "pi_upper": y_upper,
-                "interval_width": (y_upper - y_lower),
+                # Keep bounds as-is (may include +/-inf), but sanitize width for downstream
+                # analysis pipelines that assume finite numeric values.
+                "interval_width": interval_width_clean,
             }
         )
         pred_rows.append(pred_df)
