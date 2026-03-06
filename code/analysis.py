@@ -3,13 +3,13 @@
 This module analyzes a single run directory produced by `pipeline.run_pipeline`.
 It reads the test-sample level predictions (`predictions_test.csv`) and derives:
 - workload-level aggregates (mean/median/std/min/max of a chosen value)
-- optional diagnostic plots (boxplot per workload, heatmaps for pairwise matrices)
+- optional diagnostic plots (boxplot per workload)
 
 Inputs:
 - `<run_dir>/predictions_test.csv` with at least:
   - `workload_id` (workload identifier)
-  - `config_id` (identifier to align samples across workloads)
-  - a numeric `value_col` (default: `interval_width`)
+    - prediction-related columns used to derive metrics (e.g. `y_true`, `y_pred`, `pi_lower`, `pi_upper`)
+    - one or more numeric metric columns to aggregate (e.g. `interval_width`)
 
 Outputs (written under the same run directory):
 - `<run_dir>/analysis/workload_aggregate_<value_col>.csv`

@@ -1,8 +1,8 @@
-"""RQ1 pipeline: train models and quantify uncertainty per workload.
+"""Pipeline: train models and quantify uncertainty per workload.
 
-This module implements the core pipeline used for RQ1 ("Workload-Sensitivität von
-Unsicherheiten"): for each workload of a configurable software system it trains a
-regression model and computes prediction intervals via Conformal Prediction.
+This module implements the core pipeline for workload-separated modeling and
+uncertainty quantification: for each workload of a configurable software system it
+trains a regression model and computes prediction intervals via Conformal Prediction.
 
 Inputs:
 - A processed dataset CSV (canonical schema with workload + configuration ids)
@@ -252,7 +252,7 @@ def run_pipeline(
     - appends test-only predictions/intervals for later analysis
 
     The function persists CSV/JSON artefacts into `out_dir`. Plot generation and
-    deeper analyses are handled by `analysis_rq1.py`.
+    deeper analyses are handled by `analysis.py`.
 
     Args:
         df: Processed dataset containing at least workload id, config id, features

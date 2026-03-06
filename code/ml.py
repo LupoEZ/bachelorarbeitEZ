@@ -1,4 +1,4 @@
-"""Model and splitting utilities for the RQ1 pipeline.
+"""Model and splitting utilities for the pipeline.
 
 This module keeps ML-related helpers in one place:
 - baseline model factory (Lasso Regression / Random Forest)
@@ -24,7 +24,7 @@ ModelName = Literal["linear_regression", "random_forest"]
 
 @dataclass(frozen=True)
 class SplitSpec:
-    """Reproducible split specification for the RQ1 pipeline.
+    """Reproducible split specification for the pipeline.
 
     Attributes:
         test_size: Fraction of samples used for the test set.

@@ -1,6 +1,6 @@
 """Evaluation metrics for regression with prediction intervals.
 
-This module provides metric helpers used by the RQ1 pipeline to evaluate:
+This module provides metric helpers used by the pipeline to evaluate:
 - point prediction error (MAPE/MAE)
 - uncertainty quality via prediction intervals (coverage, interval width)
 

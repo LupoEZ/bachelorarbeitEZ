@@ -1,6 +1,6 @@
 """Conformal prediction helpers (CV+).
 
-This module implements uncertainty quantification (UQ) primitives used by the RQ1 pipeline.
+This module implements uncertainty quantification (UQ) primitives used by the pipeline.
 
 - **CV+** (Cross-Validation+) via MAPIE's `MapieRegressor(method="plus")`
     - See notes: `Bachelorarbeit Obsidian/.../Conformal Prediction Algorithmen.md`
