@@ -1,7 +1,0 @@
-system,source,workload_id,model,cp_method,target_col,alpha,n_total,n_total_before_dropna,n_test,coverage,mean_interval_width,median_interval_width,mae,mape,n_non_finite_intervals,frac_non_finite_intervals,skipped,skip_reason
-jump3r,muehlbauer,beethoven.wav,random_forest,lcp,time,0.1,4196,4196,840,0.8869047619047619,inf,inf,1.6742329521444241,0.16662666490440212,570,0.6785714285714286,False,
-jump3r,muehlbauer,dual-channel.wav,random_forest,lcp,time,0.1,4196,4196,840,0.8916666666666667,inf,inf,0.4664320041087864,0.1592082511221699,570,0.6785714285714286,False,
-jump3r,muehlbauer,helix.wav,random_forest,lcp,time,0.1,4196,4196,840,0.8857142857142857,inf,inf,0.8468538674067667,0.16184629936612538,570,0.6785714285714286,False,
-jump3r,muehlbauer,single-channel.wav,random_forest,lcp,time,0.1,4196,4196,840,0.8869047619047619,inf,inf,0.26623508397446133,0.14412681056116147,570,0.6785714285714286,False,
-jump3r,muehlbauer,speech.wav,random_forest,lcp,time,0.1,4196,4196,840,0.8833333333333333,inf,inf,0.6245910717958547,0.1363749455135683,570,0.6785714285714286,False,
-jump3r,muehlbauer,sweep.wav,random_forest,lcp,time,0.1,4196,4196,840,0.9047619047619048,inf,inf,0.05494534091601982,0.09063804601635686,561,0.6678571428571428,False,

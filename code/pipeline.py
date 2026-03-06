@@ -302,7 +302,7 @@ def run_pipeline(
         n_before_dropna = int(len(df_workload))
 
         # Basic cleaning: enforce that target/features/config id exist for every sample.
-        df_workload = df_workload.dropna(subset=[spec.target_col] + feature_cols + [COL_CONFIG_ID])
+        df_workload = df_workload.dropna(subset=[spec.target_col] + feature_cols + [COL_CONFIG_ID]) # type: ignore
         n_after_dropna = int(len(df_workload))
 
         # Guard: skip workloads with too few usable samples

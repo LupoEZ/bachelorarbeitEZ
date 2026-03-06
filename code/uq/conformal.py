@@ -30,7 +30,7 @@ class CvPlusSpec:
     """
 
     alpha: float = 0.1
-    n_splits: int = 5
+    n_splits: int = 10
     random_state: int = 42
     conformity_score: Literal["absolute", "gamma"] = "absolute"
 
@@ -69,9 +69,6 @@ def predict_intervals_cv_plus(
         conf_score = AbsoluteConformityScore()
 
     cv = KFold(n_splits=spec.n_splits, shuffle=True, random_state=spec.random_state)
-    # Keep a single worker by default to avoid oversubscription in shared environments.
-    #
-    # TODO(parallelism): make n_jobs configurable (local runs vs. Slurm runs).
     mapie = MapieRegressor(
         estimator=estimator,
         method="plus",

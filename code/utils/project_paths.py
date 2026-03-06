@@ -102,8 +102,8 @@ def processed_dataset_paths(*, ba_root: str | Path, system: str) -> tuple[Path, 
     return processed_dir / f"{system}.csv", processed_dir / f"{system}_metadata.json"
 
 
-def rq1_results_root(*, ba_root: str | Path, system: str) -> Path:
-    """Return the base RQ1 results directory for a system."""
+def results_root(*, ba_root: str | Path, system: str) -> Path:
+    """Return the base results directory for a system."""
 
-    return Path(ba_root) / "results" / "rq1" / system
+    return Path(ba_root) / "results" / system
 
