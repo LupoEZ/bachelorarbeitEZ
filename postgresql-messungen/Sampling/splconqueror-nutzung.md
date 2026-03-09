@@ -16,19 +16,26 @@ Ziel ist **nicht** das klassische SPLConqueror-Setup „Sampling → Messen → 
 
 Wichtig: In der `Masterthesis-Pipeline` deines Betreuers werden Sampling-Strategien teilweise **offline** auf bereits vorhandene Messdaten abgebildet (Mapping/Snapping). Für deine Messkampagne brauchst du dagegen Konfigurationen **ohne** vorhandene Messdaten.
 
+Wichtige Abgrenzung:
+- Das Sampling läuft als **eigenständiger Offline-Generator**.
+- Der Generator wird idealerweise **einmal** ausgeführt.
+- Die spätere Analyse-Pipeline nutzt den Generator nicht direkt.
+- Die spätere Slurm-Messausführung nutzt den Generator nicht direkt.
+- Für die Folgeprozesse zählen nur die erzeugten Artefakte `configs.csv` und `configs.meta.json`.
+
 
 ## Input/Output für BachelorarbeitEZ (Kontrakt)
 
 ### Input
 - Variability Model:
-	- `BachelorarbeitEZ/data/postgresql/FeatureModel.xml`
+	- `BachelorarbeitEZ/postgresql-messungen/Sampling/FeatureModel.xml`
 
 ### Output (kanonisch, tool-agnostisch)
-- `BachelorarbeitEZ/data/postgresql/configs.csv`
+- `BachelorarbeitEZ/postgresql-messungen/Sampling/samplings/configs.csv`
 	- 1 Zeile pro Konfiguration
 	- Spalten = alle Optionen (Binary + Numeric)
-	- zusätzlich: `config_id`
-- `BachelorarbeitEZ/data/postgresql/configs.meta.json`
+	- zusätzlich: `config_id` als laufende Nummer im finalen Set
+- `BachelorarbeitEZ/postgresql-messungen/Sampling/samplings/configs.meta.json`
 	- Sampling-Strategie(n) + Parameter
 	- Seed(s)
 	- Timestamp (idealerweise UTC)
@@ -76,6 +83,11 @@ Der minimal-invasive Transfer des Betreuer-Ansatzes ist:
 
 Operativer Hinweis:
 - In `experiment.py` wird `Sampler(vm, "docker")` verwendet. Für BachelorarbeitEZ wird das Sampling daher offline (lokal) ausgeführt; auf den Cluster werden nur `configs.csv` + `configs.meta.json` übertragen.
+
+### A.4 Was aus dem Betreuer-Setup bewusst **nicht** übernommen wird
+- Keine Einbindung des Sampling-Codes in eine allgemeine Experiment-Pipeline.
+- Kein Mapping oder Snapping auf vorhandene Messpunkte.
+- Keine Ausführung des Sampling-Codes als Teil der späteren Cluster-Messungen.
 
 
 ## B) SPLConqueror „direkt“ nutzen (CommandLine + .a Script)
@@ -199,9 +211,9 @@ Tradeoff:
 ## D) Empfehlung für den nächsten konkreten Schritt
 Für dein aktuelles Ziel („messbare Konfigurationsliste erzeugen“) ist der pragmatische nächste Schritt:
 
-1) Entscheiden, ob du `splc2py` in deinem Artefakt tatsächlich **ausführen** willst oder nur als **Offline-Generator** nutzt.
-2) `configs.csv` + `configs.meta.json` als stable contract festziehen (Spalten, Encoding, `config_id`).
-3) Danach: Messausführung (`configs.csv` × `workload_id` × Wiederholungen via Slurm).
+1) `splc2py` als **einmaligen Offline-Generator** lokal nutzen.
+2) `configs.csv` + `configs.meta.json` im Ordner `postgresql-messungen/Sampling/samplings/` als stable contract erzeugen.
+3) Danach: Messausführung ausschließlich auf Basis dieser Artefakte planen.
 
 
 ## Provenance (Artefaktstellen)
@@ -220,8 +232,9 @@ Dieser Abschnitt ist ein **konkreter, umsetzbarer Plan** (Schrittfolge + Paramet
 ### E.1 Grundannahmen
 - Sampling läuft **einmalig offline** (lokal/VM). Danach werden nur die erzeugten Daten (`configs.csv` + Meta) für die Messungen genutzt.
 - Input ist ein SPLConqueror-kompatibles Variability Model:
-	- `BachelorarbeitEZ/data/postgresql/FeatureModel.xml`
+	- `BachelorarbeitEZ/postgresql-messungen/Sampling/FeatureModel.xml`
 - Wir nutzen SPLConqueror über Python via `splc2py` und die dortige `Sampler`-API.
+	- Die Ausführung erfolgt über ein eigenständiges Python-Skript mit Konfiguration in `sampling-config.json`.
 	- In der Betreuer-Pipeline ist `Sampler(vm, "docker")` sichtbar.
 	- SPLConqueror selbst liefert einen Dockerfile und beschreibt Build/Run im README (`docker build -t splconqueror ./` und `docker run -ti splconqueror`).
 	- Zusätzlich (und für unsere Umsetzung entscheidend) ist im Workspace durch `Coding/SPLC2py-main/` exakt nachvollziehbar, wie `splc2py` den Backend-Mode `"docker"` umsetzt:
@@ -236,6 +249,19 @@ Dieser Abschnitt ist ein **konkreter, umsetzbarer Plan** (Schrittfolge + Paramet
 		- Der Container wird nach dem Run entfernt (`remove=True`).
 		- Konsequenz: Für die Offline-Generierung reicht lokal funktionierendes Docker + Zugriff auf das Image `sjahns/splc`.
 		- Fallback (falls Docker nicht nutzbar): `backend="local"` (setzt Mono + eine SPLConqueror-Installation unter `/application/SPLConqueror/` voraus; der Pfad ist im `splc2py`-Executor hard-coded) oder SPLConqueror-CommandLine direkt verwenden (Option B) und Output in `configs.csv` adaptieren.
+
+### E.1.1 Docker-Setup für das `splc2py`-Backend
+Damit `Sampler(vm, "docker")` funktioniert, muss das lokale Docker-Backend vorbereitet werden.
+
+Praktischer Ablauf:
+1) Docker lokal installieren und sicherstellen, dass Container gestartet werden können.
+2) Prüfen, dass das Docker-CLI grundsätzlich funktioniert.
+3) Das von `splc2py` erwartete Image `sjahns/splc` lokal verfügbar machen.
+4) Danach den Python-Code erst mit kleinem Budget gegen das echte Feature Model testen.
+
+Wichtig:
+- Dieser Setup-Schritt ist nur für die einmalige lokale Generierung relevant.
+- Für spätere Slurm-Messungen wird Docker dafür nicht benötigt.
 
 ### E.2 Ziel: zwei Teilmengen + Hybrid-Union
 Wir erzeugen zwei Teilmengen und kombinieren sie:
@@ -295,7 +321,7 @@ import xml.etree.ElementTree as ET
 from splc2py.fmodel import FeatureModel
 from splc2py.sampling import Sampler
 
-vm_path = "BachelorarbeitEZ/data/postgresql/FeatureModel.xml"
+vm_path = "BachelorarbeitEZ/postgresql-messungen/Sampling/FeatureModel.xml"
 vm = ET.parse(vm_path)
 fm = FeatureModel(vm)
 sampler = Sampler(vm, "docker")
@@ -355,9 +381,11 @@ Praktisches Vorgehen (einfach, budgetierbar, reproduzierbar):
    - `tempBuffers ∈ {2, 8, 32}`
    - `workMem ∈ {256, 1024, 4096}`
 2) Erzeuge daraus die Menge aller Numeric-Tuples (hier: $3^3 = 27$ Kombinationen).
-3) Weise jeder Binary-Konfiguration einen Numeric-Tuple zu (Seeded), z.B.:
-   - uniform zufällig aus den 27 Kombinationen, oder
-   - zyklisch/round-robin (deterministisch), um gleichmäßige Abdeckung zu erzwingen.
+3) Weise jeder Binary-Konfiguration einen Numeric-Tuple zu.
+
+Entscheidung für Version 1:
+- Wir verwenden nur `seeded-random`.
+- Jede binäre Konfiguration erhält also reproduzierbar per Seed einen Numeric-Tuple aus dem diskreten Grid.
 
 Diese Wahlregel gehört in `configs.meta.json` (damit die Generierung exakt reproduzierbar ist).
 
@@ -400,27 +428,21 @@ Wir vereinigen die beiden Tabellen und deduplizieren:
 Wichtig:
 - `dedup` muss auf dem kompletten Optionsvektor passieren (Binary+Numeric), damit wirklich identische Konfigurationen entfernt werden.
 
-#### Schritt 7: Deterministisches `config_id`
-`config_id` soll generator- und reihenfolge-unabhängig sein.
+#### Schritt 7: `config_id` einfach durchnummerieren
+`config_id` muss hier keine Hash-ID sein.
 
-Robuste Definition:
-- Baue pro Zeile einen kanonischen String aus allen Optionen (z.B. `opt=value`), **in stabiler Sortierung** (z.B. lexikographisch nach Optionsname oder in `fm.binary + fm.numeric` Reihenfolge).
-- Hash darauf (z.B. SHA-256) und nutze eine kurze, kollisionsarme Darstellung (z.B. volle Hex oder gekürzt auf 16–20 Bytes).
-
-Beispiel (Schema):
-```
-config_key = "optA=1|optB=0|shared_buffers=128|..."
-config_id = sha256(config_key).hexdigest()
-```
+Entscheidung:
+- Nachdem das finale deduplizierte Set feststeht, werden die Konfigurationen einfach in stabiler Reihenfolge von `1` bis `n` durchnummeriert.
+- Für die spätere Messkampagne reicht das als Referenz vollständig aus.
 
 #### Schritt 8: Export
 Schreibe:
 
-- `BachelorarbeitEZ/data/postgresql/configs.csv`
+- `BachelorarbeitEZ/postgresql-messungen/Sampling/samplings/configs.csv`
 	- CSV (Delimiter und Decimal-Format einmal festlegen und dann beibehalten)
 	- Spalten: `[fm.binary..., fm.numeric..., config_id]`
 
-- `BachelorarbeitEZ/data/postgresql/configs.meta.json`
+- `BachelorarbeitEZ/postgresql-messungen/Sampling/samplings/configs.meta.json`
 	- Enthält mindestens:
 		- `created_utc`
 		- `input_feature_model_path`
@@ -430,7 +452,7 @@ Schreibe:
 		- `numeric_assignment`: Beschreibung der Numeric-Zuweisungsregel (Quelle der erlaubten Stufen + Seed + Verfahren)
 		- `dedup`: welche Spalten zur Deduplizierung verwendet wurden
 		- `counts`: `{n_random_raw, n_da_raw, n_union_raw, n_final_unique}`
-		- `config_id`: Beschreibung der Hash-Regel
+		- `config_id`: Beschreibung der einfachen Nummerierung `1..n`
 		- `tooling`: z.B. Python-Version, `splc2py` Version, SPLConqueror Stand (falls verfügbar)
 
 ### E.5 Was passiert, wenn wir „genau N“ unique brauchen?

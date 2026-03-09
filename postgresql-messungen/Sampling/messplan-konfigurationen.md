@@ -17,6 +17,12 @@ In diesem Dokument geht es **nur** um die Konfigurationsseite:
 
 Workloads und Messausführung werden hier nur als **wenige TODO-Stichpunkte** festgehalten und später ausgearbeitet.
 
+Wichtige Abgrenzung:
+- Das Sampling ist ein **vorgeschalteter Einmal-Schritt**.
+- Der Sampling-Code wird **nicht** in die spätere Analyse-Pipeline integriert.
+- Der Sampling-Code wird **nicht** auf dem Slurm-Cluster für Messungen ausgeführt.
+- Für die späteren Neumessungen werden nur die erzeugten Artefakte aus dem Sampling verwendet.
+
 ---
 
 ## Begriffe
@@ -67,7 +73,7 @@ Annahme/Entscheidung:
 - Für PostgreSQL nutze ich initial das bestehende `FeatureModel.xml`, das aus dem TwinsOrFalseFriends-Artefakt übernommen wurde (weil dort SPLConqueror-basiert gearbeitet wurde und mein Betreuer ebenfalls SPLConqueror nutzt/nutzte).
 
 Konkret (lokal im Artefakt):
-- `BachelorarbeitEZ/data/postgresql/FeatureModel.xml`
+- `BachelorarbeitEZ/postgresql-messungen/Sampling/FeatureModel.xml`
 
 Anmerkungen / Checks (ohne zusätzliche Komplexität einzuführen):
 - **Provenance festhalten**: In den späteren Run-Metadaten dokumentieren, dass das Feature Model übernommen wurde (Quelle/Artefakt + Datum der Übernahme).
@@ -85,18 +91,18 @@ Wichtige Klarstellung:
 - SPLConqueror/splc2py ist nur der Generator für Konfigurationen; ich exportiere das Ergebnis anschließend in ein **kanonisches, tool-agnostisches Format** (Adapter-Prinzip).
 
 Vorschlag (kanonisches Format):
-- Datei: `configs.csv`
+- Datei: `postgresql-messungen/Sampling/samplings/configs.csv`
 - Inhalt:
   - eine Zeile pro Konfiguration
   - Spalten = alle Optionen (Binary + Numeric)
-  - zusätzlich: `config_id` (stabiler Identifier)
+  - zusätzlich: `config_id` als laufende Nummer im finalen Set
 
 Codierung:
 - Binary: 0/1
 - Numeric: gemessener/gesetzter Wert (bei diskreten Stufen: exakt eine der Stufen)
 
 Reproduzierbarkeit:
-- zusätzlich ein `configs.meta.json` mit:
+- zusätzlich ein `postgresql-messungen/Sampling/samplings/configs.meta.json` mit:
   - Sampling-Strategie + Parameter
   - Seed(s)
   - Zeitstempel
@@ -151,8 +157,11 @@ Erlaubte Werte (Stufen):
 - Ergebnis ist pro Numeric-Option eine **endliche** Werteliste (Stufen); für PostgreSQL sind das typischerweise wenige Stufen pro Option.
 
 Zuweisungs-/Sampling-Varianten (reproduzierbar):
-- **Round-robin (deterministisch):** Wir iterieren zyklisch über alle erlaubten Numeric-Tuples und weisen der Reihe nach zu (gleichmäßige Abdeckung).
 - **Seeded random (stochastisch, aber reproduzierbar):** Wir wählen pro binärer Konfiguration einen Numeric-Tuple uniform zufällig aus allen erlaubten Tuples (Seed wird geloggt).
+
+Entscheidung für die erste Version:
+- Für die erste Implementierung nutzen wir nur `seeded-random`.
+- Ein zweiter Modus wie `round-robin` ist aktuell nicht geplant.
 
 Wichtig:
 - Numeric-Stufen werden **nicht** als „gegenseitig ausschließende Binary-Features“ (One-Hot) modelliert, sondern als Zahlenwerte, die aus den erlaubten Stufen gewählt werden.
@@ -177,6 +186,7 @@ Kurzform-Ziel:
 
 Kurzform-Vorgehen:
 - SPLConqueror wird über Python via `splc2py` als Generator genutzt.
+- Der Generator wird lokal als eigenständiges Skript mit zentraler Konfiguration in `sampling-config.json` ausgeführt.
 - Wir erzeugen zwei Teilmengen und vereinigen sie:
   - `S_random`: `binary="random"` mit `numConfigs` + `seed`
   - `S_da_bin`: `hybrid="distribution-aware"` mit `numConfigs` + `seed`
@@ -184,18 +194,22 @@ Kurzform-Vorgehen:
 
 Numeric in Kurzform:
 - `distribution-aware` ist in SPLConqueror laut Doku aktuell **binary-only**; Numeric wird daher **nachgelagert** ergänzt.
-- Erlaubte Numeric-Stufen werden aus `FeatureModel.xml` abgeleitet; anschließend wird jeder binären Konfiguration ein Numeric-Tuple zugewiesen (z.B. round-robin oder seeded random; Regel wird geloggt).
+- Erlaubte Numeric-Stufen werden aus `FeatureModel.xml` abgeleitet; anschließend wird jeder binären Konfiguration reproduzierbar per `seeded-random` ein Numeric-Tuple zugewiesen.
 
 Budgetierung/Reproduzierbarkeit:
 - Budget pro Teilmenge über `numConfigs` (z.B. 50/50).
 - Seeds werden festgelegt und in `configs.meta.json` dokumentiert.
 - Falls „genau N unique“ benötigt: leicht oversamplen, danach deterministisch kürzen (Regel in Metadaten).
 
+Identifikation der Konfigurationen:
+- Nachdem das finale deduplizierte Set feststeht, werden die Konfigurationen einfach von `1` bis `n` durchnummeriert.
+- Eine Hash-basierte `config_id` ist für diesen Zweck nicht nötig.
+
 Output-Kontrakt:
 - Export als `configs.csv` (alle Binary + Numeric + `config_id`) und `configs.meta.json` (Strategien, Seeds, Numeric-Zuweisungsregel, Deduplizierung, Counts).
 
 Details:
-- Konkrete Calls/Parameter-Weitergabe in `splc2py`, Docker/CLI-Alternativen und Beispiele stehen in `BachelorarbeitEZ/data/postgresql/splconqueror-nutzung.md`.
+- Konkrete Calls, Docker-Setup und `splc2py`-Details stehen in `BachelorarbeitEZ/postgresql-messungen/Sampling/splconqueror-nutzung.md`.
 
 ---
 
