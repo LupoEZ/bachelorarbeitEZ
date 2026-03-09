@@ -11,7 +11,9 @@ created: 2026-03-06
 Dieses Dokument beschreibt die konkrete Implementierungsreihenfolge für den Code, der aus dem PostgreSQL-`FeatureModel.xml` eine reproduzierbare, messbare Konfigurationsliste erzeugt.
 
 Ziel ist ein **Offline-Generator**, der:
-- gültige Konfigurationen mit SPLConqueror via `splc2py` erzeugt,
+- den Distribution-aware-Zweig mit SPLConqueror via `splc2py` erzeugt,
+- den Random-Zweig **vollständig selbst im Generator** erzeugt,
+- beide Zweige als vollständige Konfigurationen im gemischten Konfigurationsraum zusammenführt,
 - Binary- und Numeric-Optionen in ein einheitliches Format bringt,
 - eine deduplizierte Hybridmenge bildet,
 - eine stabile `config_id` erzeugt,
@@ -74,7 +76,10 @@ Die Implementierung sollte bewusst **außerhalb** der eigentlichen Pipeline-Stru
 - Sampling ist einmalige Offline-Erzeugung eines stabilen Artefakts.
 - Keine Integration in die spätere Pipeline.
 - Keine Verwendung des Sampling-Codes in Slurm-Jobs.
-- Numeric-Werte werden direkt aus den diskreten Stufen des Feature Models ergänzt.
+- Der **Distribution-aware-Zweig** wird über SPLConqueror erzeugt und behält die dort gelieferten Numeric-Werte.
+- Der **Random-Zweig** wird vollständig im eigenen Code erzeugt und soll direkt vollständige Konfigurationen liefern.
+- Es wird **keine künstliche Symmetrisierung** zwischen beiden Zweigen erzwungen.
+- Ziel ist eine ungefähr hälftige Erzeugung aus beiden Strategien; kleine Abweichungen nach Dedup sind akzeptiert.
 - Reproduzierbarkeit ist Pflicht: Seeds, Versionen, UTC-Timestamp und Pfade werden geloggt.
 - Einstellungen werden **nicht** per CLI-Parameter gesteuert.
 - Einstellungen werden entweder als Python-Konstanten im Skript oder bevorzugt in einer externen JSON-Datei festgelegt.
@@ -166,105 +171,86 @@ Der Code soll:
 
 ---
 
-### Schritt 4: Binary-Samples mit `splc2py` erzeugen
-Erst wenn das Feature Model sauber geladen ist, wird die Sampling-Integration umgesetzt.
+### Schritt 4: Distance-Based Sampling mit `splc2py` erzeugen
+Erst wenn das Feature Model sauber geladen ist, wird die SPLC-Integration für den Distance-Based-Zweig umgesetzt.
 
-Der Code soll zwei getrennte Sampling-Calls implementieren:
-- Random Sampling über `binary="random"`
+Der Code soll genau den Teil implementieren, der für den **Distribution-aware-Zweig** benötigt wird:
 - Distribution-aware Sampling über `hybrid="distribution-aware"`
 
-#### Geplante Aufrufe
-- Random: `params={"seed": random_seed, "numConfigs": random_count}`
+#### Geplanter Aufruf
 - Distribution-aware: `params={"seed": distance_seed, "numConfigs": distance_count}`
 - Rückgabeformat: `formatting="dict"`
 
 #### Implementierungsdetails
 - `Sampler(vm, "docker")` verwenden
-- beide Teilmengen separat speichern
-- Rohanzahlen direkt erfassen
+- die erzeugte Teilmenge separat speichern
+- Rohanzahl direkt erfassen
 - leere Ergebnisse als Fehler behandeln
 
+#### Erwartete Charakteristik der Teilmenge
+- `distribution-aware` liefert in der verwendeten Toolchain bereits **vollständige Konfigurationen** mit Binary- und Numeric-Werten.
+
 #### Zweck dieses Schritts
-- Die beiden Strategien bleiben nachvollziehbar getrennt.
-- Spätere Metadaten können die Herkunft jeder Teilmenge dokumentieren.
-- Die Nutzung von `splc2py` bleibt auf diesen vorgeschalteten Generierungsschritt begrenzt.
+- Die Nutzung von `splc2py` bleibt auf den Teil begrenzt, für den wir SPLConqueror tatsächlich benötigen.
+- Der Distance-Based-Zweig bleibt klar von der später eigenen Random-Logik getrennt.
+- Spätere Metadaten können die Herkunft dieser Teilmenge separat dokumentieren.
 
 #### Done-Kriterium
-- Beide Sampling-Strategien liefern Python-Datenstrukturen zurück.
+- Der Distribution-aware-Sampling-Call liefert eine Python-Datenstruktur zurück.
 - Fehler aus Docker oder `splc2py` werden nicht verschluckt, sondern verständlich berichtet.
 
 ---
 
-### Schritt 5: SPLConqueror-Outputs in kanonische Tabellenform normalisieren
-Die `splc2py`-Rückgaben müssen in ein einheitliches Schema gebracht werden.
+### Schritt 5: Distance-Based Output in kanonische Tabellenform normalisieren
+Die `splc2py`-Rückgabe für den Distribution-aware-Zweig muss in das spätere Artefakt-Schema überführt werden.
 
 Der Code soll:
-- jede Teilmenge in ein DataFrame oder eine gleichwertige Tabellenstruktur umwandeln,
+- die SPLC-Teilmenge in ein DataFrame oder eine gleichwertige Tabellenstruktur umwandeln,
 - fehlende Binary-Spalten mit `0` ergänzen,
-- Numeric-Spalten zunächst explizit vorbereiten,
 - Datentypen vereinheitlichen,
 - die Spaltenreihenfolge erzwingen.
 
 #### Normalisierungskonventionen
 - Binary immer Integer `0/1`
-- Numeric als Zahl, noch ohne finale Ergänzung falls im Sample nicht enthalten
+- Numeric als konkrete Zahl aus dem SPLC-Output
 - keine implizite Spaltenreihenfolge aus dem Sampler übernehmen
 
 #### Zweck dieses Schritts
+- Der Distance-Based-Zweig liegt danach in genau dem Schema vor, das später auch für die selbst erzeugten Random-Konfigurationen verwendet wird.
 - Die späteren Union-, Dedup- und Export-Schritte werden robust.
-- Unterschiede im Sampler-Output beeinflussen nicht das Artefaktformat.
 
 #### Done-Kriterium
-- Beide Teilmengen liegen in derselben tabellarischen Struktur vor.
-- Alle Binary-Spalten sind vorhanden.
+- Die Distribution-aware-Teilmenge liegt in einer kanonischen tabellarischen Struktur vor.
+- Alle erwarteten Binary-Spalten sind vorhanden.
 
 ---
 
-### Schritt 6: Numeric-Domänen aus dem Feature Model ableiten
-Jetzt wird die Diskretisierung der Numeric-Optionen explizit im Code verankert.
+### Schritt 6: Random-Based Sampling vollständig selbst implementieren
+Der Random-Zweig wird bewusst **außerhalb von SPLConqueror** im eigenen Generator erzeugt.
 
-Der Code soll:
-- für jede Numeric-Option die erlaubten diskreten Werte aus dem Feature Model extrahieren,
-- diese Werte in einer stabilen internen Struktur ablegen,
-- prüfen, ob jede Numeric-Option mindestens einen erlaubten Wert besitzt,
-- die kartesische Produktmenge aller Numeric-Tuples erzeugen.
+Der Code soll in diesem Schritt die komplette Random-Erzeugung implementieren:
+- die für Random Sampling benötigten Domänen aus dem Feature Model ableiten,
+- gültige vollständige Konfigurationen im eigenen Code erzeugen,
+- Binary- und Numeric-Werte direkt gemeinsam bestimmen,
+- die resultierende Random-Teilmenge bereits im kanonischen Zielschema bereitstellen.
 
-#### Erwartetes Ergebnis
-- `numeric_value_map: option -> [werte]`
-- `numeric_tuples: vollständige Liste aller erlaubten Numeric-Kombinationen`
+#### Wichtige Einordnung
+- Die genaue interne Logik des Random-Samplings wird in diesem Schritt festgelegt.
+- Die Dokumentation legt hier bewusst nur fest, **dass** Random vollständig selbst erzeugt wird, nicht bereits **wie** die konkrete Ziehungslogik im Detail aussieht.
+- Numeric-Werte müssen für den Random-Zweig nicht nachträglich in einem separaten Schritt ergänzt werden, sondern sollen bereits Teil der erzeugten vollständigen Konfiguration sein.
 
 #### Zweck dieses Schritts
-- Numeric-Ergänzung basiert direkt auf dem Modell statt auf implizitem Wissen.
-- Das Verhalten des Generators bleibt nachvollziehbar und reproduzierbar.
+- Der Random-Zweig wird methodisch sauber vom SPLC-basierten Distance-Based-Zweig getrennt.
+- Wir vermeiden eine Schein-Symmetrie, bei der Random zunächst nur teilweise erzeugt und erst später vervollständigt würde.
+- Das Verhalten des Random-Zweigs kann unabhängig von SPLC nachvollzogen und angepasst werden.
 
 #### Done-Kriterium
-- Die erlaubten Werte je Numeric-Option sind programmatisch verfügbar.
-- Die Anzahl möglicher Numeric-Tuples ist bekannt.
+- Die Random-Teilmenge liegt als vollständige Menge gültiger Konfigurationen vor.
+- Der Random-Zweig verwendet kein SPLC-basiertes Sampling mehr.
 
 ---
 
-### Schritt 7: Numeric-Werte vollständig ergänzen
-Nach dem Binary-Sampling werden alle Konfigurationen zu vollständigen Konfigurationen erweitert.
-
-Für die erste Version wird genau **eine** klare Regel implementiert:
-- `seeded-random`
-
-#### Implementierungslogik
-- jede binäre Konfiguration erhält genau einen Numeric-Tuple,
-- die Auswahl erfolgt reproduzierbar anhand des Numeric-Seeds,
-- das Ergebnis enthält danach keine leeren Numeric-Spalten mehr.
-
-#### Zweck dieses Schritts
-- Das Artefakt wird direkt messbar.
-- Numeric-Verhalten ist explizit und in Metadaten beschreibbar.
-
-#### Done-Kriterium
-- Alle Konfigurationen enthalten alle Numeric-Werte.
-- Die Zuweisung ist bei gleichem Seed deterministisch reproduzierbar.
-
----
-
-### Schritt 8: Hybridmenge bilden und deduplizieren
+### Schritt 7: Hybridmenge bilden und deduplizieren
 Jetzt werden die beiden Teilmengen zusammengeführt.
 
 Der Code soll:
@@ -283,6 +269,11 @@ Wenn `limit_final_configs` in der Konfiguration gesetzt ist:
 - anschließend auf die Zielgröße kürzen,
 - die Kürzungsregel in den Metadaten festhalten.
 
+#### Wichtige Einordnung zur Verteilung
+- Die Erzeugungsabsicht ist ungefähr `random_count` zu `distance_count`.
+- Nach Deduplizierung kann die Verteilung leicht davon abweichen.
+- In Version 1 gibt es **keine Auffülllogik**, um exakt wieder auf eine 1:1-Verteilung zu kommen.
+
 #### Zweck dieses Schritts
 - Das finale Sample ist eine echte Hybrid-Union.
 - Das Messbudget bleibt kontrollierbar.
@@ -293,7 +284,7 @@ Wenn `limit_final_configs` in der Konfiguration gesetzt ist:
 
 ---
 
-### Schritt 9: `config_id` einfach durchnummerieren
+### Schritt 8: `config_id` einfach durchnummerieren
 Nachdem das finale eindeutige Set feststeht, wird die `config_id` einfach als laufende Nummer vergeben.
 
 Der Code soll:
@@ -315,7 +306,7 @@ Der Code soll:
 
 ---
 
-### Schritt 10: `configs.csv` schreiben
+### Schritt 9: `configs.csv` schreiben
 Der CSV-Export ist der eigentliche Artefakt-Output.
 
 Der Code soll:
@@ -339,7 +330,7 @@ Der Code soll:
 
 ---
 
-### Schritt 11: `configs.meta.json` schreiben
+### Schritt 10: `configs.meta.json` schreiben
 Parallel zum CSV muss der Generator seine Provenance dokumentieren.
 
 Der Code soll mindestens folgende Metadaten schreiben:
@@ -348,7 +339,7 @@ Der Code soll mindestens folgende Metadaten schreiben:
 - `output_csv_path`: Pfad der erzeugten `configs.csv`
 - `output_meta_path`: Pfad der erzeugten `configs.meta.json`
 - `strategies`: dokumentiert die beiden verwendeten Sampling-Strategien samt Parametern
-- `numeric_assignment`: beschreibt, wie Numeric-Tuples zugewiesen wurden
+- `random_generation`: beschreibt auf hoher Ebene, wie der Random-Zweig vollständig im eigenen Code erzeugt wurde
 - `counts`: hält Rohanzahlen, Union-Größe und Endgröße fest
 - `dedup_columns`: benennt die Spalten, über die dedupliziert wurde
 - `config_id_scheme`: dokumentiert, dass die finale Menge einfach von `1` bis `n` nummeriert wurde
@@ -359,8 +350,13 @@ Der Code soll mindestens folgende Metadaten schreiben:
 - `run_purpose`: Hinweis, dass der Run ein vorgeschalteter Offline-Generierungsschritt war
 
 #### Strategien-Struktur
-- Random mit `binary`, `seed`, `numConfigs`
+- Random mit eigener Generatorlogik und den dafür verwendeten Parametern
 - Distribution-aware mit `hybrid`, `seed`, `numConfigs`
+
+#### Erwartete Zusatzinfos in den Metadaten
+- Beim Random-Zweig: vollständige Konfigurationen aus eigener Generatorlogik
+- Beim Distribution-aware-Zweig: vollständige Konfiguration direkt aus SPLConqueror
+- Hinweis, dass kleine Abweichungen von der geplanten 1:1-Erzeugungsverteilung nach Dedup akzeptiert werden
 
 #### Zweck dieses Schritts
 - Jeder Run ist nachvollziehbar.
@@ -372,7 +368,7 @@ Der Code soll mindestens folgende Metadaten schreiben:
 
 ---
 
-### Schritt 12: Fehlerbehandlung und Vorbedingungen ergänzen
+### Schritt 11: Fehlerbehandlung und Vorbedingungen ergänzen
 Erst nach dem Happy Path sollten die wichtigsten Fehlerszenarien sauber behandelt werden.
 
 Der Code soll klare Fehlermeldungen für folgende Fälle liefern:
@@ -392,7 +388,7 @@ Der Code soll klare Fehlermeldungen für folgende Fälle liefern:
 
 ---
 
-### Schritt 13: Smoke-Test und Debugging mit dem echten Feature Model ausführen
+### Schritt 12: Smoke-Test und Debugging mit dem echten Feature Model ausführen
 Nach Implementierung folgt ein kurzer Realitätscheck mit Fokus auf Debugging statt formaler Test-Suite.
 
 Der erste Smoke-Test soll:
@@ -421,16 +417,15 @@ Der erste Smoke-Test soll:
 1. Skript und Konfigurationsquelle anlegen.
 2. Docker-Umgebung für SPLConqueror vorbereiten.
 3. Feature Model laden und Optionslisten extrahieren.
-4. `splc2py`-Sampling für beide Strategien anbinden.
-5. Outputs in kanonische Tabellenform bringen.
-6. Numeric-Domänen aus dem Modell extrahieren.
-7. Numeric-Tuples zuweisen.
-8. Hybridmenge deduplizieren und optional kürzen.
-9. `config_id` nummerieren.
-10. CSV exportieren.
-11. Metadaten exportieren.
-12. Fehlerbehandlung ergänzen.
-13. Smoke-Test mit kleinem Budget durchführen.
+4. `splc2py` nur für Distance-Based Sampling anbinden.
+5. Distance-Based Output in kanonische Tabellenform bringen.
+6. Random-Based Sampling vollständig selbst implementieren.
+7. Hybridmenge deduplizieren und optional kürzen.
+8. `config_id` nummerieren.
+9. CSV exportieren.
+10. Metadaten exportieren.
+11. Fehlerbehandlung ergänzen.
+12. Smoke-Test mit kleinem Budget durchführen.
 
 ---
 
@@ -439,8 +434,9 @@ Falls die Implementierung in zwei Iterationen geteilt werden soll, ist die sinnv
 - eigenständiges Skript im Sampling-Ordner
 - Konfiguration über `sampling-config.json`
 - Docker-Setup für `splc2py`
-- echter `splc2py`-Aufruf für Random und Distribution-aware
-- einfache Numeric-Zuweisung mit `seeded-random`
+- echter `splc2py`-Aufruf nur für Distribution-aware
+- eigene Random-Erzeugung für vollständige Konfigurationen
+- Übernahme der vollständigen Distribution-aware-Konfigurationen direkt aus SPLConqueror
 - Dedup
 - `config_id`
 - Export von CSV und Meta
@@ -454,10 +450,12 @@ Nicht zwingend in Iteration 1:
 Diese Punkte sollten im Code entweder direkt entschieden oder als explizite Defaults umgesetzt werden:
 
 - Output liegt zunächst unter `postgresql-messungen/Sampling/samplings/`.
-- Die erste Version verwendet für Numeric-Zuweisung ausschließlich `seeded-random`.
+- Die genaue Ziehungslogik für den selbst implementierten Random-Zweig wird erst im relevanten Implementierungsschritt festgelegt.
+- Der Distribution-aware-Zweig behält die von SPLConqueror gelieferten Numeric-Werte.
 - `config_id` wird nach feststehendem finalem Set einfach als `1..n` nummeriert.
 - Die zentrale Konfiguration liegt in `sampling-config.json`.
 - Doppelte Konfigurationen werden nach dem Zusammenführen der Teilmengen einfach entfernt; kein Sonderverhalten darüber hinaus in Version 1.
+- Eine exakt wiederhergestellte 1:1-Verteilung nach Dedup ist in Version 1 nicht erforderlich.
 
 ---
 
@@ -465,5 +463,6 @@ Diese Punkte sollten im Code entweder direkt entschieden oder als explizite Defa
 Nach Umsetzung dieses Plans existiert ein klar reproduzierbarer Schritt zwischen Konfigurationsraum und Messkampagne:
 - Das Feature Model wird in eine messbare Konfigurationsliste überführt.
 - Die Sampling-Entscheidungen sind transparent dokumentiert.
+- Der Random-Zweig ist methodisch als eigenständige Generierungslogik von SPLC getrennt.
 - Spätere Messskripte können direkt auf `configs.csv` aufsetzen, ohne SPLConqueror oder `splc2py` zu kennen.
 - Die Arbeit trennt sauber zwischen einmaliger Konfigurationsgenerierung und eigentlicher Workload-Messung.

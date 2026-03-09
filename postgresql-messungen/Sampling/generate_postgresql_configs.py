@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import sys
+import tempfile
+import uuid
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,6 +53,11 @@ class FeatureModelContext:
     numeric_options: list[str]
     constraint_count: int
     constraint_details: list[tuple[str, str]]
+
+
+@dataclass(frozen=True)
+class SPLCSamplingResults:
+    distribution_aware_samples: list[dict[str, object]]
 
 
 def load_config(config_path: Path = CONFIG_PATH) -> SamplingConfig:
@@ -229,7 +237,113 @@ def print_feature_model_summary(context: FeatureModelContext) -> None:
         print(f"    - {constraint}: {explanation}")
 
 
+def run_raw_sampling(
+    config: SamplingConfig,
+    feature_model_context: FeatureModelContext,
+) -> SPLCSamplingResults:
+    try:
+        distribution_aware_samples = _sample_with_splc2py_docker(
+            config=config,
+            feature_model_context=feature_model_context,
+            hybrid="distribution-aware",
+            params={
+                "seed": config.distance_seed,
+                "numConfigs": config.distance_count,
+            },
+        )
+    except Exception as error:
+        raise RuntimeError(
+            "Distribution-aware sampling via splc2py failed. "
+            "Check Docker, the feature model and the configured distance-based parameters."
+        ) from error
+
+    if not distribution_aware_samples:
+        raise RuntimeError("Distribution-aware sampling returned no configurations.")
+
+    return SPLCSamplingResults(
+        distribution_aware_samples=list(distribution_aware_samples),
+    )
+
+
+def print_raw_sampling_summary(raw_results: SPLCSamplingResults) -> None:
+    print("Raw sampling summary:")
+    print(
+        "  distribution_aware_sample_count: "
+        f"{len(raw_results.distribution_aware_samples)}"
+    )
+    print(
+        "  distribution_aware_sample_preview: "
+        f"{_preview_sample(raw_results.distribution_aware_samples)}"
+    )
+
+
 def _load_splc2py_feature_model_class():
+    splc2py_fmodel = _import_splc2py_module("splc2py.fmodel")
+    return splc2py_fmodel.FeatureModel
+
+
+def _sample_with_splc2py_docker(
+    config: SamplingConfig,
+    feature_model_context: FeatureModelContext,
+    binary: str | None = None,
+    hybrid: str | None = None,
+    params: dict[str, object] | None = None,
+) -> list[dict[str, object]]:
+    sampling_module = _import_splc2py_module("splc2py.sampling")
+    splc_module = _import_splc2py_module("splc2py._splc")
+    preprocess_module = _import_splc2py_module("splc2py._preprocess")
+    logs_module = _import_splc2py_module("splc2py._logs")
+    docker_module = importlib.import_module("docker")
+
+    binary_strategy = (
+        sampling_module.binary_strategy_string(binary, params) if binary else None
+    )
+    hybrid_strategy = (
+        sampling_module.hybrid_strategy_string(hybrid, params) if hybrid else None
+    )
+
+    artifact_id = uuid.uuid4().hex
+    host_artifact_repo = Path(tempfile.gettempdir()) / artifact_id
+    container_artifact_repo = f"/tmp/splc2py/{artifact_id}"
+
+    script = splc_module.generate_script(
+        path=container_artifact_repo,
+        binary=binary_strategy,
+        hybrid=hybrid_strategy,
+    )
+    print(script)
+
+    preprocess_module.serialize_data(
+        str(host_artifact_repo),
+        {"vm.xml": feature_model_context.xml_tree, "script.a": script},
+    )
+
+    client = docker_module.from_env()
+    command = (
+        "mono /application/SPLConqueror/SPLConqueror/CommandLine/bin/Release/"
+        f"CommandLine.exe {container_artifact_repo}/script.a"
+    )
+    client.containers.run(
+        image=config.docker_image,
+        command=command,
+        remove=True,
+        volumes={
+            str(host_artifact_repo): {
+                "bind": container_artifact_repo,
+                "mode": "rw",
+            }
+        },
+    )
+
+    configs = logs_module.extract_samples(str(host_artifact_repo))
+    return sampling_module._list_to_dict(
+        configs,
+        feature_model_context.binary_options,
+        feature_model_context.numeric_options,
+    )
+
+
+def _import_splc2py_module(module_name: str):
     if not SPLC2PY_REPO_ROOT.exists():
         raise FileNotFoundError(
             f"SPLC2py repository was not found: {SPLC2PY_REPO_ROOT}"
@@ -239,14 +353,12 @@ def _load_splc2py_feature_model_class():
         sys.path.insert(0, str(SPLC2PY_REPO_ROOT))
 
     try:
-        splc2py_fmodel = importlib.import_module("splc2py.fmodel")
+        return importlib.import_module(module_name)
     except ImportError as error:
         raise RuntimeError(
             "splc2py could not be imported from the local repository. "
             "Check whether the repository exists and whether required dependencies such as xmlschema are installed."
         ) from error
-
-    return splc2py_fmodel.FeatureModel
 
 
 def _build_constraint_details(
@@ -306,6 +418,12 @@ def _validate_optional_positive_int(value: object, key: str) -> int | None:
     return _validate_positive_int(value, key)
 
 
+def _preview_sample(samples: list[dict[str, object]]) -> dict[str, object] | None:
+    if not samples:
+        return None
+    return samples[0]
+
+
 
 # C:/Users/ericz/Desktop/Bachelorarbeit/Coding/.venv/Scripts/python.exe BachelorarbeitEZ/postgresql-messungen/Sampling/generate_postgresql_configs.py
 def main() -> None:
@@ -321,7 +439,11 @@ def main() -> None:
     feature_model_context = load_feature_model_context(config)
     print_feature_model_summary(feature_model_context)
 
-    print("Step 3 complete: configuration, Docker backend and feature model were validated.")
+    # Step 4: Execute distribution-aware sampling via splc2py
+    raw_sampling_results = run_raw_sampling(config, feature_model_context)
+    print_raw_sampling_summary(raw_sampling_results)
+
+    print("Step 4 complete: distribution-aware sampling results were generated and logged.")
 
 
 if __name__ == "__main__":
