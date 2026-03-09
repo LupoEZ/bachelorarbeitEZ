@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import importlib
 import json
+import sys
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
 
 ARTIFACT_ROOT = Path(__file__).resolve().parents[2]
+WORKSPACE_ROOT = ARTIFACT_ROOT.parent
+SPLC2PY_REPO_ROOT = WORKSPACE_ROOT / "SPLC2py-main"
 CONFIG_PATH = Path(__file__).resolve().with_name("sampling-config.json")
 REQUIRED_CONFIG_KEYS = {
     "feature_model_path",
@@ -36,6 +40,16 @@ class SamplingConfig:
     numeric_mode: str
     numeric_seed: int
     limit_final_configs: int | None
+
+
+@dataclass(frozen=True)
+class FeatureModelContext:
+    xml_tree: object
+    feature_model: object
+    binary_options: list[str]
+    numeric_options: list[str]
+    constraint_count: int
+    constraint_details: list[tuple[str, str]]
 
 
 def load_config(config_path: Path = CONFIG_PATH) -> SamplingConfig:
@@ -172,6 +186,98 @@ def check_docker_backend(config: SamplingConfig) -> None:
         )
 
 
+def load_feature_model_context(config: SamplingConfig) -> FeatureModelContext:
+    try:
+        xml_tree = ET.parse(config.feature_model_path)
+    except ET.ParseError as error:
+        raise ValueError(
+            f"Feature model XML could not be parsed: {config.feature_model_path}"
+        ) from error
+
+    feature_model_class = _load_splc2py_feature_model_class()
+    feature_model = feature_model_class(str(config.feature_model_path))
+
+    binary_options = list(feature_model.binary)
+    numeric_options = list(feature_model.numeric)
+    constraint_details = _build_constraint_details(
+        list(getattr(feature_model, "constraints", [])),
+        binary_options,
+    )
+
+    return FeatureModelContext(
+        xml_tree=xml_tree,
+        feature_model=feature_model,
+        binary_options=binary_options,
+        numeric_options=numeric_options,
+        constraint_count=len(getattr(feature_model, "constraints", [])),
+        constraint_details=constraint_details,
+    )
+
+
+def print_feature_model_summary(context: FeatureModelContext) -> None:
+    total_options = len(context.binary_options) + len(context.numeric_options)
+
+    print("Loaded feature model summary:")
+    print(f"  binary_option_count: {len(context.binary_options)}")
+    print(f"  numeric_option_count: {len(context.numeric_options)}")
+    print(f"  total_option_count: {total_options}")
+    print(f"  constraint_count: {context.constraint_count}")
+    print(f"  binary_options: {context.binary_options}")
+    print(f"  numeric_options: {context.numeric_options}")
+    print("  constraints:")
+    for constraint, explanation in context.constraint_details:
+        print(f"    - {constraint}: {explanation}")
+
+
+def _load_splc2py_feature_model_class():
+    if not SPLC2PY_REPO_ROOT.exists():
+        raise FileNotFoundError(
+            f"SPLC2py repository was not found: {SPLC2PY_REPO_ROOT}"
+        )
+
+    if str(SPLC2PY_REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(SPLC2PY_REPO_ROOT))
+
+    try:
+        splc2py_fmodel = importlib.import_module("splc2py.fmodel")
+    except ImportError as error:
+        raise RuntimeError(
+            "splc2py could not be imported from the local repository. "
+            "Check whether the repository exists and whether required dependencies such as xmlschema are installed."
+        ) from error
+
+    return splc2py_fmodel.FeatureModel
+
+
+def _build_constraint_details(
+    constraints: list[str],
+    binary_options: list[str],
+) -> list[tuple[str, str]]:
+    return [
+        (constraint, _explain_constraint(constraint, binary_options))
+        for constraint in constraints
+    ]
+
+
+def _explain_constraint(constraint: str, binary_options: list[str]) -> str:
+    stripped = constraint.strip()
+
+    if stripped in binary_options:
+        return f"Mandatory binary option: '{stripped}' must always be enabled."
+
+    if stripped.startswith("!") and " | " in stripped:
+        left_side, right_side = stripped.split(" | ", maxsplit=1)
+        child = left_side.removeprefix("!").strip()
+        parent = right_side.strip()
+        if child in binary_options and parent in binary_options:
+            return (
+                f"Parent-child implication: if '{child}' is enabled, "
+                f"'{parent}' must also be enabled."
+            )
+
+    return "Boolean constraint parsed from the SPLConqueror feature model."
+
+
 def _validate_int(value: object, key: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(f"{key} must be an integer, got {type(value).__name__}")
@@ -200,12 +306,22 @@ def _validate_optional_positive_int(value: object, key: str) -> int | None:
     return _validate_positive_int(value, key)
 
 
+
+# C:/Users/ericz/Desktop/Bachelorarbeit/Coding/.venv/Scripts/python.exe BachelorarbeitEZ/postgresql-messungen/Sampling/generate_postgresql_configs.py
 def main() -> None:
+    # Step 1: Load and validate configuration
     config = load_config()
     ensure_output_directories(config)
     print_config_summary(config)
+
+    # Step 2: Check Docker backend and image availability
     check_docker_backend(config)
-    print("Step 2 complete: configuration and Docker backend were validated.")
+
+    # Step 3: Load the feature model and summarize its structure for debugging
+    feature_model_context = load_feature_model_context(config)
+    print_feature_model_summary(feature_model_context)
+
+    print("Step 3 complete: configuration, Docker backend and feature model were validated.")
 
 
 if __name__ == "__main__":

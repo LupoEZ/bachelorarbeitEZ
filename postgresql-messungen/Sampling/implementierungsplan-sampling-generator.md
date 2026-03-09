@@ -93,7 +93,7 @@ Der erste Code-Schritt soll:
 - Default-Pfade auf den PostgreSQL-Fall setzen,
 - Seeds, Budgets und Modi entweder als Python-Konstanten oder über eine JSON-Datei bereitstellen.
 
-### Bevorzugte Konfigurationsform
+#### Bevorzugte Konfigurationsform
 Bevorzugt wird eine Datei `sampling-config.json`, zum Beispiel mit:
 - `feature_model_path`: Pfad zum verwendeten PostgreSQL-`FeatureModel.xml`
 - `output_csv_path`: Zielpfad für die finale `configs.csv`
@@ -106,12 +106,12 @@ Bevorzugt wird eine Datei `sampling-config.json`, zum Beispiel mit:
 - `numeric_seed`: Seed für die Zuweisung der Numeric-Tuples
 - `limit_final_configs` optional: obere Grenze für die finale Anzahl eindeutiger Konfigurationen nach Dedup
 
-### Zweck dieses Schritts
+#### Zweck dieses Schritts
 - Der Generator bleibt ein einfacher, vorgeschalteter Einmal-Schritt.
 - Dateipfade und Run-Parameter sind zentral dokumentiert.
 - Es gibt keine unnötige CLI-Schicht für etwas, das nicht als allgemeines Laufzeit-Tool gedacht ist.
 
-### Done-Kriterium
+#### Done-Kriterium
 - Das Skript hat eine klar definierte Konfigurationsquelle.
 - Default-Pfade zeigen auf PostgreSQL.
 - Die gewählten Einstellungen werden intern als Run-Konfiguration bereitgestellt.
@@ -127,16 +127,16 @@ Der Schritt umfasst:
 - das von `splc2py` erwartete Image `sjahns/splc` lokal verfügbar machen,
 - mit einem kleinen Test verifizieren, dass Python auf Docker zugreifen kann.
 
-### Zweck dieses Schritts
+#### Zweck dieses Schritts
 - `splc2py` kommuniziert nicht direkt mit einem lokal installierten SPLConqueror, sondern startet Container über das Docker-SDK.
 - Ohne funktionierende Docker-Umgebung schlägt der erste echte Sampling-Call sofort fehl.
 
-### Minimaler Setup-Check
+#### Minimaler Setup-Check
 - Docker läuft lokal.
 - Das Image `sjahns/splc` ist vorhanden oder kann gepullt werden.
 - Ein kurzer Python-Test mit Docker liefert keine Verbindungsfehler.
 
-### Done-Kriterium
+#### Done-Kriterium
 - Das lokale System kann das SPLConqueror-Image starten.
 - Der spätere `Sampler(vm, "docker")`-Pfad ist operativ vorbereitet.
 
@@ -149,19 +149,18 @@ Der Code soll:
 - `FeatureModel.xml` mit `xml.etree.ElementTree` laden,
 - `FeatureModel` aus `splc2py.fmodel` initialisieren,
 - die Reihenfolge der Binary- und Numeric-Optionen erfassen,
-- prüfen, ob das Modell mindestens eine Binary-Option enthält,
 - die benötigten Informationen für spätere Normalisierung bereitstellen.
 
-### Zu extrahierende Informationen
+#### Zu extrahierende Informationen
 - Liste `binary_options`
 - Liste `numeric_options`
 - geordnete Gesamtliste für den finalen CSV-Export
 
-### Zweck dieses Schritts
+#### Zweck dieses Schritts
 - Die Spaltenreihenfolge wird früh festgelegt.
 - Alle späteren Tabellenoperationen nutzen dieselbe kanonische Struktur.
 
-### Done-Kriterium
+#### Done-Kriterium
 - Das Skript kann die Optionslisten ausgeben oder intern bereitstellen.
 - Fehler beim Laden des XML werden sauber gemeldet.
 
@@ -174,23 +173,23 @@ Der Code soll zwei getrennte Sampling-Calls implementieren:
 - Random Sampling über `binary="random"`
 - Distribution-aware Sampling über `hybrid="distribution-aware"`
 
-### Geplante Aufrufe
+#### Geplante Aufrufe
 - Random: `params={"seed": random_seed, "numConfigs": random_count}`
 - Distribution-aware: `params={"seed": distance_seed, "numConfigs": distance_count}`
 - Rückgabeformat: `formatting="dict"`
 
-### Implementierungsdetails
+#### Implementierungsdetails
 - `Sampler(vm, "docker")` verwenden
 - beide Teilmengen separat speichern
 - Rohanzahlen direkt erfassen
 - leere Ergebnisse als Fehler behandeln
 
-### Zweck dieses Schritts
+#### Zweck dieses Schritts
 - Die beiden Strategien bleiben nachvollziehbar getrennt.
 - Spätere Metadaten können die Herkunft jeder Teilmenge dokumentieren.
 - Die Nutzung von `splc2py` bleibt auf diesen vorgeschalteten Generierungsschritt begrenzt.
 
-### Done-Kriterium
+#### Done-Kriterium
 - Beide Sampling-Strategien liefern Python-Datenstrukturen zurück.
 - Fehler aus Docker oder `splc2py` werden nicht verschluckt, sondern verständlich berichtet.
 
@@ -206,16 +205,16 @@ Der Code soll:
 - Datentypen vereinheitlichen,
 - die Spaltenreihenfolge erzwingen.
 
-### Normalisierungskonventionen
+#### Normalisierungskonventionen
 - Binary immer Integer `0/1`
 - Numeric als Zahl, noch ohne finale Ergänzung falls im Sample nicht enthalten
 - keine implizite Spaltenreihenfolge aus dem Sampler übernehmen
 
-### Zweck dieses Schritts
+#### Zweck dieses Schritts
 - Die späteren Union-, Dedup- und Export-Schritte werden robust.
 - Unterschiede im Sampler-Output beeinflussen nicht das Artefaktformat.
 
-### Done-Kriterium
+#### Done-Kriterium
 - Beide Teilmengen liegen in derselben tabellarischen Struktur vor.
 - Alle Binary-Spalten sind vorhanden.
 
@@ -230,15 +229,15 @@ Der Code soll:
 - prüfen, ob jede Numeric-Option mindestens einen erlaubten Wert besitzt,
 - die kartesische Produktmenge aller Numeric-Tuples erzeugen.
 
-### Erwartetes Ergebnis
+#### Erwartetes Ergebnis
 - `numeric_value_map: option -> [werte]`
 - `numeric_tuples: vollständige Liste aller erlaubten Numeric-Kombinationen`
 
-### Zweck dieses Schritts
+#### Zweck dieses Schritts
 - Numeric-Ergänzung basiert direkt auf dem Modell statt auf implizitem Wissen.
 - Das Verhalten des Generators bleibt nachvollziehbar und reproduzierbar.
 
-### Done-Kriterium
+#### Done-Kriterium
 - Die erlaubten Werte je Numeric-Option sind programmatisch verfügbar.
 - Die Anzahl möglicher Numeric-Tuples ist bekannt.
 
@@ -250,16 +249,16 @@ Nach dem Binary-Sampling werden alle Konfigurationen zu vollständigen Konfigura
 Für die erste Version wird genau **eine** klare Regel implementiert:
 - `seeded-random`
 
-### Implementierungslogik
+#### Implementierungslogik
 - jede binäre Konfiguration erhält genau einen Numeric-Tuple,
 - die Auswahl erfolgt reproduzierbar anhand des Numeric-Seeds,
 - das Ergebnis enthält danach keine leeren Numeric-Spalten mehr.
 
-### Zweck dieses Schritts
+#### Zweck dieses Schritts
 - Das Artefakt wird direkt messbar.
 - Numeric-Verhalten ist explizit und in Metadaten beschreibbar.
 
-### Done-Kriterium
+#### Done-Kriterium
 - Alle Konfigurationen enthalten alle Numeric-Werte.
 - Die Zuweisung ist bei gleichem Seed deterministisch reproduzierbar.
 
@@ -274,21 +273,21 @@ Der Code soll:
 - die Anzahl vor und nach Dedup erfassen,
 - optional deterministisch auf eine Zielgröße kürzen.
 
-### Wichtige Regel
+#### Wichtige Regel
 - Dedup niemals über `config_id`, weil diese erst danach berechnet wird.
 - Dedup immer über alle Binary- und Numeric-Spalten.
 
-### Optionale Kürzung
+#### Optionale Kürzung
 Wenn `limit_final_configs` in der Konfiguration gesetzt ist:
 - nach Dedup deterministisch sortieren,
 - anschließend auf die Zielgröße kürzen,
 - die Kürzungsregel in den Metadaten festhalten.
 
-### Zweck dieses Schritts
+#### Zweck dieses Schritts
 - Das finale Sample ist eine echte Hybrid-Union.
 - Das Messbudget bleibt kontrollierbar.
 
-### Done-Kriterium
+#### Done-Kriterium
 - Die finale Konfigurationstabelle enthält nur noch eindeutige Zeilen.
 - Roh- und Endanzahlen sind bekannt.
 
@@ -302,15 +301,15 @@ Der Code soll:
 - danach die Zeilen von `1` bis `n` durchnummerieren,
 - die `config_id` als zusätzliche Spalte anhängen.
 
-### Wichtige Voraussetzung
+#### Wichtige Voraussetzung
 - Die Nummerierung passiert **erst nach** Dedup und einer festen Sortierung.
 - Dadurch bleibt die `config_id` bei identischer Eingabekonfiguration reproduzierbar.
 
-### Zweck dieses Schritts
+#### Zweck dieses Schritts
 - Konfigurationen bleiben über Runs und Folgeartefakte referenzierbar.
 - Spätere Messdateien können stabil auf `config_id` aufbauen.
 
-### Done-Kriterium
+#### Done-Kriterium
 - Jede finale Zeile besitzt eine nicht-leere `config_id`.
 - Die finale Tabelle enthält `config_id = 1..n` ohne Lücken.
 
@@ -325,16 +324,16 @@ Der Code soll:
 - Zielordner bei Bedarf anlegen,
 - ein konsistentes CSV-Format verwenden.
 
-### Exportregeln
+#### Exportregeln
 - Spaltenreihenfolge: alle Binary, dann alle Numeric, dann `config_id`
 - keine Index-Spalte
 - keine fehlenden Werte
 
-### Zweck dieses Schritts
+#### Zweck dieses Schritts
 - Die Konfigurationsliste wird zum stabilen Input für die Messkampagne.
 - Ab diesem Punkt ist der Sampling-Schritt fachlich abgeschlossen; die Folgeprozesse arbeiten nur noch mit dem exportierten Artefakt.
 
-### Done-Kriterium
+#### Done-Kriterium
 - `configs.csv` ist lesbar und vollständig.
 - Die Anzahl exportierter Zeilen entspricht der finalen Konfigurationstabelle.
 
@@ -359,15 +358,15 @@ Der Code soll mindestens folgende Metadaten schreiben:
 - `seeds_and_budgets`: bündelt alle verwendeten Seeds und Zielgrößen
 - `run_purpose`: Hinweis, dass der Run ein vorgeschalteter Offline-Generierungsschritt war
 
-### Strategien-Struktur
+#### Strategien-Struktur
 - Random mit `binary`, `seed`, `numConfigs`
 - Distribution-aware mit `hybrid`, `seed`, `numConfigs`
 
-### Zweck dieses Schritts
+#### Zweck dieses Schritts
 - Jeder Run ist nachvollziehbar.
 - Das Artefakt erfüllt die Reproduzierbarkeitsanforderungen der Arbeit.
 
-### Done-Kriterium
+#### Done-Kriterium
 - `configs.meta.json` liegt neben `configs.csv`.
 - Alle verwendeten Seeds und Pfade sind dokumentiert.
 
@@ -384,11 +383,11 @@ Der Code soll klare Fehlermeldungen für folgende Fälle liefern:
 - Numeric-Domänen können nicht extrahiert werden
 - Exportpfade sind nicht beschreibbar
 
-### Zweck dieses Schritts
+#### Zweck dieses Schritts
 - Der Generator scheitert nicht still.
 - Operative Probleme lassen sich schneller diagnostizieren.
 
-### Done-Kriterium
+#### Done-Kriterium
 - Typische Fehlerfälle enden mit verständlichen Meldungen und nicht mit kryptischen Tracebacks allein.
 
 ---
@@ -402,18 +401,18 @@ Der erste Smoke-Test soll:
 - die Ausgabedateien erzeugen,
 - prüfen, ob Format und Metadaten korrekt sind.
 
-### Zu prüfen
+#### Zu prüfen
 - existieren `configs.csv` und `configs.meta.json`
 - stimmen die Spalten
 - gibt es keine fehlenden Werte
 - sind alle `config_id` eindeutig
 - ist der Run bei gleichen Seeds reproduzierbar
 
-### Zweck dieses Schritts
+#### Zweck dieses Schritts
 - Validierung gegen den tatsächlichen Anwendungsfall.
 - Der Fokus liegt auf pragmatischem Debugging, nicht auf einer separaten Test-Infrastruktur.
 
-### Done-Kriterium
+#### Done-Kriterium
 - Ein kleiner Offline-Run funktioniert Ende-zu-Ende.
 
 ---
