@@ -7,7 +7,5 @@
   "random_seed": 123,
   "distance_count": 50,
   "distance_seed": 456,
-  "numeric_mode": "seeded-random",
-  "numeric_seed": 789,
   "limit_final_configs": null
 }
