@@ -19,6 +19,12 @@ Sie kombiniert:
 Wichtig:
 - Diese Notiz beschreibt die Messausführung „von außen“ (Slurm + Runner). **Wie genau PostgreSQL pro Konfiguration konfiguriert und gestartet wird**, hängt von eurem konkreten Setup ab (System‑PostgreSQL? eigener Build? eigener Datadir pro Job?). Das wird daher als klarer, kapselbarer Baustein beschrieben.
 
+Aktueller Entscheidungsstand:
+- Standard-Messscope ist `create + load + execute`.
+- Der PostgreSQL-Pfad wird als explizite Entscheidung modelliert:
+  - Pfad A: Reconfigure/Reload/Restart auf bestehender Instanz,
+  - Pfad B: frische Instanz pro Task.
+
 ---
 
 ## Prämissen (aus euren Projekt-Dokus)
@@ -28,10 +34,6 @@ Wichtig:
 - Output‑Artefakte:
   - `BachelorarbeitEZ/data/postgresql/configs.csv`
   - `BachelorarbeitEZ/data/postgresql/configs.meta.json`
-
-Klarstellung:
-- Das Sampling nutzt lokal Docker (via `splc2py`-Backend). Auf dem Uni-Cluster wird dafür **kein Docker** benötigt.
-
 Siehe: `BachelorarbeitEZ/data/postgresql/messplan-konfigurationen.md` und `.../splconqueror-nutzung.md`.
 
 ### P2) Workloads sind OLTPBench-XMLs
@@ -42,10 +44,10 @@ Siehe: `BachelorarbeitEZ/data/postgresql/messplan-konfigurationen.md` und `.../s
 Siehe: `BachelorarbeitEZ/data/postgresql/workload-auswahl-und-messverfahren.md`.
 
 ### P3) Ausführung pro Run: `create + load + execute`
-Für den ersten Ansatz fährst du analog zum Mühlbauer‑Pattern:
+Für die Kampagne wird analog zum Mühlbauer‑Pattern gefahren:
 - `--create=true --load=true --execute=true`
 
-Das ist teurer, aber sehr sauber: jeder Run startet aus einem definierten DB‑Zustand.
+Das ist teurer, aber methodisch sauber und entspricht dem aktuell festgelegten Scope.
 
 ---
 
@@ -85,6 +87,11 @@ Warum Partitionen wichtig sind:
 Warum diese Trennung sinnvoll ist:
 - Du kannst die gesamte Messkampagne (Matrix aus `config_id × workload_id × rep`) **vorher deterministisch festschreiben**.
 - Der Cluster macht dann nur „abarbeiten + loggen + Artefakte schreiben“.
+
+Ergänzung aus dem Edison-Skriptpattern:
+- pro Task nach Möglichkeit in lokalem Scratch (`$SLURM_TMPDIR` oder `/tmp/$USER/<run-id>`) arbeiten,
+- Ergebnisartefakte am Ende in persistenten Speicher zurückkopieren,
+- Cleanup nur im run-spezifischen Arbeitsordner durchführen.
 
 ### Was ist ein „Task“?
 Ein Task ist eine konkrete Messung, z.B.
@@ -198,6 +205,16 @@ Damit die Slurm-Jobs sauber bleiben, ist die wichtigste Designregel:
 
 > Jeder Run muss (a) eine definierte Postgres‑Instanz haben, (b) die Konfiguration reproduzierbar anwenden, und (c) sauber starten/stoppen.
 
+### Entscheidungsbaum: Reconfigure-Pfad vs. frische Instanz
+Vor Implementierung wird pro Konfigurationsparameter geprüft, wie er wirksam wird:
+
+1. Ist die Änderung per Reload/Restart auf einer bestehenden Instanz reproduzierbar und korrekt anwendbar?
+2. Falls nein oder unsicher: frische Instanz pro Task (`initdb` + Start + Run + Stop).
+
+Konsequenz:
+- Der gewählte Pfad (`reuse_instance` vs `fresh_instance`) wird pro Run in `run_metadata.json` protokolliert.
+- Bei gemischten Parametern gilt der strengere Pfad (frische Instanz), um Inkonsistenzen zu vermeiden.
+
 ### Wo passiert das im Slurm-Template?
 Im Template unter „Beispiel: Slurm‑Skript (Job pro Workload)“ ist der richtige Ort genau hier:
 
@@ -245,7 +262,7 @@ Die folgenden Schritte sind die „kleinste vollständige“ Kette, um einen Tas
 
 5) **Stop/Cleanup**
    - `pg_ctl stop` (oder Prozess beenden)
-   - Datadir löschen (oder in `$SLURM_TMPDIR` belassen; der wird üblicherweise automatisch bereinigt)
+  - nur run-spezifischen Datadir/Arbeitsordner löschen (kein pauschales Löschen von `/tmp/$USER/*`)
 
 Warum das trotz Overhead sinnvoll ist:
 - Du minimierst versteckte Zustände (Caches, Reste von vorherigen Runs, „wer hat die DB gerade umkonfiguriert?“).
@@ -289,6 +306,10 @@ Contra:
 
 Für den Einstieg empfehle ich Variante A, bis das Setup stabil ist.
 
+Aktualisierte Empfehlung:
+- Solange die Reconfigure-Fähigkeit nicht belastbar nachgewiesen ist, bleibt Variante A der sichere Default.
+- Sobald Parameterklassen klar nach Reload/Restart/Fresh-Instance eingeordnet sind, kann Pfad B gezielt für geeignete Fälle genutzt werden.
+
 ---
 
 ## Slurm-Ausführung: zwei praxistaugliche Muster
@@ -315,6 +336,10 @@ Nachteil:
 - Sehr viele Jobs → du brauchst sinnvolle Limits (`--array=...%<maxParallel>`).
 
 Für den Einstieg: Muster 1 (weniger „Slurm‑Magie“). Für große Kampagnen: Muster 2.
+
+Ergänzung aus Edison-Pattern:
+- Partition-spezifische Submit-Skripte und Array-Jobs sind praxistauglich.
+- Für reproduzierbare Vergleiche möglichst partition-konsistent messen und die Partition in Metadaten loggen.
 
 ### Wie landet das „in der Queue“?
 Du reichst ein Slurm‑Skript mit `sbatch` ein. Beispiele:
@@ -491,9 +516,10 @@ Du möchtest später Energie messen. Aus dem TwinsOrFalseFriends‑Artefakt ist 
 - FFEM ist **kein reines Software-Tool**, sondern ein Hardware‑Messaufbau (INA226‑Sensoren, Teensy‑Microcontroller, Raspberry Pi als Linux‑Client, I²C‑Bus).
 - Es ist damit nicht automatisch „Slurm‑kompatibel“, weil es physische Instrumentierung der Messmaschine voraussetzt.
 
-Was daraus für dich folgt:
-- Falls das Uni‑Cluster bereits eigene Energie‑Messinfrastruktur hat (z.B. Node‑Power via IPMI, RAPL, Slurm energy accounting), wäre das wahrscheinlich der realistische Weg.
-- Ob und wie das auf `edision5a/5b/7` verfügbar ist, ist aus dem aktuellen Repo‑Kontext **nicht eindeutig** ableitbar.
+Was daraus plus aus dem Edison-Repo für dich folgt:
+- Das Edison-Repo zeigt ein praktisches Pattern für energieumhüllte Batch-Läufe (Wrapper + lokale Ablage + Rückkopie), aber keine allgemein dokumentierte Energiequelle/Einheit.
+- Falls das Uni‑Cluster eigene Energie‑Messinfrastruktur hat (z.B. Node‑Power via IPMI, RAPL, Slurm energy accounting), ist das wahrscheinlich der robusteste Weg.
+- Welche Counter/Einheiten auf `edision5a/5b/7` tatsächlich verfügbar sind, bleibt eine zu klärende Infrastrukturfrage.
 
 Empfohlener nächster Schritt:
 - Betreuer/Cluster‑Admin fragen: „Gibt es pro Job messbare Energy-/Power‑Counters (Slurm plugins, node sensors), und wie exportiert man sie?“

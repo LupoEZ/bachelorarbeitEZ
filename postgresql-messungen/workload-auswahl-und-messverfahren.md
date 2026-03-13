@@ -107,7 +107,7 @@ Für die eigene Workload-Auswahl ist die H2-Operationalisierung ein gut übertra
   - Das ist für deine geplante Struktur (`configs.csv` × `workload_id`) ein direkt kompatibles Layout.
 
 #### A.1.5 Offene Punkte (für die Übertragung auf PostgreSQL)
-- Soll bei PostgreSQL ein Workload-Run ebenfalls **create+load+execute** beinhalten, oder wird ein stabiler „pre-loaded“ Zustand genutzt?
+- Wie werden innerhalb eines **create+load+execute**-Runs die Teilphasen sauber ausgewertet und dokumentiert?
 - Welche KPI(s) willst du für PostgreSQL primär betrachten (throughput vs. latency vs. runtime), und in welcher Einheit?
 - Welche Workload-Parameter eignen sich am besten als „Leiter“ (RQ2), ohne die Messung unnötig zu destabilisieren?
 
@@ -359,8 +359,7 @@ Wichtig für die eigene Messkampagne (direkt aus den Artefaktproblemen ableitbar
 ### B.5 Was zählt „zur Messung“ (Scope), und warum ist das wichtig?
 Die Artefakte unterscheiden sich darin, ob ein Run nur „Workload ausführen“ bedeutet oder ob Setup-Schritte Teil der Messung sind (A.1 vs. A.3 offen):
 
-- **execute-only** (typisches Muster bei bereits existierender DB): misst primär Query/Transaktions-Ausführung.
-- **create+load+execute** (explizit beobachtbar in A.1): misst zusätzlich Initialisierung und Datenladen.
+- **create+load+execute** (explizit beobachtbar in A.1): umfasst Initialisierung, Datenladen und Ausführung in einem konsistenten End-to-End-Scope.
 
 Konsequenz für Vergleichbarkeit:
 - Der Mess-Scope muss pro Workload-Run explizit dokumentiert werden, sonst sind KPIs zwischen Workloads/Studien schwer vergleichbar.
@@ -451,12 +450,10 @@ OLTPBench (standardisiertes Benchmark-Szenario)
 TODO: Entscheiden, welche KPI „primary“ ist (für Auswertungen) und welche „secondary“ sind (und ob Latenz als Mittelwert oder als robuste Aggregation wie Perzentile gespeichert werden soll).
 
 ### C.5 Was zählt alles zur Messung? (Scope)
-Status: Platzhalter.
-- Notiz (User): Wie in A.1 soll ein Run möglichst `create + load + execute` umfassen. Größere DBs verursachen dann zusätzlichen Overhead bei Erstellung/Laden, was messrelevant sein kann.
-- TODO: Explizit festlegen, ob wir:
-  - Scope = `create+load+execute` (End-to-End) oder
-  - Scope = `execute-only` auf pre-loaded DB (stabilerer Benchmark) oder
-  - beides (getrennt) messen.
+Status: Festgelegt.
+- Der Messscope für die Kampagne ist `create + load + execute`.
+- Größere DBs verursachen dabei zusätzlichen Overhead in Create/Load; dieser Overhead ist Teil des dokumentierten End-to-End-Scopes.
+- Falls möglich, werden zusätzlich phasengetrennte KPIs (`create`, `load`, `execute`) erhoben, ohne den End-to-End-Scope zu verlassen.
 
 ### C.6 Artefakt/Datenkontrakt
 Status: Platzhalter (abhängig von C.4/C.5).
@@ -464,7 +461,7 @@ Status: Platzhalter (abhängig von C.4/C.5).
 - Platzhalter (minimal kompatibel zu A.1 und zu `messplan-konfigurationen.md`):
   - `configs.csv` + `configs.meta.json` (Sampling/Seeds) aus dem Konfigurationsplan.
   - `workloads.csv` (Workload-IDs + Parameter) + optional `workloads.meta.json` (Provenance: Tool/Version/Quelle).
-  - `measurements.csv` als Kern-Resultat: Schlüssel mindestens `config_id`, `workload_id`, ggf. `input_id/scale`, `rep` + KPI-Spalten (z.B. `throughput`, `time`, `energy`).
+  - `measurements.csv` als Kern-Resultat: Schlüssel mindestens `config_id`, `workload_id`, ggf. `input_id/scale`, `rep` + KPI-Spalten (z.B. `throughput`, `latency`, optional phasengetrennte KPIs für `create/load/execute`, optional `energy`).
   - pro Run/Batch: `run_metadata.json` (UTC timestamp, Host/Cluster-Infos, Tool-Versionen, KPI-Einheiten/Normalisierungen, Pfade).
 - TODO: Finales Schema festziehen, sobald wir Workload-Quelle + KPIs + Scope entschieden haben.
 

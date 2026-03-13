@@ -3,44 +3,38 @@ title: "Offene Punkte (PostgreSQL Messkampagne)"
 scope: "Eigene Messkampagne (BachelorarbeitEZ)"
 status: "draft"
 created: 2026-03-04
+updated: 2026-03-13
 ---
 
 # Offene Punkte (PostgreSQL Messkampagne)
 
-Diese Liste sammelt die **noch offenen** Punkte aus den Projekt-Dokus
+Diese Liste enthält nur Fragen, die nach aktuellem Stand weiterhin ungeklärt sind.
 
-## 1) PostgreSQL-Instanz pro Task: konkrete Umsetzung
-1. Wie genau wird pro Task eine isolierte PostgreSQL-Instanz erzeugt (Datadir in `$SLURM_TMPDIR`/`/tmp`, `initdb`, Start/Stop via `pg_ctl`, Cleanup)?
-2. Wie wird pro Task ein kollisionsfreier Port vergeben (insb. bei parallel laufenden Jobs/Array-Jobs)?
-3. Wie wird aus einer Zeile in `configs.csv` ein konkretes Set an PostgreSQL-Settings (Mapping Option → `postgresql.conf` Key/Value oder `postgres -c key=value`)?
-4. Welche Settings benötigen einen Restart vs. Reload, und wie wird das im Runner/Metadaten nachweisbar geloggt?
+Bereits geklärt und daher entfernt:
+- Standard-Messscope ist `create+load+execute`.
 
-## 2) DB-Reset und Mess-Scope (Validität)
-5. Final festlegen, ob ein Run `create+load+execute` umfasst oder `execute-only` auf pre-loaded Daten (oder beides, aber dann als **separate** Messarten).
-6. Falls `create+load+execute`: ist das „Load“-Budget Teil der KPI (End-to-End) oder wird nur der Execute-Teil ausgewertet (und Load nur als Setup geloggt)?
-7. Welche Stabilitätsmaßnahmen sind notwendig (Warmup-Phase, Cache-Flush ja/nein, steady-state window)?
+## 1) Konfigurationsanwendung: Reload/Restart vs frische Instanz
+1. Welche PostgreSQL-Parameter aus `configs.csv` sind auf dem Zielsetup belastbar per Reload/Restart anwendbar, und welche erzwingen praktisch eine frische Instanz?
+2. Welcher verbindliche Entscheidungsbaum wird im Runner implementiert (`reuse_instance` vs `fresh_instance`), und wie wird der gewählte Pfad pro Run in Metadaten geloggt?
+3. Wie wird das Mapping von Sampling-Spalten (`fsync`, `sharedBuffers`, `workMem`, ...) auf konkrete `postgresql.conf`-Keys inklusive Einheiten dokumentiert und validiert?
 
-## 3) Workload-Design für RQ1/RQ2
-8. Welche konkreten OLTPBench-Benchmarks nutzt du für RQ1 (z.B. `tpcc`, `ycsb`, `smallbank`, `voter`), und welche Parameter müssen dafür im PostgreSQL-Setup erfüllt sein (Schema, Users, Isolation, etc.)?
-9. Für RQ2: Welche Leiter-Achse(n) wird/werden genutzt (z.B. `scalefactor` vs. `terminals` vs. `rate`), und welche Stufenwerte sind geplant?
-10. Budget festziehen: `n_workloads_RQ1`, `n_steps_RQ2`, `n_configs`, `n_reps` (und daraus resultierende Gesamtzahl Runs).
+## 2) Phase-Metriken innerhalb von create/load/execute
+4. Wie werden Metriken pro Phase (`create`, `load`, `execute`) technisch sauber erhoben: über OLTPBench-Artefakte, Runner-Timestamps oder separate Instrumentierung?
+5. Wie wird die Beziehung zwischen `kpi_total` (End-to-End) und den phasenweisen KPIs formal definiert und in der ETL geprüft?
+6. Welche KPI ist die Primary KPI für die Hauptauswertung, und welche bleiben Secondary KPIs?
 
-## 4) KPI-Entscheidungen (Schema, Einheit, Aggregation)
-11. Was ist die **primary KPI** (Throughput vs. Latency vs. Runtime), und welche sind secondary?
-12. Wenn Latency: welche Aggregation wird gespeichert (Mean, Median, P95/P99, Time-Series-Window)?
-13. Einheit/Normalisierung pro KPI explizit festlegen und in Metadaten speichern.
+## 3) KPI-Schema, Einheiten und ETL
+7. Welche OLTPBench-Dateien gelten als Source-of-Truth (`*.res`, `*.csv`, optional `*.params/*.metrics`) für die endgültige KPI-Bildung?
+8. Wie wird das finale `measurements.csv`-Schema festgelegt (inkl. phasenbezogener KPI-Spalten, `rep`, optional `txn_type`), damit es für RQ1/RQ2 auswertbar bleibt?
+9. Wie werden Einheit und Normalisierung pro KPI verpflichtend in `run_metadata.json` dokumentiert?
 
-## 5) ETL/Parsing: OLTPBench-Outputs → `measurements.csv`
-14. Welche OLTPBench-Dateien gelten als Source-of-Truth (`*.res` Buckets vs. Raw `*.csv`), und wie wird daraus eine einzelne Zeile pro Run abgeleitet?
-15. Wie wird mit dem bekannten Tooling-Fallstrick umgegangen (`*.csv` vs. in manchen Tools erwartetes `*.raw`): Version pinnen + robuste Dateisuche nach Prefix.
-16. Finales `measurements.csv`-Schema festziehen (Keys/Spalten: mindestens `config_id`, `workload_id`, `rep`, plus Workload-Parameter oder Referenz auf `workloads.csv`).
+## 4) Slurm-Orchestrierung, Ressourcen und Robustheit
+10. Welches Ausführungsmodell wird final genutzt (Job pro Workload mit Taskliste vs globales Array), inklusive Parallelitätsgrenzen?
+11. Welche Ressourcenprofile (`--cpus-per-task`, `--mem`, `--time`) werden pro Benchmark/Leiterstufe verwendet?
+12. Wie sieht die verbindliche Fehlerbehandlung aus (Timeout-Policy, Retry-Policy, Task-Status, Wiederaufnahme nach Abbruch)?
+13. Wie wird lokales Staging (`$SLURM_TMPDIR`/`/tmp/$USER/<run-id>`) samt sicherem Cleanup implementiert, ohne pauschales Löschen von `/tmp/$USER/*`?
 
-## 6) Slurm-Orchestrierung und Ressourcen
-17. Welches Slurm-Muster wird genutzt (Job pro Workload mit Taskliste vs. Array-Job), und welche Parallelitätsgrenzen gelten (z.B. `%maxParallel`)?
-18. Welche Ressourcen pro Job sind realistisch (`--cpus-per-task`, `--mem`, `--time`) für die geplanten Benchmarks/Skalen?
-19. Wie wird mit Timeouts/Fehlschlägen umgegangen (Retry-Policy, Partial Outputs, sauberes Logging, Task-Status)?
-20. Welche Artefakt-Ordnerstruktur ist final (Run-Ordner, Metadaten, Logs), damit man nach Abbrüchen sauber weitermachen kann?
-
-## 7) (Optional) Energie-Messung
-21. Welche Energie-/Power-Counter stehen auf dem Uni-Cluster tatsächlich pro Job zur Verfügung, und wie exportiert man sie reproduzierbar in die Run-Metadaten?
-22. Falls Energie nicht verfügbar/praktikabel: Entscheidung, ob Energie aus dem Scope fällt oder nur als „nice-to-have“ Pilot gemessen wird.
+## 5) Energie-Messung auf dem Uni-Cluster
+14. Welche Energie-/Power-Counter sind auf `edision5a`, `edision5b`, `edision7` pro Job tatsächlich verfügbar?
+15. Wie werden Energie-Rohdaten (Quelle, Einheit, Frequenz, Zeitbezug) in reproduzierbare Run-Metadaten überführt?
+16. Falls belastbare Energie-Counter nicht verfügbar sind: Wie wird der Scope offiziell angepasst (deaktiviert oder Pilot-Modus mit klaren Limits)?

@@ -3,6 +3,11 @@
 ## Ziel & Einordnung
 Diese Notiz bündelt (a) die bereits im Projekt dokumentierten OLTPBench-Informationen, (b) evidenzbasierte Details aus dem offiziellen OLTPBench-Repository, und (c) eine Slurm-taugliche Anleitungsskizze, wie PostgreSQL-Messläufe mit **gesampelten Konfigurationen** organisiert werden können.
 
+Entscheidungsstand (aktualisiert):
+- Standard-Messscope für die Kampagne ist `create + load + execute`.
+- Pro Run soll, wenn technisch möglich, zusätzlich eine phasengetrennte Auswertung für `create`, `load` und `execute` ermöglicht werden.
+- Ob pro Task eine frische PostgreSQL-Instanz notwendig ist oder ob ein Reconfigure/Reload-Pfad ausreicht, wird als expliziter Entscheidungsbaum behandelt.
+
 **Wichtig:** Das offizielle OLTPBench-Repository ist *deprecated* und die Weiterentwicklung ist zu BenchBase umgezogen. Für die Bachelorarbeit kann OLTPBench trotzdem sinnvoll sein, wenn du (i) Kompatibilität zu bestehenden Artefakten/Workflows möchtest und (ii) die Messlogik/Outputs stabil genug sind.
 
 Referenzen:
@@ -153,9 +158,11 @@ Referenzen:
 
 ### Schritt 1: Datenbank vorbereiten
 - Stelle sicher, dass PostgreSQL läuft und der DB-User/DB-Name in der XML-Konfiguration korrekt sind.
-- Entscheide, ob du pro Run eine frische DB nutzen willst (teurer, aber sauber) oder DB-Setup einmalig machst.
+- Für die Kampagne ist pro Task ein klar dokumentierter Konfigurationspfad erforderlich:
+  - Pfad A: bestehende Instanz reconfigure/restart/reload,
+  - Pfad B: frische Instanz mit neuem Datadir pro Task.
 
-**Entscheidungspunkt (noch zu spezifizieren):** Wie genau „DB reset“ und „Konfiguration anwenden“ erfolgt, sollte in einem separaten, reproduzierbaren Skript gekapselt werden (z.B. `apply_config.sh`, `restart_db.sh`, `reset_db.sh`).
+**Entscheidungspunkt (konkret):** Wie genau „Konfiguration anwenden“ und „DB reset“ umgesetzt werden, muss in einem separaten, reproduzierbaren Skript gekapselt werden (z.B. `apply_config.sh`, `restart_db.sh`, `reset_db.sh`) und pro Run als Metadatum geloggt werden.
 
 ### Schritt 2: Workload-XML pro Run erzeugen
 Minimal brauchst du pro Run:
@@ -171,7 +178,7 @@ Ausgabevorschlag (konsequent mit OLTPBench-CLI):
 **Vorschlag/Convention (nicht aus Quellen):** Lege pro Run ein Arbeitsverzeichnis an, z.B. `results/runs/<config_id>/<workload_id>/<rep>/` und verwende `-d` darauf.
 
 ### Schritt 3: OLTPBench ausführen
-**Variante A: Einmalig Create+Load+Execute** (wie im offiziellen README und im Mühlbauer-Artefakt):
+**Standardlauf: Create+Load+Execute** (wie im offiziellen README und im Mühlbauer-Artefakt):
 ```bash
 # Fatjar (Cluster-Route): Workload per -c übergeben
 java -jar oltpbench-1.0-jar-with-dependencies.jar \
@@ -187,20 +194,17 @@ Referenzen:
 - README-Docker-Beispiel: https://raw.githubusercontent.com/oltpbenchmark/oltpbench/master/README.md
 - Mühlbauer Invocation (create/load/execute): `Mühlbauer Arbeit/artifact_excluding_raw_coverage/icse22_supplementary-main/experiment_setup/h2/h2_gen.py`
 
-**Variante B: Execute-only** (nützlich für Wiederholungen mit gleichbleibender DB-Population):
-```bash
-java -jar oltpbench-1.0-jar-with-dependencies.jar \
-  -b tpcc \
-  -c workload.xml \
-  --create=false --load=false --execute=true \
-  -s 5 \
-  -d ./results \
-  -o oltp_run \
-  --histograms
-```
+### Schritt 3.1: Phase-separierte Messung/ETL (Zielbild)
+Zusätzlich zum End-to-End-Run soll die Auswertung, wenn technisch machbar, phasengetrennt erfolgen:
 
-Referenz (execute-only Pattern):
-- https://github.com/oltpbenchmark/oltpbench/blob/master/tools/run_mix_vs_single.py (Invocation in `run_test`)
+- `kpi_create`: Metrikanteil der Create-Phase
+- `kpi_load`: Metrikanteil der Load-Phase
+- `kpi_execute`: Metrikanteil der Execute-Phase
+- `kpi_total`: End-to-End über den gesamten Run
+
+Wichtig:
+- Die konkrete Herleitung dieser Teilmetriken (z.B. aus OLTPBench-Artefakten, Runner-Timestamps oder separaten Instrumentationspunkten) muss im ETL dokumentiert werden.
+- Pro KPI müssen Einheit und ggf. Normalisierung verpflichtend in den Metadaten stehen.
 
 ### Schritt 4: Outputs einsammeln und in dein Messformat überführen
 Aus deiner bisherigen Planung ist ein „Minimal Data Contract“ sinnvoll (Workload-KPI + Metadaten). Die OLTPBench-Outputs liefern dafür (mindestens):
@@ -272,8 +276,8 @@ Referenzen (warum diese Flags/Files):
 - Output directory default + `-d` Option: https://github.com/oltpbenchmark/oltpbench/blob/master/src/com/oltpbenchmark/DBWorkload.java
 
 ## Offene Punkte / Entscheidungspunkte (bewusst als TODO markiert)
-- **PostgreSQL-Konfiguration anwenden:** konkreter Mechanismus + Logging (im Repo/Obsidian aktuell nicht spezifiziert).
-- **DB Reset/Initialzustand:** pro Run vs einmalig; muss zur Validität der RQs passen.
+- **PostgreSQL-Konfiguration anwenden:** finaler Entscheidungsbaum und konkrete Implementierung (Reload/Restart vs frische Instanz) inkl. Logging pro Run.
+- **Phase-separierte KPIs:** belastbare Herleitung von `create`, `load`, `execute`, `total` und konsistente Speicherung im Result-Schema.
 - **Parser/ETL:** Konkrete Extraktion aus `*.res`/`*.csv` in das geplante `measurements.csv`-Schema.
 
 Referenz für den „später via Slurm“ Ansatz:
