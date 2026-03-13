@@ -59,7 +59,7 @@ def main() -> None:
         random_table,
     )
     FinalResultBuilder.print_hybrid_result_summary(hybrid_sampling_result)
-    print("Step 7 complete: hybrid union was deduplicated and optionally limited.")
+    print()
 
     # Steps 8+9: Assign config_ids (1..n in sorted order) and write configs.csv
     csv_export_result = FinalResultBuilder.export_csv_with_config_ids(
@@ -67,7 +67,15 @@ def main() -> None:
         hybrid_sampling_result,
     )
     FinalResultBuilder.print_csv_export_summary(csv_export_result)
-    print("Steps 8+9 complete: config_ids assigned and configs.csv written.")
+    print()
+
+    # Step 10: Write reproducibility metadata next to the CSV artifact
+    metadata_export_result = FinalResultBuilder.export_metadata(
+        config,
+        hybrid_sampling_result,
+        csv_export_result,
+    )
+    FinalResultBuilder.print_metadata_export_summary(metadata_export_result)
 
 
 if __name__ == "__main__":

@@ -11,10 +11,16 @@ The same class is the extension point for step 10 (metadata export).
 from __future__ import annotations
 
 import csv
+import json
+import platform
+import sys
+from datetime import datetime, timezone
 from dataclasses import dataclass
+from importlib import metadata as importlib_metadata
 from pathlib import Path
 
 from models import CanonicalSampleTable, SamplingConfig
+from paths import ARTIFACT_ROOT
 from preview_utils import PreviewUtils
 
 
@@ -36,6 +42,12 @@ class CsvExportResult:
     exported_row_count: int
     # Exact column order written to the CSV: binary options, numeric options, then config_id.
     column_order: list[str]
+
+
+@dataclass(frozen=True)
+class MetadataExportResult:
+    meta_path: Path
+    keys: list[str]
 
 
 class FinalResultBuilder:
@@ -148,7 +160,104 @@ class FinalResultBuilder:
         print(f"  column_order: {result.column_order}")
         print()
 
+    @staticmethod
+    def export_metadata(
+        config: SamplingConfig,
+        hybrid_result: HybridSamplingResult,
+        csv_export_result: CsvExportResult,
+    ) -> MetadataExportResult:
+        """Write configs.meta.json for step 10 with reproducibility-focused fields."""
+
+        metadata: dict[str, object] = {
+            "created_utc": _utc_now_iso(),
+            "input_feature_model_path": _path_for_metadata(config.feature_model_path),
+            "output_csv_path": _path_for_metadata(csv_export_result.csv_path),
+            "strategies": {
+                "random": {
+                    "type": "custom-random-full-configurations",
+                    "seed": config.random_seed,
+                    "requested_num_configs": config.random_count,
+                },
+                "distribution_aware": {
+                    "type": "splconqueror-distribution-aware",
+                    "hybrid": "distribution-aware",
+                    "seed": config.distance_seed,
+                    "requested_num_configs": config.distance_count,
+                },
+            },
+            "random_generation": {
+                "summary": (
+                    "Random branch is generated fully in generator code as complete "
+                    "binary+numeric configurations without SPLConqueror-based random sampling."
+                ),
+            },
+            "counts": {
+                "random_input_count": hybrid_result.random_input_count,
+                "distribution_aware_input_count": hybrid_result.distance_input_count,
+                "union_count_before_dedup": hybrid_result.union_count_before_dedup,
+                "unique_count_after_dedup": hybrid_result.unique_count_after_dedup,
+                "final_count_after_optional_limit": hybrid_result.final_count_after_limit,
+                "csv_exported_row_count": csv_export_result.exported_row_count,
+                "limit_applied": hybrid_result.was_limited,
+            },
+            "option_columns": list(hybrid_result.final_table.columns),
+            "python_version": platform.python_version(),
+            "platform": platform.platform(),
+            "package_versions": {
+                "docker": _package_version_or_unknown("docker"),
+                "splc2py": _package_version_or_local_checkout("splc2py"),
+            },
+            "seeds_and_budgets": {
+                "random_seed": config.random_seed,
+                "distance_seed": config.distance_seed,
+                "random_count": config.random_count,
+                "distance_count": config.distance_count,
+                "limit_final_configs": config.limit_final_configs,
+            },
+        }
+
+        meta_path = config.output_meta_path
+        with meta_path.open("w", encoding="utf-8") as meta_file:
+            json.dump(metadata, meta_file, indent=2)
+            meta_file.write("\n")
+
+        return MetadataExportResult(meta_path=meta_path, keys=sorted(metadata.keys()))
+
+    @staticmethod
+    def print_metadata_export_summary(result: MetadataExportResult) -> None:
+        """Print a compact summary for step 10 progress tracking."""
+
+        print("Step 10 summary (metadata export):")
+        print(f"  meta_path: {result.meta_path}")
+        print(f"  keys: {result.keys}")
+        print()
+
 
 
 def _row_key(row: dict[str, int | float], ordered_columns: list[str]) -> tuple[int | float, ...]:
     return tuple(row[column_name] for column_name in ordered_columns)
+
+
+def _package_version_or_unknown(package_name: str) -> str:
+    try:
+        return importlib_metadata.version(package_name)
+    except importlib_metadata.PackageNotFoundError:
+        return "unknown"
+
+
+def _package_version_or_local_checkout(package_name: str) -> str:
+    try:
+        return importlib_metadata.version(package_name)
+    except importlib_metadata.PackageNotFoundError:
+        return "local-workspace-checkout"
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _path_for_metadata(path: Path) -> str:
+    try:
+        return str(path.relative_to(ARTIFACT_ROOT)).replace("\\", "/")
+    except ValueError:
+        return str(path)
