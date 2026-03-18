@@ -13,7 +13,7 @@ Diese Notiz erklärt **konkret und einsteigerfreundlich**, wie du die geplanten 
 Sie kombiniert:
 - den **Kontrakt** aus dem Sampling‑Plan (Sampling findet *offline* statt; Ergebnis ist `configs.csv` + `configs.meta.json`),
 - eure **OLTPBench‑Erkenntnisse** (Flags, Outputs) und die Workload‑Definition (RQ1/RQ2),
-- die Cluster‑Aussagen deines Betreuers (Slurm, Python 3.10.1, Partitionen `edision5a`, `edision5b`, `edision7`),
+- die Cluster‑Aussagen deines Betreuers (Slurm, Python 3.10.1, Partitionen `edison5a`, `edison5b`, `edison7`),
 - und das **Orchestrations‑Pattern** aus Mühlbauer et al. (Tasklisten, Staging nach `/tmp`, pro Workload ein Job).
 
 Wichtig:
@@ -60,7 +60,7 @@ Wichtige Kommandos:
 - `scancel <jobid>` → Job abbrechen
 
 Wichtige Batch‑Direktiven im Skript:
-- `#SBATCH --partition=edision5a` (oder `edision5b`, `edision7`)
+- `#SBATCH --partition=edison5a` (oder `edison5b`, `edison7`)
 - `#SBATCH --time=HH:MM:SS`
 - `#SBATCH --cpus-per-task=<n>`
 - `#SBATCH --mem=<n>G`
@@ -72,7 +72,7 @@ Wie du `#SBATCH --time=HH:MM:SS` verstehen kannst:
 - Wenn der Job **länger läuft**, wird er (je nach Cluster-Policy) typischerweise **beendet** (Timeout). Deshalb: Outputs/Logs so schreiben, dass du auch bei Abbruch noch Diagnose/Teilergebnisse hast.
 
 Warum Partitionen wichtig sind:
-- Dein Betreuer schreibt, dass es **3 Slurm-Cluster** gibt (`edision5a`, `edision5b`, `edision7`).
+- Dein Betreuer schreibt, dass es **3 Slurm-Cluster** gibt (`edison5a`, `edison5b`, `edison7`).
 - Innerhalb jeder Partition ist die Hardware identisch, aber zwischen Partitionen kann sie sich unterscheiden.
 - Für faire Vergleiche ist es sinnvoll, möglichst konsistent in einer Partition zu messen (oder Partition in Metadaten zu loggen).
 
@@ -377,7 +377,7 @@ Das folgende Skript ist ein Template. Du passt es an, sobald klar ist, wie Postg
 ```bash
 #!/usr/bin/env bash
 #SBATCH --job-name=pg-oltpbench-tpcc8
-#SBATCH --partition=edision5a
+#SBATCH --partition=edison5a
 #SBATCH --time=02:00:00
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
@@ -472,7 +472,7 @@ Wenn du später stärker parallelisieren willst:
 ```bash
 #!/usr/bin/env bash
 #SBATCH --job-name=pg-oltpbench-array
-#SBATCH --partition=edision5a
+#SBATCH --partition=edison5a
 #SBATCH --time=00:45:00
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G

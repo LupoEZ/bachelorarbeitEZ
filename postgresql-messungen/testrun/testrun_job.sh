@@ -25,13 +25,9 @@ JAR=$TESTRUN_DIR/oltpbench-1.0-jar-with-dependencies.jar
 LOG4J=$TESTRUN_DIR/log4j.properties
 WORKLOAD_XML=$TESTRUN_DIR/tpcc_minimal_postgres.xml
 
-# TODO: set the actual path to the PostgreSQL binaries on the cluster.
-# Option A – if PostgreSQL is installed system-wide, this block can be removed.
-# Option B – if a module is available, replace with: module load postgresql/15
-# Option C – if you placed a portable PostgreSQL in home:
-#   export PG_BIN=$HOME_DIR/tools/postgresql/bin
-#   export PATH=$PG_BIN:$PATH
-export PATH=/usr/lib/postgresql/15/bin:$PATH   # adjust version as needed
+# PostgreSQL binaries: compiled once into $HOME_DIR/tools/postgresql-15
+# TODO: adjust path to match the actual install prefix used when compiling
+export PATH=$HOME_DIR/tools/postgresql-15/bin:$PATH
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Test identity (config_id=1 from configs.csv)
@@ -49,16 +45,29 @@ RUN_PREFIX="${WORKLOAD}_config-${CONFIG_ID}_rep-${REP}"
 # ──────────────────────────────────────────────────────────────────────────────
 SCRATCH=$SLURM_TMPDIR/pg_testrun
 PGDATA=$SCRATCH/pgdata
-PGPORT=5433          # non-default port to avoid conflicts with any resident PG
+PGPORT=5432
+# Used for bootstrap commands (createdb/psql) so they find the custom unix socket dir
+PGHOST=$PGDATA
 
 mkdir -p $SCRATCH/pgdata
 mkdir -p $SCRATCH/results
-mkdir -p $HOME_DIR/logs
 
 echo "=== job start:  $(date) ==="
 echo "=== node:       $(hostname) ==="
 echo "=== scratch:    $SCRATCH ==="
 java -version 2>&1
+
+# Ensure PostgreSQL is stopped and partial results are saved even on early exit
+cleanup() {
+    pg_ctl -D "$PGDATA" stop -m fast 2>/dev/null || true
+    if [[ -n "${RESULTS_HOME:-}" ]]; then
+        mkdir -p "$RESULTS_HOME"
+        cp -r "$SCRATCH/results" "$RESULTS_HOME/" 2>/dev/null || true
+        cp "$SCRATCH/pg.log"    "$RESULTS_HOME/pg.log" 2>/dev/null || true
+    fi
+    rm -rf "$SCRATCH"
+}
+trap cleanup EXIT
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 1) Init a fresh PostgreSQL instance in scratch
@@ -86,37 +95,30 @@ listen_addresses     = 'localhost'
 unix_socket_directories = '$PGDATA'
 EOF
 
-# Allow password-free local connections for the tpcc user (smoke test only)
-cat >> $PGDATA/pg_hba.conf << EOF
-host    tpcc        tpcc        127.0.0.1/32    trust
-host    tpcc        tpcc        ::1/128         trust
+# Enforce credential-based host auth for OLTPBench connections
+cat > $PGDATA/pg_hba.conf << EOF
+local   all         all                         peer
+host    tpcc        ez12kyso    127.0.0.1/32    scram-sha-256
+host    tpcc        ez12kyso    ::1/128         scram-sha-256
 EOF
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 3) Start PostgreSQL
 # ──────────────────────────────────────────────────────────────────────────────
-pg_ctl -D $PGDATA -l $SCRATCH/pg.log start
-echo "=== waiting for PostgreSQL to become ready... ==="
-sleep 5
-
-# Verify connectivity before handing off to OLTPBench
-pg_isready -h localhost -p $PGPORT
+pg_ctl -D $PGDATA -l $SCRATCH/pg.log start -w
+echo "=== PostgreSQL is ready ==="
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 4) Create database and user for OLTPBench
 # ──────────────────────────────────────────────────────────────────────────────
-createdb -h localhost -p $PGPORT tpcc
-psql -h localhost -p $PGPORT -d tpcc -c \
-    "CREATE USER tpcc WITH PASSWORD 'tpcc'; GRANT ALL PRIVILEGES ON DATABASE tpcc TO tpcc;"
+# ez12kyso is already the superuser created by initdb (matches OS user).
+# Bootstrap via unix socket (peer auth), then set password for TCP/JDBC access.
+PGHOST=$PGDATA createdb -p $PGPORT tpcc
+PGHOST=$PGDATA psql -p $PGPORT -d postgres -c \
+    "ALTER USER ez12kyso PASSWORD 'tofuwarrior';"
 
 # ──────────────────────────────────────────────────────────────────────────────
-# 5) Patch workload XML to use the correct port ($PGPORT instead of 5432)
-# ──────────────────────────────────────────────────────────────────────────────
-PATCHED_XML=$SCRATCH/tpcc_config.xml
-sed "s|localhost:5432|localhost:$PGPORT|g" $WORKLOAD_XML > $PATCHED_XML
-
-# ──────────────────────────────────────────────────────────────────────────────
-# 6) Run OLTPBench: create + load + execute
+# 5) Run OLTPBench: create + load + execute
 # ──────────────────────────────────────────────────────────────────────────────
 echo "=== oltpbench start: $(date) ==="
 
@@ -124,7 +126,7 @@ java \
     -Dlog4j.configuration=file:$LOG4J \
     -jar $JAR \
     -b $WORKLOAD \
-    -c $PATCHED_XML \
+    -c $WORKLOAD_XML \
     --create=true \
     --load=true \
     --execute=true \
@@ -134,24 +136,24 @@ java \
 echo "=== oltpbench end:   $(date) ==="
 
 # ──────────────────────────────────────────────────────────────────────────────
-# 7) Stop PostgreSQL
+# 6) Stop PostgreSQL
 # ──────────────────────────────────────────────────────────────────────────────
 pg_ctl -D $PGDATA stop
 
 # ──────────────────────────────────────────────────────────────────────────────
-# 8) Copy results + pg log back to home (persistent storage)
+# 7) Copy results + pg log back to home (persistent storage)
 # ──────────────────────────────────────────────────────────────────────────────
 RESULTS_HOME=$HOME_DIR/results/testrun/$RUN_PREFIX
 mkdir -p $RESULTS_HOME
 
-cp -r $SCRATCH/results/ $RESULTS_HOME/
-cp $SCRATCH/pg.log      $RESULTS_HOME/pg.log
+cp -r $SCRATCH/results $RESULTS_HOME/
+cp $SCRATCH/pg.log     $RESULTS_HOME/pg.log
 
 echo "=== results saved to: $RESULTS_HOME ==="
 ls -lh $RESULTS_HOME/results/
 
 # ──────────────────────────────────────────────────────────────────────────────
-# 9) Cleanup scratch (only this job's directory)
+# 8) Cleanup scratch (only this job's directory)
 # ──────────────────────────────────────────────────────────────────────────────
 rm -rf $SCRATCH
 
