@@ -1,5 +1,5 @@
 {
-  "created_utc": "2026-03-13T10:15:39Z",
+  "created_utc": "2026-03-23T12:18:35Z",
   "input_feature_model_path": "postgresql-messungen/Sampling/FeatureModel.xml",
   "output_csv_path": "postgresql-messungen/Sampling/samplings/configs.csv",
   "strategies": {

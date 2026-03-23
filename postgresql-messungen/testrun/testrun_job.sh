@@ -18,7 +18,7 @@ set -euo pipefail
 HOME_DIR=/home/ez12kyso
 TESTRUN_DIR=$HOME_DIR/testrun
 
-export JAVA_HOME=$TESTRUN_DIR/jdk-11.0.30.7-hotspot
+export JAVA_HOME=$TESTRUN_DIR/jdk-11.0.30+7
 export PATH=$JAVA_HOME/bin:$PATH
 
 JAR=$TESTRUN_DIR/oltpbench-1.0-jar-with-dependencies.jar
@@ -26,7 +26,6 @@ LOG4J=$TESTRUN_DIR/log4j.properties
 WORKLOAD_XML=$TESTRUN_DIR/tpcc_minimal_postgres.xml
 
 # PostgreSQL binaries: compiled once into $HOME_DIR/tools/postgresql-15
-# TODO: adjust path to match the actual install prefix used when compiling
 export PATH=$HOME_DIR/tools/postgresql-15/bin:$PATH
 
 # ──────────────────────────────────────────────────────────────────────────────
