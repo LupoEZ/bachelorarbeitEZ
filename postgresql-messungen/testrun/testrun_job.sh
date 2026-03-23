@@ -15,18 +15,50 @@ set -euo pipefail
 # ──────────────────────────────────────────────────────────────────────────────
 # Paths – all tools live in the testrun/ directory on the shared home filesystem
 # ──────────────────────────────────────────────────────────────────────────────
-HOME_DIR=/home/ez12kyso
-TESTRUN_DIR=$HOME_DIR/testrun
+HOME_DIR="$HOME"
+TESTRUN_DIR="${TESTRUN_DIR:-$HOME_DIR/testrun}"
 
 export JAVA_HOME=$TESTRUN_DIR/jdk-11.0.30+7
 export PATH=$JAVA_HOME/bin:$PATH
 
-JAR=$TESTRUN_DIR/oltpbench-1.0-jar-with-dependencies.jar
-LOG4J=$TESTRUN_DIR/log4j.properties
-WORKLOAD_XML=$TESTRUN_DIR/tpcc_minimal_postgres.xml
+echo "=== submit dir: ${SLURM_SUBMIT_DIR:-<unset>} ==="
+echo "=== home:       $HOME_DIR ==="
+echo "=== testrun:    $TESTRUN_DIR ==="
+
+cd "$TESTRUN_DIR"
+
+JAR="oltpbench-1.0-jar-with-dependencies.jar"
+LOG4J="log4j.properties"
+WORKLOAD_XML="tpcc_minimal_postgres.xml"
+PLUGIN_XML="config/plugin.xml"
+LOG4J_CONFIG="$TESTRUN_DIR/$LOG4J"
+
+if [[ ! -f "$JAR" ]]; then
+    echo "ERROR: Missing OLTPBench jar: $TESTRUN_DIR/$JAR" >&2
+    exit 2
+fi
+if [[ ! -f "$LOG4J" ]]; then
+    echo "ERROR: Missing log4j.properties: $TESTRUN_DIR/$LOG4J" >&2
+    exit 2
+fi
+if [[ ! -f "$WORKLOAD_XML" ]]; then
+    echo "ERROR: Missing workload XML: $TESTRUN_DIR/$WORKLOAD_XML" >&2
+    exit 2
+fi
+if [[ ! -f "$PLUGIN_XML" ]]; then
+    echo "ERROR: Missing plugin registry: $TESTRUN_DIR/$PLUGIN_XML" >&2
+    exit 2
+fi
 
 # PostgreSQL binaries: compiled once into $HOME_DIR/tools/postgresql-15
 export PATH=$HOME_DIR/tools/postgresql-15/bin:$PATH
+
+for cmd in initdb pg_ctl createdb psql; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+        echo "ERROR: Required command not found in PATH: $cmd" >&2
+        exit 2
+    fi
+done
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Test identity (config_id=1 from configs.csv)
@@ -39,17 +71,26 @@ WORKLOAD="tpcc"
 REP=1
 RUN_PREFIX="${WORKLOAD}_config-${CONFIG_ID}_rep-${REP}"
 
+# Persistent result dir (must be defined early so cleanup can always copy artifacts)
+RESULTS_HOME=$HOME_DIR/results/testrun/$RUN_PREFIX
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Scratch setup (node-local, fast I/O)
 # ──────────────────────────────────────────────────────────────────────────────
-SCRATCH=$SLURM_TMPDIR/pg_testrun
+SCRATCH=/tmp/$USER/pg_testrun_${SLURM_JOB_ID:-$$}
 PGDATA=$SCRATCH/pgdata
 PGPORT=5432
 # Used for bootstrap commands (createdb/psql) so they find the custom unix socket dir
 PGHOST=$PGDATA
 
-mkdir -p $SCRATCH/pgdata
-mkdir -p $SCRATCH/results
+# OLTPBench run directory on scratch (keeps results off NFS and avoids path quirks)
+OLTPB_DIR=$SCRATCH/oltpbench_run
+OLTPB_CONFIG_DIR=$OLTPB_DIR/config
+OLTPB_RESULTS_DIR=$OLTPB_DIR/results
+
+mkdir -p "$SCRATCH/pgdata"
+mkdir -p "$OLTPB_CONFIG_DIR"
+mkdir -p "$OLTPB_RESULTS_DIR"
 
 echo "=== job start:  $(date) ==="
 echo "=== node:       $(hostname) ==="
@@ -59,10 +100,14 @@ java -version 2>&1
 # Ensure PostgreSQL is stopped and partial results are saved even on early exit
 cleanup() {
     pg_ctl -D "$PGDATA" stop -m fast 2>/dev/null || true
-    if [[ -n "${RESULTS_HOME:-}" ]]; then
-        mkdir -p "$RESULTS_HOME"
-        cp -r "$SCRATCH/results" "$RESULTS_HOME/" 2>/dev/null || true
-        cp "$SCRATCH/pg.log"    "$RESULTS_HOME/pg.log" 2>/dev/null || true
+
+    # Best-effort artifact copy (also on early exit)
+    mkdir -p "$RESULTS_HOME" 2>/dev/null || true
+    if [[ -d "$OLTPB_RESULTS_DIR" ]]; then
+        cp -r "$OLTPB_RESULTS_DIR" "$RESULTS_HOME/" 2>/dev/null || true
+    fi
+    if [[ -f "$SCRATCH/pg.log" ]]; then
+        cp "$SCRATCH/pg.log" "$RESULTS_HOME/pg.log" 2>/dev/null || true
     fi
     rm -rf "$SCRATCH"
 }
@@ -71,7 +116,7 @@ trap cleanup EXIT
 # ──────────────────────────────────────────────────────────────────────────────
 # 1) Init a fresh PostgreSQL instance in scratch
 # ──────────────────────────────────────────────────────────────────────────────
-initdb -D $PGDATA --no-locale --encoding=UTF8
+initdb -D $PGDATA --no-locale --encoding=UTF8 --auth-local=peer --auth-host=md5
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 2) Apply config_id=1 settings + listener/socket config
@@ -92,13 +137,16 @@ work_mem             = 256MB
 port                 = $PGPORT
 listen_addresses     = 'localhost'
 unix_socket_directories = '$PGDATA'
+
+# Force password hashes compatible with older JDBC drivers
+password_encryption  = md5
 EOF
 
 # Enforce credential-based host auth for OLTPBench connections
 cat > $PGDATA/pg_hba.conf << EOF
 local   all         all                         peer
-host    tpcc        ez12kyso    127.0.0.1/32    scram-sha-256
-host    tpcc        ez12kyso    ::1/128         scram-sha-256
+host    tpcc        ez12kyso    127.0.0.1/32    md5
+host    tpcc        ez12kyso    ::1/128         md5
 EOF
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -121,35 +169,66 @@ PGHOST=$PGDATA psql -p $PGPORT -d postgres -c \
 # ──────────────────────────────────────────────────────────────────────────────
 echo "=== oltpbench start: $(date) ==="
 
+cp -f "$TESTRUN_DIR/$LOG4J" "$OLTPB_DIR/$LOG4J"
+cp -f "$TESTRUN_DIR/$WORKLOAD_XML" "$OLTPB_DIR/$WORKLOAD_XML"
+cp -f "$TESTRUN_DIR/$PLUGIN_XML" "$OLTPB_CONFIG_DIR/plugin.xml"
+
+cd "$OLTPB_DIR"
+
+echo "=== oltpbench cwd:   $(pwd) ==="
+ls -la "$LOG4J" || true
+ls -la "config/plugin.xml" || true
+
+LOG4J_CONFIG="$OLTPB_DIR/$LOG4J"
+echo "=== log4j config:    $LOG4J_CONFIG ==="
+
+set +e
 java \
-    -Dlog4j.configuration=file:$LOG4J \
-    -jar $JAR \
+    -Dlog4j.configuration=$LOG4J_CONFIG \
+    -jar "$TESTRUN_DIR/$JAR" \
     -b $WORKLOAD \
-    -c $WORKLOAD_XML \
+    -c "$WORKLOAD_XML" \
     --create=true \
     --load=true \
     --execute=true \
     -s 5 \
-    -o $SCRATCH/results/$RUN_PREFIX
+    -o "$RUN_PREFIX"
+JAVA_RC=$?
+set -e
 
 echo "=== oltpbench end:   $(date) ==="
+echo "=== oltpbench rc:    $JAVA_RC ==="
 
 # ──────────────────────────────────────────────────────────────────────────────
-# 6) Stop PostgreSQL
+# 6) Stop PostgreSQL (do not abort before copying artifacts)
 # ──────────────────────────────────────────────────────────────────────────────
+set +e
 pg_ctl -D $PGDATA stop
+PGSTOP_RC=$?
+set -e
+if [[ $PGSTOP_RC -ne 0 ]]; then
+    echo "WARNING: pg_ctl stop failed with rc=$PGSTOP_RC" >&2
+fi
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 7) Copy results + pg log back to home (persistent storage)
 # ──────────────────────────────────────────────────────────────────────────────
-RESULTS_HOME=$HOME_DIR/results/testrun/$RUN_PREFIX
-mkdir -p $RESULTS_HOME
+mkdir -p $RESULTS_HOME || true
 
-cp -r $SCRATCH/results $RESULTS_HOME/
+if [[ ! -d "$OLTPB_RESULTS_DIR" ]]; then
+    echo "ERROR: Missing OLTPBench results dir: $OLTPB_RESULTS_DIR" >&2
+    exit 3
+fi
+if [[ ! -f "$SCRATCH/pg.log" ]]; then
+    echo "ERROR: Missing PostgreSQL log: $SCRATCH/pg.log" >&2
+    exit 3
+fi
+
+cp -r "$OLTPB_RESULTS_DIR" "$RESULTS_HOME/"
 cp $SCRATCH/pg.log     $RESULTS_HOME/pg.log
 
 echo "=== results saved to: $RESULTS_HOME ==="
-ls -lh $RESULTS_HOME/results/
+ls -lh "$RESULTS_HOME/results/"
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 8) Cleanup scratch (only this job's directory)
@@ -157,3 +236,9 @@ ls -lh $RESULTS_HOME/results/
 rm -rf $SCRATCH
 
 echo "=== job done: $(date) ==="
+
+FINAL_RC=$JAVA_RC
+if [[ $FINAL_RC -eq 0 && $PGSTOP_RC -ne 0 ]]; then
+    FINAL_RC=$PGSTOP_RC
+fi
+exit $FINAL_RC
