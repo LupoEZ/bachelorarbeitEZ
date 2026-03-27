@@ -12,6 +12,13 @@
 
 set -euo pipefail
 
+# Timing helpers for script comparison (seconds precision).
+now_s() { date +%s; }
+
+TOTAL_START_TS=$(now_s)
+COPY_DURATION_SEC=0
+BENCH_DURATION_SEC=0
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Paths – all tools live in the testrun/ directory on the shared home filesystem
 # ──────────────────────────────────────────────────────────────────────────────
@@ -70,9 +77,10 @@ CONFIG_ID=1
 WORKLOAD="tpcc"
 REP=1
 RUN_PREFIX="${WORKLOAD}_config-${CONFIG_ID}_rep-${REP}"
+RESULT_VARIANT="without_full_copy"
 
 # Persistent result dir (must be defined early so cleanup can always copy artifacts)
-RESULTS_HOME=$HOME_DIR/results/testrun/$RUN_PREFIX
+RESULTS_HOME=$HOME_DIR/results/testrun/$RESULT_VARIANT/$RUN_PREFIX
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Scratch setup (node-local, fast I/O)
@@ -169,9 +177,13 @@ PGHOST=$PGDATA psql -p $PGPORT -d postgres -c \
 # ──────────────────────────────────────────────────────────────────────────────
 echo "=== oltpbench start: $(date) ==="
 
+COPY_START_TS=$(now_s)
 cp -f "$TESTRUN_DIR/$LOG4J" "$OLTPB_DIR/$LOG4J"
 cp -f "$TESTRUN_DIR/$WORKLOAD_XML" "$OLTPB_DIR/$WORKLOAD_XML"
 cp -f "$TESTRUN_DIR/$PLUGIN_XML" "$OLTPB_CONFIG_DIR/plugin.xml"
+COPY_END_TS=$(now_s)
+COPY_DURATION_SEC=$((COPY_END_TS - COPY_START_TS))
+echo "=== copy duration (sec): $COPY_DURATION_SEC ==="
 
 cd "$OLTPB_DIR"
 
@@ -182,6 +194,7 @@ ls -la "config/plugin.xml" || true
 LOG4J_CONFIG="$OLTPB_DIR/$LOG4J"
 echo "=== log4j config:    $LOG4J_CONFIG ==="
 
+BENCH_START_TS=$(now_s)
 set +e
 java \
     -Dlog4j.configuration=$LOG4J_CONFIG \
@@ -195,9 +208,12 @@ java \
     -o "$RUN_PREFIX"
 JAVA_RC=$?
 set -e
+BENCH_END_TS=$(now_s)
+BENCH_DURATION_SEC=$((BENCH_END_TS - BENCH_START_TS))
 
 echo "=== oltpbench end:   $(date) ==="
 echo "=== oltpbench rc:    $JAVA_RC ==="
+echo "=== benchmark duration (sec): $BENCH_DURATION_SEC ==="
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 6) Stop PostgreSQL (do not abort before copying artifacts)
@@ -227,8 +243,23 @@ fi
 cp -r "$OLTPB_RESULTS_DIR" "$RESULTS_HOME/"
 cp $SCRATCH/pg.log     $RESULTS_HOME/pg.log
 
+TOTAL_END_TS=$(now_s)
+TOTAL_DURATION_SEC=$((TOTAL_END_TS - TOTAL_START_TS))
+
+cat > "$RESULTS_HOME/timing_summary.json" << EOF
+{
+    "script_variant": "without_full_copy",
+    "copy_duration_sec": $COPY_DURATION_SEC,
+    "benchmark_duration_sec": $BENCH_DURATION_SEC,
+    "total_duration_sec": $TOTAL_DURATION_SEC,
+    "java_rc": $JAVA_RC,
+    "pgstop_rc": $PGSTOP_RC
+}
+EOF
+
 echo "=== results saved to: $RESULTS_HOME ==="
 ls -lh "$RESULTS_HOME/results/"
+echo "=== total duration (sec): $TOTAL_DURATION_SEC ==="
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 8) Cleanup scratch (only this job's directory)
