@@ -96,6 +96,22 @@ Vorgehen:
   - Rate (`rate`)
 - Definiere diskrete Stufen (klein anfangen, dann ggf. erweitern), z.B. `V_pilot = 3..8` Stufen.
 
+Schritt-für-Schritt (praktisch):
+- (1) Lege pro Benchmark ein **Baseline-Template-XML** fest und friere alle nicht-variierten Parameter ein.
+- (2) Definiere pro Benchmark genau **eine** `var_axis` (für RQ2 bevorzugt fein-granular: `terminals`, `rate`, `active_terminals`, ggf. `weights`).
+- (3) Lege `levels` fest:
+  - RQ1 (grobe Unterschiede): größere Sprünge (z.B. `terminals`: 1→8→32, `rate`: 1000→5000→unlimited).
+  - RQ2 (kleine Abstände): kleine Schritte (z.B. `terminals`: +1, `rate`: +50/+100, `weights`: ±1 bei konstantem Gesamtsummen-Niveau).
+- (4) Stelle sicher, dass die Variation „lokal“ bleibt: pro Run wird **nur diese eine Zahl** (oder ein eng gekoppeltes Set wie ein Weight-Paar) verändert.
+- (5) Weise jedem Run eine eindeutige Workload-ID zu, z.B. `workload_id = (benchmark, var_axis, var_level)`.
+- (6) Logge reproduzierbar in `run_metadata.json`: mindestens `benchmark`, `var_axis`, `var_level` (und falls relevant `weights`/`weights_id`).
+
+Pragmatische Empfehlung (für `W_pilot`):
+- `smallbank`, `ycsb`: für RQ2 gut geeignet sind `rate` oder `terminals` (sehr fein). `scalefactor` kann ebenfalls genutzt werden, ist aber benchmark-spezifisch und wird typischerweise gerundet.
+- `tpcc`: für RQ2 eher `terminals`/`rate` (da `scalefactor` Warehouses effektiv grobgranular macht und an `terminals` gekoppelt ist).
+- `voter`: für RQ2 eher `terminals`/`rate`.
+- `noop`: als Harness-Smoke-Test v.a. `rate`/`terminals`/`time`.
+
 Ergebnis dieser Teilaufgabe:
 - Eine kleine Tabelle/Notiz, die für jede Pilotreihe festlegt: `(benchmark, var_axis, levels)`.
 

@@ -5,8 +5,13 @@ from preprocess import Preprocessor
 from random_sampling import PostgresqlRandomSampler
 from splc_sampling import SplcSampler
 
-
-# C:/Users/ericz/Desktop/Bachelorarbeit/Coding/.venv/Scripts/python.exe BachelorarbeitEZ/postgresql-messungen/Sampling/generator-code/generate_postgresql_configs.py
+'''
+mkdir -p "$HOME/.cache/splc2py_tmp" && \
+TMPDIR="$HOME/.cache/splc2py_tmp" \
+DOCKER_HOST=unix:///home/ericz/.docker/desktop/docker.sock \
+/home/ericz/Documents/Bachelorarbeit/Coding/.venv/bin/python \
+BachelorarbeitEZ/postgresql-messungen/Sampling/generator-code/generate_postgresql_configs.py
+'''
 def main() -> None:
     # Step 1: Load and validate configuration
     config = Preprocessor.load_config()

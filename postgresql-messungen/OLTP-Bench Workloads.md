@@ -38,6 +38,51 @@ In OLTPBench ist ein „Workload“ praktisch die Kombination aus:
 
 **Wichtig:** „Workload-Varianten“ entstehen nicht nur durch unterschiedliche Benchmarks (z.B. `tpcc` vs. `ycsb`), sondern auch durch unterschiedliche XML-Parameter innerhalb *eines* Benchmarks (z.B. `scalefactor`, `terminals`, `weights`, `rate`, `time`).
 
+### 1.1 Workload-Variationen: Eigenschaften & Granularität (RQ1 vs. RQ2)
+
+Die meisten numerischen Stellschrauben setzt du im OLTPBench-XML unter `<parameters>` bzw. innerhalb von `<works><work>...</work></works>`.
+
+#### Universelle Parameter (in praktisch jedem Benchmark nutzbar)
+
+- `terminals`: Concurrency (Anzahl Worker/Clients). Wird beim Parsen aus dem XML gelesen (siehe [oltpbench-master/src/com/oltpbenchmark/DBWorkload.java](../oltpbench-master/src/com/oltpbenchmark/DBWorkload.java)).
+  - **Granularität:** sehr fein (z.B. +1 Schritte). Sehr gut für RQ2.
+- `works/work/time`: Messdauer einer Work-Phase (Sekunden). Wird pro Phase geparst (siehe [oltpbench-master/src/com/oltpbenchmark/DBWorkload.java](../oltpbench-master/src/com/oltpbenchmark/DBWorkload.java)).
+  - **Granularität:** fein, aber verändert primär die *Stichprobenlänge* (nicht die inhaltliche Last). Für RQ2 eher als „Stabilisierung“ (mehr Messzeit) als als inhaltliche Variation.
+- `works/work/warmup`: Warmup-Zeit (Sekunden) vor dem Messen (gleiche Parsing-Stelle wie `time`).
+  - **Granularität:** fein, beeinflusst Messqualität und Gesamtdauer; methodisch eher Setup-Parameter.
+- `works/work/rate`: Rate-Limit pro Phase. Kann numerisch sein oder `unlimited`/`disabled` (Parsing/Validierung in [oltpbench-master/src/com/oltpbenchmark/DBWorkload.java](../oltpbench-master/src/com/oltpbenchmark/DBWorkload.java)).
+  - **Granularität:** sehr fein (z.B. +50/+100). Sehr gut für RQ2.
+- `works/work/active_terminals`: wie viele Terminals in *dieser Phase* aktiv sind (Parsing in [oltpbench-master/src/com/oltpbenchmark/DBWorkload.java](../oltpbench-master/src/com/oltpbenchmark/DBWorkload.java)).
+  - **Granularität:** sehr fein; nützlich, wenn du `terminals` global fix lassen willst, aber pro Phase „sanft“ variieren möchtest.
+- `works/work/weights`: Transaktionsmix (Liste von Gewichten); Länge muss zu `transactiontypes` passen (Validierung/Handhabung in [oltpbench-master/src/com/oltpbenchmark/DBWorkload.java](../oltpbench-master/src/com/oltpbenchmark/DBWorkload.java)).
+  - **Granularität:** sehr fein (z.B. einzelne Gewichte um ±1 ändern), aber nur sinnvoll, wenn mehrere Transaction Types existieren.
+  - **Hinweis für „kleine Abstände“:** Wenn du Gewichte variierst, halte die Summe konstant und ändere nur 1–2 Einträge pro Schritt, sonst ist der „Abstand“ schwer zu argumentieren.
+
+#### `scalefactor`: Daten-/Skalierung, aber benchmark-spezifische Semantik
+
+`scalefactor` wird als `double` aus dem XML gelesen (siehe [oltpbench-master/src/com/oltpbenchmark/DBWorkload.java](../oltpbench-master/src/com/oltpbenchmark/DBWorkload.java)), aber **wie** er die Datenmenge beeinflusst, ist benchmark-spezifisch (und häufig wird später gerundet/zu `int` gecastet).
+
+Für unsere `W_pilot` ist die Semantik im Checkout wie folgt:
+
+- `tpcc`: `scalefactor` wird als Anzahl Warehouses interpretiert (siehe [oltpbench-master/src/com/oltpbenchmark/benchmarks/tpcc/TPCCBenchmark.java](../oltpbench-master/src/com/oltpbenchmark/benchmarks/tpcc/TPCCBenchmark.java)). Zusätzlich muss `terminals >= warehouses` gelten.
+  - **Granularität:** eher grob (Warehouses sind effektiv ganzzahlig).
+- `ycsb`: #Records wird als `RECORD_COUNT * scalefactor` bestimmt (siehe [oltpbench-master/src/com/oltpbenchmark/benchmarks/ycsb/YCSBLoader.java](../oltpbench-master/src/com/oltpbenchmark/benchmarks/ycsb/YCSBLoader.java) und [oltpbench-master/src/com/oltpbenchmark/benchmarks/ycsb/YCSBConstants.java](../oltpbench-master/src/com/oltpbenchmark/benchmarks/ycsb/YCSBConstants.java)).
+  - **Granularität:** potenziell fein, weil `scalefactor` nicht zwingend ganzzahlig sein muss und gerundet wird.
+- `smallbank`: #Accounts wird als `NUM_ACCOUNTS * scalefactor` bestimmt (siehe [oltpbench-master/src/com/oltpbenchmark/benchmarks/smallbank/SmallBankBenchmark.java](../oltpbench-master/src/com/oltpbenchmark/benchmarks/smallbank/SmallBankBenchmark.java) und [oltpbench-master/src/com/oltpbenchmark/benchmarks/smallbank/SmallBankConstants.java](../oltpbench-master/src/com/oltpbenchmark/benchmarks/smallbank/SmallBankConstants.java)).
+  - **Granularität:** potenziell fein (fraktionaler `scalefactor` möglich; wird gerundet).
+- `voter`: `scalefactor` skaliert die Anzahl Contestants (gerundet und zusätzlich begrenzt), siehe [oltpbench-master/src/com/oltpbenchmark/benchmarks/voter/VoterUtil.java](../oltpbench-master/src/com/oltpbenchmark/benchmarks/voter/VoterUtil.java) und [oltpbench-master/src/com/oltpbenchmark/benchmarks/voter/VoterConstants.java](../oltpbench-master/src/com/oltpbenchmark/benchmarks/voter/VoterConstants.java).
+  - **Granularität:** eingeschränkt (kleiner Wertebereich + Cap). Für RQ2 eher ungeeignet.
+- `noop`: hat keine Daten; `scalefactor` ist als Einflussfaktor nicht relevant (siehe Kommentar in [oltpbench-master/config/sample_noop_config.xml](../oltpbench-master/config/sample_noop_config.xml)).
+
+#### Praktische Empfehlung für RQ1 vs. RQ2 (für unsere W_pilot)
+
+- Für RQ1 (Workload-Typen, grobe Unterschiede): nutze pro Benchmark eher **grobe Stufen** (z.B. `terminals` oder `rate` in größeren Sprüngen) und variiere vorrangig **zwischen Benchmarks**.
+- Für RQ2 (kleine Abstände innerhalb eines Benchmarks): nutze **fein-granulare** Achsen:
+  - `smallbank`, `ycsb`: `scalefactor` (feine Leiter) oder `rate`/`terminals` (sehr fein).
+  - `tpcc`: primär `terminals`/`rate`/`active_terminals` (weil `scalefactor` Warehouses grob macht und an `terminals` gekoppelt ist).
+  - `voter`: `terminals`/`rate`/`active_terminals`.
+  - `noop`: `rate`/`terminals`/`time` (als Harness-/Pipeline-Test; inhaltliche „Workload“-Variation ist hier naturgemäß begrenzt).
+
 
 ## 2) Was bedeutet das für PostgreSQL?
 
