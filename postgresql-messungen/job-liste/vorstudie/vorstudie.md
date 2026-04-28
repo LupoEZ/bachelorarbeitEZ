@@ -125,13 +125,61 @@ Dafür brauchst du bereits (aus dem Plan in [job-liste-erstellen.md](job-liste-e
   - `/home/ez12kyso/postgresql-measurements/<run_id>/logs/`
 - Orchestrator (mindestens):
   - liest einen Pilot-Messplan,
-  - erzeugt pro Run `util-generated/postgresql.conf` und `util-generated/oltpbench.xml`,
-  - erzeugt `run_ids.txt` in stabiler Reihenfolge.
+  - erzeugt pro Run `util-generated/postgresql.conf`,
+  - erzeugt `run_ids.txt` in stabiler Reihenfolge,
+  - submittet ein Slurm Job-Array (ein Submit für alle Runs).
 - Neuer Runner (für Kampagne gedacht, aber schon im Pilot genutzt):
   - basiert auf dem Smoke-Test Runner [VM-Data/testrun-files/testrun_job.sh](../../../VM-Data/testrun-files/testrun_job.sh)
   - akzeptiert nur `run_id`
   - enthält Full copy + Energiemessung
   - schreibt pro Run Timing- und Metadaten-Artefakte.
+
+#### Orchestrator: Aufruf & Flags (Vorstudie)
+Der Orchestrator für die Vorstudie ist:
+- [BachelorarbeitEZ/postgresql-messungen/job-liste/vorstudie/orchestrate_vorstudie.py](orchestrate_vorstudie.py)
+
+Erwartungen (VM):
+- Python ist verfügbar als `python3`.
+- `sbatch` ist im `PATH` (für echtes Submitting).
+
+Wichtig (Vorstudie):
+- Die OLTPBench-XML wird **nicht** pro Run generiert.
+- Der Runner soll aus `run_id = <config_id>__<workload_id>` den `workload_id` extrahieren und darüber das passende Template `${workload_id}.xml` aus einem Templates-Ordner auswählen.
+
+**Beispiele**
+
+Dry-Run (Dateien erzeugen, aber kein `sbatch`):
+```bash
+python3 orchestrate_vorstudie.py \
+  --messplan messplan_vorstudie.csv \
+  --runner-script /home/ez12kyso/postgresql-measurements/bin/run_one.sh \
+  --dry-run
+```
+
+Echter Submit als Job-Array (Concurrency-Limit `%3` via Default):
+```bash
+python3 orchestrate_vorstudie.py \
+  --messplan messplan_vorstudie.csv \
+  --runner-script /home/ez12kyso/postgresql-measurements/bin/run_one.sh
+```
+
+**Flags / Argumente**
+- `--runner-script PATH` (Pflicht): Runner-Skript, das pro Task als `bash <runner> <run_id>` aufgerufen wird.
+- `--messplan PATH` (optional): Pfad zur Messplan-CSV (Default: `messplan_vorstudie.csv` im selben Ordner).
+- `--root PATH` (optional): Root, unter dem `<run_id>/...` erzeugt wird (Default: `$HOME/postgresql-measurements`).
+- `--concurrency N` (optional): `%N` Concurrency-Limit für das Job-Array (Default: `3`).
+- `--sbatch-option OPT` (optional, wiederholbar): Zusätzliche `sbatch`-Optionen, z.B. `--sbatch-option=--partition=edison5a`.
+- `--dry-run` (optional): Erzeugt Dateien, ruft aber kein `sbatch` auf.
+
+**Erzeugte Dateien/Ordner**
+- Unter `--root`:
+  - `run_ids.txt` (eine `run_id` pro Zeile, stabile Reihenfolge)
+  - `array_wrapper.sh` (Wrapper für `SLURM_ARRAY_TASK_ID → run_id`)
+  - `submit_meta.json` (Submit-Metadaten und das verwendete `sbatch`-Kommando)
+- Pro Run (unter `--root/<run_id>/`):
+  - `util-generated/postgresql.conf`
+  - `results/` (Platzhalter für Runner-Outputs)
+  - `logs/` (Platzhalter für Runner-Logs)
 
 ### 0.5 Pilot als Slurm Job-Array ausführen
 Ziel: Viele Pilot-Runs automatisch queue’n, aber mit begrenzter Parallelität.
