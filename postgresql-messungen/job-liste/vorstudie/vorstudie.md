@@ -152,7 +152,7 @@ Dry-Run (Dateien erzeugen, aber kein `sbatch`):
 ```bash
 python3 orchestrate_vorstudie.py \
   --messplan messplan_vorstudie.csv \
-  --runner-script /home/ez12kyso/postgresql-measurements/bin/run_one.sh \
+  --runner-script /home/ez12kyso/testing/postgresql-measurements/bin/run_one.sh \
   --dry-run
 ```
 
@@ -160,7 +160,7 @@ Echter Submit als Job-Array (Concurrency-Limit `%3` via Default):
 ```bash
 python3 orchestrate_vorstudie.py \
   --messplan messplan_vorstudie.csv \
-  --runner-script /home/ez12kyso/postgresql-measurements/bin/run_one.sh
+  --runner-script /home/ez12kyso/testing/postgresql-measurements/bin/run_one.sh
 ```
 
 **Flags / Argumente**
