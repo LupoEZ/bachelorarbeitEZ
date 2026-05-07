@@ -1,1 +1,19 @@
 **/__pycache__/
+
+# Python / notebooks
+*.pyc
+.ipynb_checkpoints/
+
+# Local environments
+.venv/
+venv/
+
+# Results / data (raw sources live elsewhere)
+data/
+results/
+
+# PostgreSQL measurement testrun: ignore only the heavyweight bundled dependencies
+postgresql-messungen/testrun/apache-maven-*/
+postgresql-messungen/testrun/jdk-*/
+postgresql-messungen/testrun/OpenJDK*.tar.gz
+postgresql-messungen/testrun/*oltpbench*-jar-with-dependencies.jar
