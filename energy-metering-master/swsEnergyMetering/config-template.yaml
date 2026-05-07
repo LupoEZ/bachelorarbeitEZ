@@ -1,0 +1,7 @@
+broker:
+  user: slurm
+  pw: secret
+  host: host.informatik.uni-leipzig.de
+  port: 1883
+publisher:
+  qos: 1
