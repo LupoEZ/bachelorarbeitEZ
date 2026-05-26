@@ -141,7 +141,7 @@ def _read_messplan(csv_path: Path) -> List[RunSpec]:
 
 
 def _ensure_run_layout(root: Path, run_id: str) -> Tuple[Path, Path, Path]:
-    run_dir = root / run_id
+    run_dir = root / "results" / run_id
     util_generated_dir = run_dir / "util-generated"
     results_dir = run_dir / "results"
     logs_dir = run_dir / "logs"
@@ -228,7 +228,7 @@ def _submit_array(
     if n <= 0:
         raise ValueError("run_ids.txt is empty; nothing to submit")
 
-    array_logs_dir = root / "array-logs"
+    array_logs_dir = root / "results" / "array-logs"
     array_logs_dir.mkdir(parents=True, exist_ok=True)
 
     array_range = f"0-{n-1}%{concurrency}"

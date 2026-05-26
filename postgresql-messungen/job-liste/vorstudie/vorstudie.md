@@ -120,9 +120,9 @@ Ziel: Schon für die Vorstudie die spätere Automations-Architektur nutzen, dami
 
 Dafür brauchst du bereits (aus dem Plan in [job-liste-erstellen.md](job-liste-erstellen.md)):
 - Fixes VM-Root-Layout pro Run:
-  - `/home/ez12kyso/postgresql-measurements/<run_id>/util-generated/`
-  - `/home/ez12kyso/postgresql-measurements/<run_id>/results/`
-  - `/home/ez12kyso/postgresql-measurements/<run_id>/logs/`
+  - `/home/ez12kyso/postgresql-measurements/results/<run_id>/util-generated/`
+  - `/home/ez12kyso/postgresql-measurements/results/<run_id>/results/`
+  - `/home/ez12kyso/postgresql-measurements/results/<run_id>/logs/`
 - Orchestrator (mindestens):
   - liest einen Pilot-Messplan,
   - erzeugt pro Run `util-generated/postgresql.conf`,
@@ -163,6 +163,16 @@ python3 orchestrate_vorstudie.py \
   --runner-script /home/ez12kyso/testing/postgresql-measurements/bin/run_one.sh
 ```
 
+Hinweis (wichtig): Auf dem Cluster gibt es keine Default-Partition. Daher muss beim Submit eine Partition angegeben werden, z.B.:
+```bash
+python3 orchestrate_vorstudie.py \
+  --messplan messplan_vorstudie.csv \
+  --root /home/ez12kyso/testing/postgresql-measurements \
+  --runner-script /home/ez12kyso/testing/postgresql-measurements/run_one.sh \
+  --concurrency 5 \
+  --sbatch-option=--partition=edison5a
+```
+
 **Flags / Argumente**
 - `--runner-script PATH` (Pflicht): Runner-Skript, das pro Task als `bash <runner> <run_id>` aufgerufen wird.
 - `--messplan PATH` (optional): Pfad zur Messplan-CSV (Default: `messplan_vorstudie.csv` im selben Ordner).
@@ -176,7 +186,9 @@ python3 orchestrate_vorstudie.py \
   - `run_ids.txt` (eine `run_id` pro Zeile, stabile Reihenfolge)
   - `array_wrapper.sh` (Wrapper für `SLURM_ARRAY_TASK_ID → run_id`)
   - `submit_meta.json` (Submit-Metadaten und das verwendete `sbatch`-Kommando)
-- Pro Run (unter `--root/<run_id>/`):
+- Unter `--root/results/`:
+  - `array-logs/` (Slurm stdout/stderr für das Job-Array)
+- Pro Run (unter `--root/results/<run_id>/`):
   - `util-generated/postgresql.conf`
   - `results/` (Platzhalter für Runner-Outputs)
   - `logs/` (Platzhalter für Runner-Logs)

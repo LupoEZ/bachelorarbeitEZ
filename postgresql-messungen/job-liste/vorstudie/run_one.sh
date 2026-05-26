@@ -6,6 +6,7 @@
 #SBATCH --mem=8G
 #SBATCH --time=00:10:00
 #SBATCH --exclusive
+#SBATCH --partition=edison5a
 
 set -euo pipefail
 
@@ -13,11 +14,11 @@ set -euo pipefail
 # Contract:
 # - Called as: bash run_one.sh <run_id>
 # - Uses fixed VM root layout:
-#     /home/ez12kyso/testing/postgresql-measurements/<run_id>/util-generated/postgresql.conf
+#     /home/ez12kyso/testing/postgresql-measurements/results/<run_id>/util-generated/postgresql.conf
 # - Uses pre-existing OLTPBench templates:
 #     /home/ez12kyso/testing/postgresql-measurements/workload-xml-templates/<workload_id>.xml
 # - Writes results/logs back into:
-#     /home/ez12kyso/testing/postgresql-measurements/<run_id>/{results,logs}
+#     /home/ez12kyso/testing/postgresql-measurements/results/<run_id>/{results,logs}
 
 RUN_ID="${1:-}"
 if [[ -z "$RUN_ID" ]]; then
@@ -37,7 +38,7 @@ WORKLOAD="${WORKLOAD_ID%%_*}"  # benchmark name (tpcc/ycsb/smallbank/voter/noop)
 # Fixed root layout on VM (intentionally hardcoded)
 # ──────────────────────────────────────────────────────────────────────────────
 ROOT="/home/ez12kyso/testing/postgresql-measurements"
-RUN_DIR="$ROOT/$RUN_ID"
+RUN_DIR="$ROOT/results/$RUN_ID"
 UTIL_DIR="$RUN_DIR/util-generated"
 RESULTS_HOME="$RUN_DIR/results"
 LOGS_HOME="$RUN_DIR/logs"
@@ -135,6 +136,7 @@ ENERGY_WRAPPER_DST_PATH=$OLTPB_DIR/$ENERGY_WRAPPER
 # Energy metering
 ENERGY_TMP=/tmp/$USER/energy
 ENERGY_REPO_DIR="$TESTRUN_DIR/energy-metering-master"
+ENERGY_REPO_SCRATCH_DIR="$TOOL_STAGING_DIR/energy-metering-master"
 ENERGY_CONFIG="$HOME_DIR/configs/config.yaml"
 ENERGY_RESULTS_HOME="$RESULTS_HOME/energy"
 ENERGY_VENV_DIR="$SCRATCH/environments/energy_env"
@@ -182,6 +184,10 @@ if [[ ! -f "$ENERGY_CONFIG" ]]; then
     exit 2
 fi
 
+# Copy energy-metering repo to scratch to avoid concurrent wheel builds from a shared source directory.
+rm -rf "$ENERGY_REPO_SCRATCH_DIR"
+cp -a "$ENERGY_REPO_DIR" "$ENERGY_REPO_SCRATCH_DIR"
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Setup energy venv (kept identical to the smoke-test runner)
 # ──────────────────────────────────────────────────────────────────────────────
@@ -190,7 +196,7 @@ python3 -m venv "$ENERGY_VENV_DIR"
 source "$ENERGY_VENV_DIR/bin/activate"
 
 python3 -m pip install --no-cache-dir --upgrade "pip<24.1" setuptools wheel
-python3 -m pip install --no-cache-dir --no-deps "$ENERGY_REPO_DIR"
+python3 -m pip install --no-cache-dir --no-deps "$ENERGY_REPO_SCRATCH_DIR"
 python3 -m pip install --no-cache-dir \
     "hydra-core==1.3.2" \
     "omegaconf==2.3.0" \
@@ -260,11 +266,14 @@ unix_socket_directories = '$PGDATA'
 password_encryption  = md5
 EOF
 
-# Enforce credential-based host auth for OLTPBench connections
+# Allow localhost connections for OLTPBench.
+# Note: OLTPBench may connect as different DB users (e.g., "postgres"); therefore
+# we allow all users/databases but restrict access to local machine only.
 cat > "$PGDATA/pg_hba.conf" << EOF
-local   all         all                         peer
-host    $WORKLOAD   ez12kyso    127.0.0.1/32    md5
-host    $WORKLOAD   ez12kyso    ::1/128         md5
+# TYPE  DATABASE  USER  ADDRESS         METHOD
+local   all       all                   trust
+host    all       all   127.0.0.1/32    trust
+host    all       all   ::1/128         trust
 EOF
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -278,8 +287,18 @@ echo "=== PostgreSQL is ready ==="
 # ──────────────────────────────────────────────────────────────────────────────
 # Bootstrap via unix socket (peer auth), then set password for TCP/JDBC access.
 PGHOST="$PGDATA" createdb -p "$PGPORT" "$WORKLOAD"
-PGHOST="$PGDATA" psql -p "$PGPORT" -d postgres -c \
-    "ALTER USER ez12kyso PASSWORD 'tofuwarrior';"
+PGHOST="$PGDATA" psql -p "$PGPORT" -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres') THEN
+        CREATE ROLE postgres WITH LOGIN SUPERUSER;
+    END IF;
+END
+$$;
+
+ALTER USER ez12kyso PASSWORD 'tofuwarrior';
+ALTER USER postgres  PASSWORD 'tofuwarrior';
+SQL
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 5) Run OLTPBench: create + load + execute
