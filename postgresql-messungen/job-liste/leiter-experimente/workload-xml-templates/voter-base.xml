@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<parameters>
+
+    <!-- Connection details shared across ladder experiments -->
+    <dbtype>postgres</dbtype>
+    <driver>org.postgresql.Driver</driver>
+    <DBUrl>jdbc:postgresql://localhost:5432/voter</DBUrl>
+    <username>postgres</username>
+    <password>tofuwarrior</password>
+    <isolation>TRANSACTION_SERIALIZABLE</isolation>
+    <uploadCode></uploadCode>
+    <uploadUrl></uploadUrl>
+
+    <scalefactor>__SCALEFACTOR__</scalefactor>
+
+    <!-- The workload -->
+    <terminals>__TERMINALS__</terminals>
+    <works>
+        <work>
+          <time>60</time>
+          <rate>unlimited</rate>
+          <weights>__WEIGHTS__</weights>
+        </work>
+    </works>
+
+    <!-- Voter Procedures declaration -->
+    <transactiontypes>
+        <transactiontype>
+            <name>Vote</name>
+        </transactiontype>
+    </transactiontypes>
+</parameters>

@@ -11,6 +11,7 @@ venv/
 # Results / data (raw sources live elsewhere)
 data/
 results/
+**/vm-results/**
 
 # PostgreSQL measurement testrun: ignore only the heavyweight bundled dependencies
 postgresql-messungen/testrun/apache-maven-*/

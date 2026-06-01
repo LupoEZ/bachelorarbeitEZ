@@ -1,0 +1,224 @@
+{
+  "metadata": {
+    "description": "Source of truth for workload ladder experiments. PostgreSQL configurations are still read from configs_vorstudie.csv.",
+    "default_selection_seed": 20260528
+  },
+  "benchmarks": {
+    "tpcc": {
+      "template_file": "tpcc-base.xml",
+      "ladders": [
+        {
+          "id": "terminals",
+          "description": "TPC-C concurrency ladder with fixed scalefactor and default transaction mix.",
+          "baseline": {
+            "scalefactor": 4,
+            "weights": [45, 43, 4, 4, 4]
+          },
+          "steps": [
+            { "id": "t04", "terminals": 4 },
+            { "id": "t06", "terminals": 6 },
+            { "id": "t08", "terminals": 8 },
+            { "id": "t10", "terminals": 10 },
+            { "id": "t12", "terminals": 12 },
+            { "id": "t16", "terminals": 16 },
+            { "id": "t20", "terminals": 20 },
+            { "id": "t24", "terminals": 24 },
+            { "id": "t28", "terminals": 28 },
+            { "id": "t32", "terminals": 32 },
+            { "id": "t40", "terminals": 40 },
+            { "id": "t48", "terminals": 48 },
+            { "id": "t64", "terminals": 64 }
+          ]
+        },
+        {
+          "id": "scalefactor",
+          "description": "TPC-C warehouse ladder with fixed terminals and default transaction mix.",
+          "baseline": {
+            "terminals": 16,
+            "weights": [45, 43, 4, 4, 4]
+          },
+          "steps": [
+            { "id": "sf01", "scalefactor": 1 },
+            { "id": "sf02", "scalefactor": 2 },
+            { "id": "sf04", "scalefactor": 4 },
+            { "id": "sf08", "scalefactor": 8 },
+            { "id": "sf12", "scalefactor": 12 },
+            { "id": "sf16", "scalefactor": 16 }
+          ]
+        },
+        {
+          "id": "weights",
+          "description": "TPC-C read/write mix ladder. These steps are inferred examples based on the notes in tpcc-leitern.md.",
+          "baseline": {
+            "terminals": 16,
+            "scalefactor": 4
+          },
+          "steps": [
+            { "id": "mix00", "weights": [45, 43, 4, 4, 4] },
+            { "id": "mix01", "weights": [50, 39, 4, 4, 3] },
+            { "id": "mix02", "weights": [55, 35, 4, 3, 3] },
+            { "id": "mix03", "weights": [60, 30, 4, 3, 3] },
+            { "id": "mix04", "weights": [70, 20, 4, 3, 3] }
+          ]
+        }
+      ]
+    },
+    "ycsb": {
+      "template_file": "ycsb-base.xml",
+      "ladders": [
+        {
+          "id": "terminals",
+          "description": "YCSB concurrency ladder with fixed high dataset size.",
+          "baseline": {
+            "scalefactor": 2400,
+            "weights": [50, 5, 15, 10, 10, 10]
+          },
+          "steps": [
+            { "id": "t01", "terminals": 1 },
+            { "id": "t02", "terminals": 2 },
+            { "id": "t04", "terminals": 4 },
+            { "id": "t06", "terminals": 6 },
+            { "id": "t08", "terminals": 8 },
+            { "id": "t10", "terminals": 10 },
+            { "id": "t12", "terminals": 12 },
+            { "id": "t16", "terminals": 16 },
+            { "id": "t20", "terminals": 20 },
+            { "id": "t24", "terminals": 24 },
+            { "id": "t32", "terminals": 32 },
+            { "id": "t40", "terminals": 40 },
+            { "id": "t50", "terminals": 50 },
+            { "id": "t64", "terminals": 64 },
+            { "id": "t80", "terminals": 80 },
+            { "id": "t96", "terminals": 96 }
+          ]
+        },
+        {
+          "id": "scalefactor",
+          "description": "YCSB dataset size ladder with fixed terminals.",
+          "baseline": {
+            "terminals": 50,
+            "weights": [50, 5, 15, 10, 10, 10]
+          },
+          "steps": [
+            { "id": "sf0050", "scalefactor": 50 },
+            { "id": "sf0100", "scalefactor": 100 },
+            { "id": "sf0200", "scalefactor": 200 },
+            { "id": "sf0400", "scalefactor": 400 },
+            { "id": "sf1200", "scalefactor": 1200 },
+            { "id": "sf2400", "scalefactor": 2400 },
+            { "id": "sf4800", "scalefactor": 4800 },
+            { "id": "sf9600", "scalefactor": 9600 }
+          ]
+        },
+        {
+          "id": "weights",
+          "description": "YCSB read-heavy ladder. These steps are inferred examples based on the notes in ycsb-leitern.md.",
+          "baseline": {
+            "terminals": 50,
+            "scalefactor": 2400
+          },
+          "steps": [
+            { "id": "mix00", "weights": [50, 5, 15, 10, 10, 10] },
+            { "id": "mix01", "weights": [60, 4, 11, 8, 8, 9] },
+            { "id": "mix02", "weights": [70, 3, 8, 6, 6, 7] },
+            { "id": "mix03", "weights": [80, 2, 5, 4, 4, 5] }
+          ]
+        }
+      ]
+    },
+    "smallbank": {
+      "template_file": "smallbank-base.xml",
+      "ladders": [
+        {
+          "id": "terminals",
+          "description": "SmallBank concurrency ladder with fixed dataset size.",
+          "baseline": {
+            "scalefactor": 10,
+            "weights": [15, 15, 15, 25, 15, 15]
+          },
+          "steps": [
+            { "id": "t01", "terminals": 1 },
+            { "id": "t02", "terminals": 2 },
+            { "id": "t04", "terminals": 4 },
+            { "id": "t06", "terminals": 6 },
+            { "id": "t08", "terminals": 8 },
+            { "id": "t10", "terminals": 10 },
+            { "id": "t12", "terminals": 12 },
+            { "id": "t16", "terminals": 16 },
+            { "id": "t20", "terminals": 20 },
+            { "id": "t24", "terminals": 24 },
+            { "id": "t32", "terminals": 32 },
+            { "id": "t40", "terminals": 40 },
+            { "id": "t50", "terminals": 50 },
+            { "id": "t64", "terminals": 64 },
+            { "id": "t80", "terminals": 80 },
+            { "id": "t96", "terminals": 96 }
+          ]
+        },
+        {
+          "id": "scalefactor",
+          "description": "SmallBank account-count ladder with fixed terminals.",
+          "baseline": {
+            "terminals": 16,
+            "weights": [15, 15, 15, 25, 15, 15]
+          },
+          "steps": [
+            { "id": "sf01", "scalefactor": 1 },
+            { "id": "sf02", "scalefactor": 2 },
+            { "id": "sf05", "scalefactor": 5 },
+            { "id": "sf10", "scalefactor": 10 },
+            { "id": "sf20", "scalefactor": 20 },
+            { "id": "sf50", "scalefactor": 50 }
+          ]
+        },
+        {
+          "id": "weights",
+          "description": "SmallBank transfer-heavier ladder taken from smallbank-leitern.md.",
+          "baseline": {
+            "terminals": 16,
+            "scalefactor": 10
+          },
+          "steps": [
+            { "id": "mix00", "weights": [15, 15, 15, 25, 15, 15] },
+            { "id": "mix01", "weights": [13, 13, 13, 35, 13, 13] },
+            { "id": "mix02", "weights": [11, 11, 11, 45, 11, 11] },
+            { "id": "mix03", "weights": [9, 9, 9, 55, 9, 9] },
+            { "id": "mix04", "weights": [7, 7, 7, 65, 7, 7] }
+          ]
+        }
+      ]
+    },
+    "voter": {
+      "template_file": "voter-base.xml",
+      "ladders": [
+        {
+          "id": "terminals",
+          "description": "Voter concurrency ladder with fixed capped scalefactor.",
+          "baseline": {
+            "scalefactor": 10,
+            "weights": [100]
+          },
+          "steps": [
+            { "id": "t01", "terminals": 1 },
+            { "id": "t02", "terminals": 2 },
+            { "id": "t04", "terminals": 4 },
+            { "id": "t06", "terminals": 6 },
+            { "id": "t08", "terminals": 8 },
+            { "id": "t10", "terminals": 10 },
+            { "id": "t12", "terminals": 12 },
+            { "id": "t16", "terminals": 16 },
+            { "id": "t20", "terminals": 20 },
+            { "id": "t24", "terminals": 24 },
+            { "id": "t32", "terminals": 32 },
+            { "id": "t40", "terminals": 40 },
+            { "id": "t50", "terminals": 50 },
+            { "id": "t64", "terminals": 64 },
+            { "id": "t80", "terminals": 80 },
+            { "id": "t96", "terminals": 96 },
+            { "id": "t128", "terminals": 128 }
+          ]
+        }
+      ]
+    }
+  }
+}

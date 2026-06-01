@@ -45,6 +45,7 @@ class RunPaths:
     run_dir: Path
     results_dir: Path
     energy_root: Path
+    util_generated_dir: Path
 
 
 def _utc_now_iso() -> str:
@@ -57,6 +58,26 @@ def _read_json(path: Path) -> Dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError(f"Expected JSON object in {path}, got: {type(data).__name__}")
     return data
+
+
+def _read_optional_json(path: Path) -> Dict[str, Any]:
+    if not path.exists():
+        return {}
+    return _read_json(path)
+
+
+def _read_optional_postgresql_conf(path: Path) -> Dict[str, str]:
+    if not path.exists():
+        return {}
+
+    values: Dict[str, str] = {}
+    for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip()
+    return values
 
 
 def _discover_runs(results_root: Path) -> List[RunPaths]:
@@ -75,6 +96,7 @@ def _discover_runs(results_root: Path) -> List[RunPaths]:
 
         results_dir = child / "results" / "results"
         energy_root = child / "results" / "energy"
+        util_generated_dir = child / "util-generated"
 
         runs.append(
             RunPaths(
@@ -84,6 +106,7 @@ def _discover_runs(results_root: Path) -> List[RunPaths]:
                 run_dir=child,
                 results_dir=results_dir,
                 energy_root=energy_root,
+                util_generated_dir=util_generated_dir,
             )
         )
 
@@ -254,6 +277,21 @@ def main(argv: Optional[List[str]] = None) -> int:
         "config_id",
         "workload_id",
         "benchmark",
+        # Run metadata
+        "ladder_id",
+        "step_id",
+        "template_file",
+        "workload_scalefactor",
+        "workload_terminals",
+        "workload_weights",
+        "pg_fsync",
+        "pg_synchronous_commit",
+        "pg_full_page_writes",
+        "pg_track_activities",
+        "pg_track_counts",
+        "pg_shared_buffers",
+        "pg_temp_buffers",
+        "pg_work_mem",
         # Summary context
         "dbms_type",
         "dbms_version",
@@ -300,6 +338,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     for run in runs:
         try:
+            workload_spec_path = run.util_generated_dir / "workload-spec.json"
+            pg_conf_path = run.util_generated_dir / "postgresql.conf"
+            workload_spec = _read_optional_json(workload_spec_path)
+            pg_conf = _read_optional_postgresql_conf(pg_conf_path)
+
             # 3.1) Load OLTPBench summary JSON
             summary_path = run.results_dir / f"{run.run_id}.summary"
             summary = _read_json(summary_path)
@@ -338,6 +381,22 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "config_id": run.config_id,
                 "workload_id": run.workload_id,
                 "benchmark": benchmark,
+                "ladder_id": workload_spec.get("ladder_id", ""),
+                "step_id": workload_spec.get("step_id", ""),
+                "template_file": workload_spec.get("template_file", ""),
+                "workload_scalefactor": workload_spec.get("scalefactor", ""),
+                "workload_terminals": workload_spec.get("terminals", ""),
+                "workload_weights": ",".join(str(x) for x in workload_spec.get("weights", []))
+                if isinstance(workload_spec.get("weights"), list)
+                else "",
+                "pg_fsync": pg_conf.get("fsync", ""),
+                "pg_synchronous_commit": pg_conf.get("synchronous_commit", ""),
+                "pg_full_page_writes": pg_conf.get("full_page_writes", ""),
+                "pg_track_activities": pg_conf.get("track_activities", ""),
+                "pg_track_counts": pg_conf.get("track_counts", ""),
+                "pg_shared_buffers": pg_conf.get("shared_buffers", ""),
+                "pg_temp_buffers": pg_conf.get("temp_buffers", ""),
+                "pg_work_mem": pg_conf.get("work_mem", ""),
                 "dbms_type": summary.get("DBMS Type"),
                 "dbms_version": summary.get("DBMS Version"),
                 "isolation": summary.get("isolation"),
