@@ -95,11 +95,11 @@ Beispiel:
 
 | Workload | Praktische Upper Limits / Constraints | Granular skalierbare Faktoren | KPI-Empfehlung (Performance) |
 |---|---|---|---|
-| **tpcc** | **Constraint:** `terminals >= warehouses` (Warehouses = `int(scalefactor)`), sonst Assertion/Fehler. Praktisches Limit wird meist durch Datenmenge (Warehouses) + Load/IO + Walltime bestimmt. | `scalefactor` (Warehouses; effektiv ganzzahlig, grob), `terminals` (fein; muss ≥ Warehouses), `rate` (fein), `weights` (fein), `time` (fein; Stichprobenlänge) | Standard: `rate=unlimited`, KPI = Throughput (req/s). Optional: zusätzlich p95/p99 Latency. |
-| **ycsb** | Kein harter Code-Cap für `scalefactor`, aber Datenmenge wächst linear. Praktisches Limit durch Load-Phase (Rows) + Disk/RAM + Walltime. | `scalefactor` (Records; fein, aber Daten-Setup kann teuer werden), `terminals` (fein), `rate` (fein), `weights`/Mix (fein), `time` | Standard: `rate=unlimited`, KPI = Throughput. Bei festen `rate`: p95/p99 Latency als Stabilitäts-/SLO-KPI. |
-| **smallbank** | Kein harter Code-Cap, aber #Accounts wächst linear mit `scalefactor` (Basis ist groß). Praktisches Limit v.a. Load-Dauer + Speicher/IO. | `scalefactor` (Accounts; fein möglich), `terminals` (fein), `rate` (fein), `weights` (fein), `time` | Standard: `rate=unlimited`, KPI = Throughput; optional p95/p99 Latency. |
+| **tpcc** | **Constraint:** `terminals >= warehouses` (Warehouses = `int(scalefactor)`), sonst Assertion/Fehler. In den bisherigen Leiter-Experimenten zeigte sich kein praktisches Upper Limit; nach Anpassung der Transaction Isolation im Base-Template liefen die getesteten Konfigurationen stabil. | `scalefactor` (Warehouses; effektiv ganzzahlig, grob), `terminals` (fein; muss ≥ Warehouses), `rate` (fein), `weights` (fein), `time` (fein; Stichprobenlänge) | Standard: `rate=unlimited`, KPI = Throughput (req/s). Optional: zusätzlich p95/p99 Latency. |
+| **ycsb** | Kein harter Code-Cap für `scalefactor`, aber in den bisherigen Experimenten klares **praktisches Limit**: `sf=9600` funktionierte nicht, und bei mehreren ressourcenintensiven PostgreSQL-Konfigurationen schlugen auch Werte **oberhalb `sf=1200`** fehl. Daher aktuell konservativ: obere Grenze `sf=1200`, robuste Baseline für andere Leitern `sf=400`. | `scalefactor` (Records; fein, aber Daten-Setup kann teuer werden), `terminals` (fein), `weights`/Mix (fein), `time` | Standard: `rate=unlimited`, KPI = Throughput. Bei festen `rate`: p95/p99 Latency als Stabilitäts-/SLO-KPI. |
+| **smallbank** | Kein harter Code-Cap, aber #Accounts wächst linear mit `scalefactor` (Basis ist groß). In den bisherigen Experimenten zeigten sich praktische Upper Limits bei `sf=20` und `sf=50` (beide nie erfolgreich); die aktuell kleineren sichtbaren Leiterstufen funktionierten hingegen. | `scalefactor` (Accounts; fein möglich, aber praktisch aktuell eher bis `sf=10` robust), `terminals` (fein), `weights` (fein), `time` | Standard: `rate=unlimited`, KPI = Throughput; optional p95/p99 Latency. |
 | **voter** | **Cap:** `scalefactor` skaliert Contestants, wird aber auf eine Maximalzahl gekappt (durch feste Namensliste). Damit ist `scalefactor` als „Leiter“ nur begrenzt sinnvoll.
-Praktisches Limit eher über `terminals`/`rate`/Contention. | `terminals` (fein), `rate` (fein), `weights` (falls relevant), `time`. `scalefactor` eher nur in kleinem Bereich sinnvoll (sonst Cap). | Standard: `rate=unlimited`, KPI = Throughput. Für RQ2-Leiter eher `rate` oder `terminals` statt `scalefactor`. |
+Praktisches Limit eher über `terminals`/Contention. In den bisherigen Experimenten war `terminals=128` nicht mehr lauffähig; niedrigere getestete Werte funktionierten. | `terminals` (fein), `weights` (falls relevant), `time`. `scalefactor` eher nur in kleinem Bereich sinnvoll (sonst Cap). | Standard: `rate=unlimited`, KPI = Throughput. Für RQ2-Leiter eher `terminals` statt `scalefactor`. |
 
 ## Konkrete Referenzen im Repo (für Details)
 
@@ -144,8 +144,6 @@ RQ2-Budget-Constraint: **Keine Kreuzprodukte** über mehrere Leiterparameter. Pr
 Metrische Leiter (graduell skalierbar):
 - `terminals` (Min-Konzept: 1; Max-Konzept: bis Sättigung/Contention). **Constraint:** `terminals >= warehouses` (Warehouses = `int(scalefactor)`). Realistische Startwerte im Repo: `terminals=2` bei `sf=2` und `terminals=8` bei `sf=8`.
 - `scalefactor` (= Warehouses; Min-Konzept: 1; Max-Konzept: durch Load/IO/Walltime begrenzt). Realistische Startwerte im Repo: `sf=2`, `sf=8`.
-- `rate` (Min-Konzept: niedrig beginnen; Max-Konzept: so hoch, dass nicht mehr rate-limited). Realistische Startwerte im Repo: `rate=10000`.
-- `time` (Messdauer): im Vorstudie-Pattern `time=60` fix (Sample-Configs zeigen andere Zeiten, aber das ist eher Messdauer als RQ2-Leiter).
 
 Strukturelle Leiter (graduell definierbar):
 - `weights` (Transaktionsmix): Konzept: stufenweise Read/Write/„Heavy“-Anteile verschieben. Extreme als Definition: „Default-Mix“ vs. „eine Transaktion dominiert“ (z.B. 90% auf einen Typ, Rest verteilt).
@@ -156,9 +154,8 @@ Strukturelle Leiter (graduell definierbar):
 
 Metrische Leiter:
 - `terminals` (Min-Konzept: 1; Max-Konzept: bis Sättigung). Realistische Startwerte im Repo: `terminals=50`.
-- `scalefactor` (Datenmenge; Min-Konzept: klein; Max-Konzept: durch Load/IO begrenzt). Realistische Startwerte im Repo: `sf=1200` und `sf=2400`.
-- `rate` (offered load): Realistische Startwerte im Repo: `rate=10000`. Konzept: geometrisch steigern (z.B. 500, 1000, 2000, 5000, 10000, …) bis zur Sättigung.
-- `time`: Vorstudie-Pattern `time=60`.
+- `scalefactor` (Datenmenge; Min-Konzept: klein; Max-Konzept: praktisch aktuell durch Stabilität begrenzt). Aus den bisherigen Experimenten: `sf=9600` funktionierte nie; oberhalb `sf=1200` gab es bei mehreren ressourcenintensiven PostgreSQL-Konfigurationen Ausfälle.
+- Für die anderen Leitern ist aktuell `sf=400` die robuste Baseline; als obere konservative Grenze gilt derzeit `sf=1200`.
 
 Strukturelle Leiter:
 - `weights` (Operation-Mix): Konzept: graduell zwischen read-heavy und write-heavy verschieben. Extreme: „fast nur Reads“ vs. „hoher Write/Update-Anteil“.
@@ -170,8 +167,7 @@ Strukturelle Leiter:
 Metrische Leiter:
 - `terminals` (Min-Konzept: 1; Max-Konzept: bis Sättigung). Realistische Startwerte im Repo: `terminals=1`.
 - `scalefactor` (Datenmenge/Accounts; Min-Konzept: 1; Max-Konzept: durch Load/IO begrenzt). Realistische Startwerte im Repo: `sf=1` und `sf=10`.
-- `rate`: Realistische Startwerte im Repo: `rate=100`. Konzept: stufenweise erhöhen bis Sättigung.
-- `time`: Vorstudie-Pattern `time=60`.
+- Praktisch zeigten `sf=20` und `sf=50` in den bisherigen Experimenten keine erfolgreichen Runs; die kleineren sichtbaren Stufen funktionierten.
 
 Strukturelle Leiter:
 - `weights` (Transaktionsmix): Konzept: graduell Anteile verschieben. Extreme: „Default-Mix“ vs. „eine Prozedur dominiert“.
@@ -181,10 +177,8 @@ Strukturelle Leiter:
 - Benchmark-Charakter: OLTP-/Microbenchmark mit sehr kurzer, konfliktreicher Transaktion (Voting); gut für Contention/Concurrency-Effekte.
 
 Metrische Leiter:
-- `terminals` (Min-Konzept: 1; Max-Konzept: bis Sättigung/Contention). Realistische Startwerte im Repo: `terminals=10` und `terminals=32`.
-- `rate`: Realistische Startwerte im Repo: `rate=10000`.
+- `terminals` (Min-Konzept: 1; Max-Konzept: bis Sättigung/Contention). Realistische Startwerte im Repo: `terminals=10` und `terminals=32`; `terminals=128` erwies sich in den bisherigen Experimenten als nicht lauffähig.
 - `scalefactor`: im Repo zwar vorhanden (`sf=10`), aber praktisch als Leiter eingeschränkt (Contestants werden gecappt) → für RQ2 eher vermeiden.
-- `time`: Vorstudie-Pattern `time=60`.
 
 Strukturelle Leiter:
 - In den aktuellen Templates effektiv keine (Mix ist `weights=100`). Wenn strukturelle Variation gewünscht ist, müsste sie explizit als alternative Konfiguration des Workloads definiert werden.

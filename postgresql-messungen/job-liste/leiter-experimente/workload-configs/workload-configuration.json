@@ -70,7 +70,7 @@
           "id": "terminals",
           "description": "YCSB concurrency ladder with fixed high dataset size.",
           "baseline": {
-            "scalefactor": 2400,
+            "scalefactor": 400,
             "weights": [50, 5, 15, 10, 10, 10]
           },
           "steps": [
@@ -96,7 +96,7 @@
           "id": "scalefactor",
           "description": "YCSB dataset size ladder with fixed terminals.",
           "baseline": {
-            "terminals": 50,
+            "terminals": 40,
             "weights": [50, 5, 15, 10, 10, 10]
           },
           "steps": [
@@ -106,16 +106,15 @@
             { "id": "sf0400", "scalefactor": 400 },
             { "id": "sf1200", "scalefactor": 1200 },
             { "id": "sf2400", "scalefactor": 2400 },
-            { "id": "sf4800", "scalefactor": 4800 },
-            { "id": "sf9600", "scalefactor": 9600 }
+            { "id": "sf4800", "scalefactor": 4800 }
           ]
         },
         {
           "id": "weights",
           "description": "YCSB read-heavy ladder. These steps are inferred examples based on the notes in ycsb-leitern.md.",
           "baseline": {
-            "terminals": 50,
-            "scalefactor": 2400
+            "terminals": 40,
+            "scalefactor": 400
           },
           "steps": [
             { "id": "mix00", "weights": [50, 5, 15, 10, 10, 10] },
@@ -166,9 +165,7 @@
             { "id": "sf01", "scalefactor": 1 },
             { "id": "sf02", "scalefactor": 2 },
             { "id": "sf05", "scalefactor": 5 },
-            { "id": "sf10", "scalefactor": 10 },
-            { "id": "sf20", "scalefactor": 20 },
-            { "id": "sf50", "scalefactor": 50 }
+            { "id": "sf10", "scalefactor": 10 }
           ]
         },
         {
@@ -214,8 +211,7 @@
             { "id": "t50", "terminals": 50 },
             { "id": "t64", "terminals": 64 },
             { "id": "t80", "terminals": 80 },
-            { "id": "t96", "terminals": 96 },
-            { "id": "t128", "terminals": 128 }
+            { "id": "t96", "terminals": 96 }
           ]
         }
       ]

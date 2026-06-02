@@ -32,6 +32,10 @@ Wenn **Throughput** die primäre Performance-Metrik ist:
 
 - `terminals` ist Integer.
 - `weights` muss in Anzahl und Reihenfolge zu `transactiontypes` passen (6 Werte bei 6 Transaction Types).
+- In den bisherigen Leiter-Experimenten zeigte sich ein klares **praktisches Stabilitätslimit** für `scalefactor`:
+  - `sf=9600` funktionierte von Anfang an nicht.
+  - Bei mehreren ressourcenintensiven PostgreSQL-Konfigurationen schlugen auch Werte **oberhalb `sf=1200`** fehl.
+- Für die aktuelle Planung wird daher `sf=1200` als konservative Obergrenze behandelt.
 
 ## Leiter-Kandidaten (RQ2)
 
@@ -45,9 +49,13 @@ Nach unserem aktuellen Stand bleiben (bei Throughput-Setup und fixem `time=60`) 
 
 **Einschätzung:** Macht Sinn und ist verhältnismäßig günstig, weil create/load nicht verändert wird.
 
-**Baseline-Fix (naheliegend, weil in Vorstudie vorhanden):**
-- `scalefactor = 2400` konstant (entspricht 2.4M Rows in `USERTABLE`)
+**Baseline-Fix (empirisch angepasst):**
+- `scalefactor = 400` konstant (entspricht 400k Rows in `USERTABLE`)
 - `terminals` ist die Leiter
+
+**Wichtige Beobachtung aus den bisherigen Experimenten:**
+- Als die Baseline für andere Runs noch bei `scalefactor = 1200` lag, schlugen viele Runs der `terminals`- und `weights`-Leitern ebenfalls fehl.
+- Mit `scalefactor = 400` zeigte sich eine deutlich robustere Baseline für unterschiedliche ressourcenintensive PostgreSQL-Konfigurationen.
 
 **Leiter-Design (Stufen-Konzept):**
 - Stufen können geometrisch oder „hybrid“ sein (kleine Schritte am Anfang, später gröber).
@@ -66,22 +74,24 @@ Nach unserem aktuellen Stand bleiben (bei Throughput-Setup und fixem `time=60`) 
 
 **Einschätzung:** Klingt gut als zweite mögliche Leiter – aber sie ist **experimentell teurer** (create/load-Overhead wächst mit `scalefactor`).
 
-**Baseline-Fix (naheliegend, weil in Vorstudie vorhanden):**
-- `terminals = 50` konstant
+**Baseline-Fix (empirisch angepasst):**
+- `terminals = 40` konstant
 - `scalefactor` ist die Leiter
 
 **Leiter-Design (Stufen-Konzept):**
 - Für RQ2: eher **wenige** Stufen, um Overhead klein zu halten.
 - Stufen sollten nicht zu eng sein (sonst viel Aufwand für wenig inhaltliche Änderung).
 
-**Beispiel-Stufen (nur als Startpunkt):**
-- 6 Stufen: `scalefactor ∈ {50, 100, 200, 400, 1200, 2400}`
-  - entspricht `{50k, 100k, 200k, 400k, 1.2M, 2.4M}` Rows in `USERTABLE`
+**Aktuell robuste Beispiel-Stufen:**
+- 5 Stufen: `scalefactor ∈ {50, 100, 200, 400, 1200}`
+  - entspricht `{50k, 100k, 200k, 400k, 1.2M}` Rows in `USERTABLE`
+- Werte oberhalb `1200` werden aktuell nicht mehr als robuste Leiterstufen betrachtet.
 
-**Experimentelle Vorab-Klärung (wie bereits diskutiert):**
-- Mit einigen wenigen Runs bei höheren `scalefactor`-Werten abschätzen:
-  - Wie stark steigen create/load Zeiten?
-  - Ab welchem Punkt wird das „zu teuer“ für das Gesamtbudget?
+**Ergebnis der bisherigen Vorab-Klärung:**
+- Höhere `scalefactor`-Werte sind nicht nur teurer, sondern wurden auch instabil:
+  - `sf=9600` funktionierte nie.
+  - Oberhalb `sf=1200` traten je nach PostgreSQL-Konfiguration wiederholt Fehlschläge auf.
+- Daher wird die aktuelle Leiter konservativ bei `sf=1200` abgeschnitten.
 
 ### 3) Strukturelle Leiter: `weights` (Operationsmix)
 
@@ -101,7 +111,6 @@ Das `weights`-Feld hat entsprechend 6 Werte und wird in dieser Reihenfolge inter
 
 **Baseline (aus Vorstudie-Templates):**
 - `weights = 50,5,15,10,10,10`
-
 **Leiter-Design (graduelle strukturelle Änderung):**
 - Wähle genau *einen* Weight als Leiter (z.B. `ReadRecord`-Anteil) und erhöhe ihn stufenweise.
 - Die anderen Weights werden proportional reduziert, sodass die Summe konstant bleibt.

@@ -52,6 +52,7 @@ Hinweis: In den vorhandenen Vorstudie-Templates ist `rate=10000` gesetzt.
 - `terminals` ist Integer.
 - **`scalefactor` hat eine harte Obergrenze in seiner Wirkung**, weil die Contestants-Anzahl an eine feste Namensliste gebunden ist (Cap/Clamp im Code).
 - **`weights`/Mix-Variation ist praktisch nicht vorhanden**, weil Upstream in den Standard-Configs nur eine Transaction Type (`Vote`) deklariert.
+- In den bisherigen Leiter-Experimenten zeigte sich zusätzlich ein **praktisches Concurrency-Limit**: `terminals=128` funktionierte nicht, während die darunter getesteten Werte lauffähig waren.
 
 ## Leiter-Kandidaten (RQ2)
 
@@ -75,6 +76,7 @@ Und *nicht* sinnvoll als Leiter:
 **Leiter-Design (Stufen-Konzept):**
 - Stufen geometrisch/hybrid: kleine Schritte am Anfang, später gröber.
 - **Stop-Kriterium (Pilot-geleitet):** Leiter abbrechen, wenn Throughput über 2–3 Stufen praktisch nicht mehr steigt (Plateau) oder die Varianz stark dominiert („nur noch Noise“).
+- Zusätzlich gilt aus den bisherigen Experimenten: Werte in der Größenordnung `terminals=128` sind aktuell nicht mehr robust lauffähig.
 
 **Beispiel-Stufen (Startpunkt):**
 - 14 Stufen: `terminals ∈ {1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40, 50, 64}`
@@ -82,6 +84,10 @@ Und *nicht* sinnvoll als Leiter:
 **Repo-Beispiele:**
 - `terminals=10`
 - `terminals=32`
+
+**Aktueller empirischer Stand:**
+- Alle bisher getesteten kleineren `terminals`-Werte funktionierten.
+- `terminals=128` schlug fehl und markiert damit aktuell eine praktische Obergrenze oberhalb der dokumentierten Beispielstufen.
 
 ## Referenzen im Repo
 

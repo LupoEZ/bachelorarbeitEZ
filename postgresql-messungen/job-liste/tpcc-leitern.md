@@ -31,6 +31,8 @@ Wenn **Throughput** die primäre Performance-Metrik ist:
 
 - **Terminals/Warehouses-Constraint:** `terminals >= warehouses`, wobei `warehouses = int(scalefactor)`.
 - **Warehouses aus `scalefactor`:** In den aktuellen Templates ist das explizit so dokumentiert („Scale factor is the number of warehouses in TPCC“).
+- Praktisch zeigte sich in den bisherigen Leiter-Experimenten **kein auffälliges Upper Limit** bei den getesteten Leiterstufen.
+- Entscheidend war stattdessen eine Anpassung der Transaction Isolation im Base-Template; nachdem diese erfolgt war, funktionierten die getesteten Runs stabil.
 
 ## Leiter-Kandidaten (RQ2)
 
@@ -43,6 +45,9 @@ Nach unserem aktuellen Stand bleiben (bei Throughput-Setup und fixem `time=60`) 
 ### 1) Metrische Leiter: `terminals` (bei konstantem `scalefactor`)
 
 **Einschätzung:** Macht Sinn. Start bei `scalefactor` konstant **4** ist sehr plausibel (besser als 1), weil die Workload dann typischerweise länger interessante Dynamik über Concurrency zeigt.
+
+**Experimenteller Status:**
+- Nach Anpassung der Transaction Isolation im Base-Template funktionierten alle bisher getesteten Stufen dieser Leiter.
 
 **Baseline-Fix:**
 - `scalefactor = 4` (Warehouses=4)
@@ -65,6 +70,9 @@ Nach unserem aktuellen Stand bleiben (bei Throughput-Setup und fixem `time=60`) 
 
 **Einschätzung:** Klingt trotzdem gut als zweite mögliche Leiter – nur ist sie **experimentell teurer** (create/load-Overhead wächst mit Warehouses).
 
+**Experimenteller Status:**
+- In den bisherigen Tests zeigte sich hier kein separates praktisches Upper Limit; die Leiter war nach dem Template-Fix grundsätzlich lauffähig.
+
 **Baseline-Fix:**
 - `terminals = t` konstant (mit `t` so gewählt, dass `t >= max(warehouses)` der Leiter)
 - `scalefactor` ist die Leiter
@@ -81,6 +89,9 @@ Nach unserem aktuellen Stand bleiben (bei Throughput-Setup und fixem `time=60`) 
 ### 3) Strukturelle Leiter: `weights` (Transaktionsmix)
 
 **Einschätzung:** Klingt gut.
+
+**Experimenteller Status:**
+- Auch für die bisherigen Mix-Experimente war nicht die Leiter selbst problematisch, sondern die zuvor nötige Anpassung im Base-Template.
 
 **Was bedeuten die `weights` konkret?**
 - In den aktuellen `tpcc`-Templates stehen 5 Transaction Types in genau dieser Reihenfolge:

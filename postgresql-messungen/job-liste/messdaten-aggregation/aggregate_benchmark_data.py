@@ -10,8 +10,9 @@ Inputs:
   containing per-run folders like: <config_id>__<workload_id>/
 
 Outputs:
-- aggregated_measurements.csv
-- aggregated_measurements.meta.json (optional but enabled by default)
+- results/am_<slurm-id>/aggregated_measurements.csv
+- results/am_<slurm-id>/aggregated_measurements.human_readable.csv
+- results/am_<slurm-id>/aggregated_measurements.meta.json
 
 Energy:
 - Uses the Java process window [java_start_epoch, java_end_epoch] from parameter.txt
@@ -35,6 +36,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 
 _RUN_ID_RE = re.compile(r"^(?P<config_id>[^_]+)__(?P<workload_id>.+)$")
+_SLURM_RESULTS_DIR_RE = re.compile(r"^results_(?P<slurm_id>\d+)$")
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,16 @@ class RunPaths:
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _extract_slurm_id_from_results_root(results_root: Path) -> str:
+    match = _SLURM_RESULTS_DIR_RE.match(results_root.name)
+    if not match:
+        raise ValueError(
+            "Could not extract slurm id from results root. "
+            f"Expected directory name like 'results_1867853', got: {results_root.name}"
+        )
+    return match.group("slurm_id")
 
 
 def _read_json(path: Path) -> Dict[str, Any]:
@@ -113,12 +125,16 @@ def _discover_runs(results_root: Path) -> List[RunPaths]:
     return runs
 
 
-def _find_single_subdir(parent: Path) -> Path:
+def _find_latest_subdir(parent: Path) -> Path:
     subdirs = [p for p in parent.iterdir() if p.is_dir()]
-    if len(subdirs) != 1:
-        names = ", ".join(sorted(p.name for p in subdirs)) if subdirs else "<none>"
-        raise RuntimeError(f"Expected exactly 1 subdir in {parent}, found {len(subdirs)}: {names}")
-    return subdirs[0]
+    if not subdirs:
+        raise RuntimeError(f"Expected at least 1 subdir in {parent}, found none")
+
+    try:
+        return max(subdirs, key=lambda p: float(p.name))
+    except ValueError:
+        # Fall back to modification time if directory names are not numeric timestamps.
+        return max(subdirs, key=lambda p: (p.stat().st_mtime, p.name))
 
 
 def _parse_parameter_meta_json(parameter_txt: Path) -> Dict[str, Any]:
@@ -197,6 +213,24 @@ def _read_energy_samples(path: Path) -> List[Tuple[float, float]]:
     return samples
 
 
+def _human_sort_key(value: Any) -> Tuple[int, Any]:
+    if value in (None, ""):
+        return (1, "")
+
+    text = str(value)
+    try:
+        return (0, int(text))
+    except ValueError:
+        return (0, text)
+
+
+def _to_finite_float(value: Any) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"Value is not finite: {value!r}")
+    return number
+
+
 def _integrate_trapezoid(samples: List[Tuple[float, float]]) -> float:
     """Compute trapezoidal integral over samples (t seconds, v watts) -> joules."""
 
@@ -212,8 +246,8 @@ def _integrate_trapezoid(samples: List[Tuple[float, float]]) -> float:
     return energy_j
 
 
-# Run command, flags not set: python3 postgresql-messungen/job-liste/messdaten-aggregation/aggregate_benchmark_data.py --results-root <PATH_ZU_results_JOBID> --out-csv <OUTPUT_CSV> --out-meta <OUTPUT_META_JSON> --strict --include-metadata
-# Run command, flags set: python3 postgresql-messungen/job-liste/messdaten-aggregation/aggregate_benchmark_data.py --results-root postgresql-messungen/job-liste/vorstudie/vm-results/results_1866521 --out-csv postgresql-messungen/job-liste/messdaten-aggregation/results/aggregated_measurements.csv --out-meta postgresql-messungen/job-liste/messdaten-aggregation/results/aggregated_measurements.meta.json --strict --include-metadata
+# Run command, flags not set: python3 postgresql-messungen/job-liste/messdaten-aggregation/aggregate_benchmark_data.py --results-root <PATH_ZU_results_JOBID> --strict --include-metadata
+# Run command, flags set: python3 postgresql-messungen/job-liste/messdaten-aggregation/aggregate_benchmark_data.py --results-root postgresql-messungen/job-liste/leiter-experimente/vm-results/results_1868333 --strict --include-metadata
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="Aggregate OLTPBench + energy outputs into one CSV table (one row per run)."
@@ -228,13 +262,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         "--out-csv",
         type=Path,
         default=None,
-        help="Output CSV path. Default: <results-root>/aggregated_measurements.csv",
+        help="Output CSV path. Default: messdaten-aggregation/results/am_<JOBID>/aggregated_measurements.csv",
     )
     parser.add_argument(
         "--out-meta",
         type=Path,
         default=None,
-        help="Output meta JSON path. Default: <results-root>/aggregated_measurements.meta.json",
+        help="Output meta JSON path. Default: messdaten-aggregation/results/am_<JOBID>/aggregated_measurements.meta.json",
     )
     parser.add_argument(
         "--strict",
@@ -257,8 +291,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"ERROR: results root not found or not a directory: {results_root}", file=sys.stderr)
         return 2
 
-    out_csv = args.out_csv or (results_root / "aggregated_measurements.csv")
-    out_meta = args.out_meta or (results_root / "aggregated_measurements.meta.json")
+    try:
+        slurm_id = _extract_slurm_id_from_results_root(results_root)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+    default_output_dir = Path(__file__).resolve().parent / "results" / f"am_{slurm_id}"
+    out_csv = args.out_csv or (default_output_dir / "aggregated_measurements.csv")
+    out_human_csv = out_csv.with_name(f"{out_csv.stem}.human_readable.csv")
+    out_meta = args.out_meta or (default_output_dir / "aggregated_measurements.meta.json")
 
     # ──────────────────────────────────────────────────────────────────────────
     # 1) Discover runs
@@ -329,11 +371,26 @@ def main(argv: Optional[List[str]] = None) -> int:
     ]
 
     columns = base_columns + (extra_meta_columns if args.include_metadata else [])
+    human_columns = [
+        "run_id",
+        "config_id",
+        "workload_id",
+        "benchmark",
+        "ladder_id",
+        "step_id",
+        "workload_scalefactor",
+        "workload_terminals",
+        "workload_weights",
+        "throughput_req_s",
+        "energy_total_joule",
+        "lat_avg_ms",
+    ]
 
     # ──────────────────────────────────────────────────────────────────────────
     # 3) Iterate runs; parse summary + energy; produce one row per run
     # ──────────────────────────────────────────────────────────────────────────
     rows: List[Dict[str, Any]] = []
+    failed_runs: List[str] = []
     skipped: List[str] = []
 
     for run in runs:
@@ -345,6 +402,13 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             # 3.1) Load OLTPBench summary JSON
             summary_path = run.results_dir / f"{run.run_id}.summary"
+            if not summary_path.exists():
+                failed_runs.append(run.run_id)
+                print(
+                    f"INFO: Run {run.run_id} has no summary file and is treated as unsuccessful benchmark run.",
+                    file=sys.stderr,
+                )
+                continue
             summary = _read_json(summary_path)
 
             benchmark = str(summary.get("Benchmark Type") or "").strip() or run.workload_id.split("_")[0]
@@ -353,8 +417,28 @@ def main(argv: Optional[List[str]] = None) -> int:
             if not isinstance(lat, dict):
                 raise RuntimeError(f"Missing/invalid 'Latency Distribution' in {summary_path}")
 
+            try:
+                throughput_req_s = _to_finite_float(summary.get("Throughput (requests/second)"))
+                lat_avg_ms = _to_finite_float(lat.get("Average Latency (milliseconds)"))
+            except (TypeError, ValueError) as exc:
+                failed_runs.append(run.run_id)
+                print(
+                    f"INFO: Run {run.run_id} has invalid throughput/latency values and is treated as unsuccessful benchmark run: {exc}",
+                    file=sys.stderr,
+                )
+                continue
+
+            if throughput_req_s <= 0 or lat_avg_ms < 0:
+                failed_runs.append(run.run_id)
+                print(
+                    f"INFO: Run {run.run_id} has non-useful OLTPBench results "
+                    f"(throughput={throughput_req_s}, lat_avg_ms={lat_avg_ms}) and is treated as unsuccessful benchmark run.",
+                    file=sys.stderr,
+                )
+                continue
+
             # 3.2) Locate energy session + parse meta_json window
-            energy_session = _find_single_subdir(run.energy_root)
+            energy_session = _find_latest_subdir(run.energy_root)
             parameter_txt = energy_session / "parameter.txt"
             energy_csv = energy_session / "energy_measurements.csv"
 
@@ -402,11 +486,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "isolation": summary.get("isolation"),
                 "scalefactor": summary.get("scalefactor"),
                 "terminals": summary.get("terminals"),
-                "throughput_req_s": summary.get("Throughput (requests/second)"),
+                "throughput_req_s": throughput_req_s,
                 "lat_min_ms": lat.get("Minimum Latency (milliseconds)"),
                 "lat_p25_ms": lat.get("25th Percentile Latency (milliseconds)"),
                 "lat_p50_ms": lat.get("Median Latency (milliseconds)"),
-                "lat_avg_ms": lat.get("Average Latency (milliseconds)"),
+                "lat_avg_ms": lat_avg_ms,
                 "lat_p75_ms": lat.get("75th Percentile Latency (milliseconds)"),
                 "lat_p90_ms": lat.get("90th Percentile Latency (milliseconds)"),
                 "lat_p95_ms": lat.get("95th Percentile Latency (milliseconds)"),
@@ -454,11 +538,17 @@ def main(argv: Optional[List[str]] = None) -> int:
             continue
 
     if not rows:
-        print("ERROR: No rows produced (all runs skipped).", file=sys.stderr)
+        print("ERROR: No rows produced (all runs failed or were skipped).", file=sys.stderr)
         return 2
 
+    unique_config_ids = sorted({str(row.get("config_id", "")) for row in rows if row.get("config_id", "")})
+    unique_workload_ids = sorted(
+        {str(row.get("workload_id", "")) for row in rows if row.get("workload_id", "")}
+    )
+    expected_rows_from_unique_config_workload_product = len(unique_config_ids) * len(unique_workload_ids)
+
     # ──────────────────────────────────────────────────────────────────────────
-    # 4) Write CSV
+    # 4) Write CSVs
     # ──────────────────────────────────────────────────────────────────────────
     out_csv.parent.mkdir(parents=True, exist_ok=True)
     with out_csv.open("w", encoding="utf-8", newline="") as f:
@@ -466,6 +556,21 @@ def main(argv: Optional[List[str]] = None) -> int:
         writer.writeheader()
         for row in rows:
             writer.writerow({k: row.get(k, "") for k in columns})
+
+    human_rows = sorted(
+        rows,
+        key=lambda row: (
+            str(row.get("benchmark", "")),
+            _human_sort_key(row.get("config_id", "")),
+            str(row.get("ladder_id", "")),
+            _human_sort_key(row.get("step_id", "")),
+        ),
+    )
+    with out_human_csv.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=human_columns)
+        writer.writeheader()
+        for row in human_rows:
+            writer.writerow({k: row.get(k, "") for k in human_columns})
 
     # ──────────────────────────────────────────────────────────────────────────
     # 5) Write meta JSON
@@ -475,9 +580,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         "results_root": str(results_root),
         "n_runs_discovered": len(runs),
         "n_rows_written": len(rows),
+        "n_unique_config_ids": len(unique_config_ids),
+        "n_unique_workload_ids": len(unique_workload_ids),
+        "expected_rows_from_unique_config_workload_product": expected_rows_from_unique_config_workload_product,
+        "n_runs_failed": len(failed_runs),
+        "failed_run_ids": failed_runs,
         "n_runs_skipped": len(skipped),
         "skipped_run_ids": skipped,
         "columns": columns,
+        "human_readable_csv": {
+            "path": str(out_human_csv),
+            "columns": human_columns,
+            "sorted_by": ["benchmark", "config_id", "ladder_id", "step_id"],
+        },
         "energy": {
             "signal": "active_power_calculated",
             "unit": "W",
@@ -491,7 +606,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     out_meta.write_text(json.dumps(meta_out, indent=2, sort_keys=False) + "\n", encoding="utf-8")
 
     print(f"Wrote CSV:  {out_csv}")
+    print(f"Wrote CSV:  {out_human_csv}")
     print(f"Wrote meta: {out_meta}")
+    if failed_runs:
+        print(f"Unsuccessful benchmark runs without summary: {len(failed_runs)} (see meta JSON)")
     if skipped:
         print(f"Skipped runs: {len(skipped)} (see meta JSON)")
 

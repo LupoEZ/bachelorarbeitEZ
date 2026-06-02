@@ -43,6 +43,10 @@ Wenn **Throughput** die primäre Performance-Metrik ist:
 - `terminals` ist Integer.
 - `weights` muss in Anzahl und Reihenfolge zu `transactiontypes` passen (**6 Werte bei 6 Transaction Types**).
 - `scalefactor` wirkt über `round(1_000_000 * scalefactor)` (d.h. „effektive“ Datenmenge ist ganzzahlig; nahe Werte können auf dieselbe Account-Anzahl runden).
+- In den bisherigen Leiter-Experimenten zeigten sich praktische Upper Limits bei höheren `scalefactor`-Werten:
+  - `sf=20` funktionierte nicht.
+  - `sf=50` funktionierte ebenfalls nicht.
+- Die aktuell kleineren sichtbaren Leiterstufen funktionierten hingegen in den bisherigen Tests.
 
 ## Leiter-Kandidaten (RQ2)
 
@@ -87,15 +91,16 @@ Nach unserem aktuellen Stand bleiben (bei Throughput-Setup und fixem `time=60`) 
 **Beispiel-Stufen (kern, weil bereits Beispiele existieren):**
 - 4 Stufen: `scalefactor ∈ {1, 2, 5, 10}`
   - entspricht ca. `{1M, 2M, 5M, 10M}` Accounts
-
-**Optionale „Stress“-Stufen (nur wenn Load/Storage machbar):**
-- `scalefactor ∈ {20, 50}` (entspricht ca. `{20M, 50M}` Accounts)
+- Diese Stufen passen auch zu den bisherigen experimentellen Beobachtungen: `sf=20` und `sf=50` erwiesen sich als nicht lauffähig und werden daher aktuell nicht mehr als robuste Leiterstufen betrachtet.
 
 **Pilot-Empfehlung:**
 - Vor der vollen Leiter 1–2 hohe `scalefactor`-Werte testweise laden und dokumentieren:
   - create/load Dauer
   - resultierende DB-Größe
   - Stabilität der Throughput-Messung (Noise)
+
+**Aktueller empirischer Stand:**
+- Diese Vorabklärung ist für `sf=20` und `sf=50` bereits negativ ausgefallen; beide Werte funktionierten in den bisherigen Experimenten nicht.
 
 ### 3) Strukturelle Leiter: `weights` (Transaktionsmix)
 

@@ -1,0 +1,68 @@
+{
+  "metadata": {
+    "description": "YCSB-only workload ladder configuration for reproducibility checks with a second 5-config PostgreSQL sample.",
+    "default_selection_seed": 20260528
+  },
+  "benchmarks": {
+    "ycsb": {
+      "template_file": "ycsb-base.xml",
+      "ladders": [
+        {
+          "id": "terminals",
+          "description": "YCSB concurrency ladder with fixed dataset size. Baseline scalefactor reduced to 400 for follow-up checks.",
+          "baseline": {
+            "scalefactor": 400,
+            "weights": [50, 5, 15, 10, 10, 10]
+          },
+          "steps": [
+            { "id": "t01", "terminals": 1 },
+            { "id": "t02", "terminals": 2 },
+            { "id": "t04", "terminals": 4 },
+            { "id": "t06", "terminals": 6 },
+            { "id": "t08", "terminals": 8 },
+            { "id": "t10", "terminals": 10 },
+            { "id": "t12", "terminals": 12 },
+            { "id": "t16", "terminals": 16 },
+            { "id": "t20", "terminals": 20 },
+            { "id": "t24", "terminals": 24 },
+            { "id": "t32", "terminals": 32 },
+            { "id": "t40", "terminals": 40 },
+            { "id": "t50", "terminals": 50 },
+            { "id": "t64", "terminals": 64 },
+            { "id": "t80", "terminals": 80 },
+            { "id": "t96", "terminals": 96 }
+          ]
+        },
+        {
+          "id": "scalefactor",
+          "description": "YCSB dataset size ladder with fixed terminals.",
+          "baseline": {
+            "terminals": 40,
+            "weights": [50, 5, 15, 10, 10, 10]
+          },
+          "steps": [
+            { "id": "sf0050", "scalefactor": 50 },
+            { "id": "sf0100", "scalefactor": 100 },
+            { "id": "sf0200", "scalefactor": 200 },
+            { "id": "sf0400", "scalefactor": 400 },
+            { "id": "sf1200", "scalefactor": 1200 }
+          ]
+        },
+        {
+          "id": "weights",
+          "description": "YCSB read-heavy ladder with baseline scalefactor reduced to 400 for follow-up checks.",
+          "baseline": {
+            "terminals": 40,
+            "scalefactor": 400
+          },
+          "steps": [
+            { "id": "mix00", "weights": [50, 5, 15, 10, 10, 10] },
+            { "id": "mix01", "weights": [60, 4, 11, 8, 8, 9] },
+            { "id": "mix02", "weights": [70, 3, 8, 6, 6, 7] },
+            { "id": "mix03", "weights": [80, 2, 5, 4, 4, 5] }
+          ]
+        }
+      ]
+    }
+  }
+}

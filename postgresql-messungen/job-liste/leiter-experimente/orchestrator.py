@@ -1,18 +1,17 @@
-"""Ladder experiment orchestrator: sampled PostgreSQL configs + JSON workload ladders.
+"""Ladder experiment orchestrator: PostgreSQL config/workload cross-product runner.
 
 This script is intended to run on the VM (where `sbatch` is available).
-It reads a sampled PostgreSQL config CSV and a workload-configuration JSON,
-expands workload ladders into concrete workload variants, assigns exactly one
-random PostgreSQL configuration to each workload variant, materializes the
-per-run `postgresql.conf` and `oltpbench.xml` files under
+It reads a PostgreSQL config CSV and a workload-configuration JSON,
+expands workload ladders into concrete workload variants, builds the full
+cross-product between PostgreSQL configurations and workload variants,
+materializes the per-run `postgresql.conf` and `oltpbench.xml` files under
 `results/<run_id>/util-generated/`, writes `run_ids.txt`, and can submit a
 single Slurm job array.
 
 Important:
-- For the current ladder experiments, each workload variation is executed once.
-- The PostgreSQL config CSV remains a sampled input artifact.
-- A later experiment stage can replace the random assignment with a full
-  cross-product between PostgreSQL configs and workload variants.
+- Each workload variation is executed once for every PostgreSQL configuration.
+- The PostgreSQL config CSV defines which configuration subset participates in
+  the experiment.
 
 Python compatibility: 3.10+
 """
@@ -24,12 +23,11 @@ import csv
 import datetime as _dt
 import json
 import os
-import random
 import re
 import subprocess
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
 @dataclass(frozen=True)
@@ -270,39 +268,30 @@ def _expand_workload_specs(config: Dict[str, Any]) -> List[WorkloadSpec]:
     return workload_specs
 
 
-def _pair_workloads_with_pg_configs(
+def _build_run_specs(
     workload_specs: Sequence[WorkloadSpec],
     pg_configs: Sequence[PgConfigSpec],
-    seed: int,
 ) -> List[RunSpec]:
-    """Assign one sampled PostgreSQL config to each workload variation.
-
-    Current ladder experiments only run each workload variation once. A later
-    experiment stage can replace this helper with a full cross-product builder.
-    """
-
-    rng = random.Random(seed)
-    shuffled_configs = list(pg_configs)
-    rng.shuffle(shuffled_configs)
+    """Build the full experiment cross-product of workloads and PG configs."""
 
     run_specs: List[RunSpec] = []
-    for idx, workload_spec in enumerate(workload_specs):
-        pg_config = shuffled_configs[idx % len(shuffled_configs)]
-        run_specs.append(
-            RunSpec(
-                run_id=f"{pg_config.config_id}__{workload_spec.workload_id}",
-                config_id=pg_config.config_id,
-                workload_id=workload_spec.workload_id,
-                benchmark=workload_spec.benchmark,
-                ladder_id=workload_spec.ladder_id,
-                step_id=workload_spec.step_id,
-                template_file=workload_spec.template_file,
-                scalefactor=workload_spec.scalefactor,
-                terminals=workload_spec.terminals,
-                weights=workload_spec.weights,
-                pg_conf_lines=pg_config.pg_conf_lines,
+    for pg_config in pg_configs:
+        for workload_spec in workload_specs:
+            run_specs.append(
+                RunSpec(
+                    run_id=f"{pg_config.config_id}__{workload_spec.workload_id}",
+                    config_id=pg_config.config_id,
+                    workload_id=workload_spec.workload_id,
+                    benchmark=workload_spec.benchmark,
+                    ladder_id=workload_spec.ladder_id,
+                    step_id=workload_spec.step_id,
+                    template_file=workload_spec.template_file,
+                    scalefactor=workload_spec.scalefactor,
+                    terminals=workload_spec.terminals,
+                    weights=workload_spec.weights,
+                    pg_conf_lines=pg_config.pg_conf_lines,
+                )
             )
-        )
 
     return run_specs
 
@@ -385,17 +374,17 @@ def _materialize_workload_metadata(root: Path, spec: RunSpec) -> Path:
 
 
 def _write_run_ids(root: Path, run_specs: Sequence[RunSpec]) -> Path:
-    run_ids_path = root / "run_ids.txt"
+    run_ids_path = root / "results" / "run_ids.txt"
     content = "\n".join(rs.run_id for rs in run_specs) + "\n"
     _write_text_file(run_ids_path, content)
     return run_ids_path
 
 
-def _write_run_plan(root: Path, run_specs: Sequence[RunSpec], seed: int) -> Path:
-    plan_path = root / "run_plan.json"
+def _write_run_plan(root: Path, run_specs: Sequence[RunSpec]) -> Path:
+    plan_path = root / "results" / "run_plan.json"
     plan = {
         "created_utc": _utc_now_iso(),
-        "selection_seed": seed,
+        "run_generation_mode": "full_cross_product",
         "n_runs": len(run_specs),
         "runs": [
             {
@@ -418,7 +407,7 @@ def _write_run_plan(root: Path, run_specs: Sequence[RunSpec], seed: int) -> Path
 
 
 def _write_array_wrapper(root: Path) -> Path:
-    wrapper_path = root / "array_wrapper.sh"
+    wrapper_path = root / "results" / "array_wrapper.sh"
     wrapper = """#!/bin/bash
 set -euo pipefail
 
@@ -514,13 +503,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     default_configs_csv = Path(__file__).with_name("postgresql-configs.csv")
     default_workload_config = Path(__file__).with_name("workload-configuration.json")
     default_template_dir = Path(__file__).with_name("workload-xml-templates")
-    default_seed = 20260528
 
     parser.add_argument(
         "--configs-csv",
         type=Path,
         default=default_configs_csv,
-        help=f"Path to the sampled PostgreSQL config CSV (default: {default_configs_csv})",
+        help=f"Path to the PostgreSQL config CSV subset for this run batch (default: {default_configs_csv})",
     )
     parser.add_argument(
         "--workload-config",
@@ -553,12 +541,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Path to the runner script on the VM. The array wrapper will call: bash <runner> <run_id>",
     )
     parser.add_argument(
-        "--seed",
-        type=int,
-        default=default_seed,
-        help=f"Seed used for assigning one sampled PostgreSQL config to each workload variation (default: {default_seed})",
-    )
-    parser.add_argument(
         "--sbatch-option",
         action="append",
         default=[],
@@ -584,7 +566,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     pg_configs = _read_pg_configs(args.configs_csv)
     workload_config = _load_workload_config(args.workload_config)
     workload_specs = _expand_workload_specs(workload_config)
-    run_specs = _pair_workloads_with_pg_configs(workload_specs, pg_configs, args.seed)
+    run_specs = _build_run_specs(workload_specs, pg_configs)
     sbatch_options = list(args.sbatch_option)
     if args.exclude_node:
         unique_excluded_nodes = sorted({node.strip() for node in args.exclude_node if node.strip()})
@@ -599,7 +581,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         _materialize_workload_metadata(args.root, spec)
 
     run_ids_path = _write_run_ids(args.root, run_specs)
-    run_plan_path = _write_run_plan(args.root, run_specs, args.seed)
+    run_plan_path = _write_run_plan(args.root, run_specs)
     wrapper_path = _write_array_wrapper(args.root)
 
     submit_meta = _submit_array(
@@ -612,11 +594,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         dry_run=args.dry_run,
     )
 
-    submit_meta["selection_seed"] = args.seed
+    submit_meta["run_generation_mode"] = "full_cross_product"
     submit_meta["n_pg_configs_available"] = len(pg_configs)
     submit_meta["n_workload_variants"] = len(workload_specs)
 
-    submit_meta_path = args.root / "submit_meta.json"
+    submit_meta_path = args.root / "results" / "submit_meta.json"
     submit_meta_path.write_text(json.dumps(submit_meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     print(f"Generated {len(run_specs)} run(s) under: {args.root}")
