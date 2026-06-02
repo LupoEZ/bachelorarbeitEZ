@@ -104,9 +104,7 @@
             { "id": "sf0100", "scalefactor": 100 },
             { "id": "sf0200", "scalefactor": 200 },
             { "id": "sf0400", "scalefactor": 400 },
-            { "id": "sf1200", "scalefactor": 1200 },
-            { "id": "sf2400", "scalefactor": 2400 },
-            { "id": "sf4800", "scalefactor": 4800 }
+            { "id": "sf1200", "scalefactor": 1200 }
           ]
         },
         {

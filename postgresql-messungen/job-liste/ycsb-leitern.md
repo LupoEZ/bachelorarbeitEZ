@@ -114,6 +114,13 @@ Das `weights`-Feld hat entsprechend 6 Werte und wird in dieser Reihenfolge inter
 **Leiter-Design (graduelle strukturelle Änderung):**
 - Wähle genau *einen* Weight als Leiter (z.B. `ReadRecord`-Anteil) und erhöhe ihn stufenweise.
 - Die anderen Weights werden proportional reduziert, sodass die Summe konstant bleibt.
+- Grundsätzlich sind damit für `ycsb` **6 getrennte Mix-Leitern** möglich, also je eine Leiter für:
+  - `ReadRecord`
+  - `InsertRecord`
+  - `ScanRecord`
+  - `UpdateRecord`
+  - `DeleteRecord`
+  - `ReadModifyWriteRecord`
 
 **Beispiel-Idee (Konzept):**
 - Start vom Baseline-Mix und verschiebe in Stufen z.B. +10%, +20%, +30%… auf `ReadRecord`,
