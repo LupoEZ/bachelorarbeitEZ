@@ -97,7 +97,7 @@ Beispiel:
 |---|---|---|---|
 | **tpcc** | **Constraint:** `terminals >= warehouses` (Warehouses = `int(scalefactor)`), sonst Assertion/Fehler. In den bisherigen Leiter-Experimenten zeigte sich kein praktisches Upper Limit; nach Anpassung der Transaction Isolation im Base-Template liefen die getesteten Konfigurationen stabil. | `scalefactor` (Warehouses; effektiv ganzzahlig, grob), `terminals` (fein; muss ≥ Warehouses), `rate` (fein), `weights` (fein), `time` (fein; Stichprobenlänge) | Standard: `rate=unlimited`, KPI = Throughput (req/s). Optional: zusätzlich p95/p99 Latency. |
 | **ycsb** | Kein harter Code-Cap für `scalefactor`, aber in den bisherigen Experimenten klares **praktisches Limit**: `sf=9600` funktionierte nicht, und bei mehreren ressourcenintensiven PostgreSQL-Konfigurationen schlugen auch Werte **oberhalb `sf=1200`** fehl. Daher aktuell konservativ: obere Grenze `sf=1200`, robuste Baseline für andere Leitern `sf=400`. | `scalefactor` (Records; fein, aber Daten-Setup kann teuer werden), `terminals` (fein), `weights`/Mix (fein), `time` | Standard: `rate=unlimited`, KPI = Throughput. Bei festen `rate`: p95/p99 Latency als Stabilitäts-/SLO-KPI. |
-| **smallbank** | Kein harter Code-Cap, aber #Accounts wächst linear mit `scalefactor` (Basis ist groß). In den bisherigen Experimenten zeigten sich praktische Upper Limits bei `sf=20` und `sf=50` (beide nie erfolgreich); die aktuell kleineren sichtbaren Leiterstufen funktionierten hingegen. | `scalefactor` (Accounts; fein möglich, aber praktisch aktuell eher bis `sf=10` robust), `terminals` (fein), `weights` (fein), `time` | Standard: `rate=unlimited`, KPI = Throughput; optional p95/p99 Latency. |
+| **smallbank** | Kein harter Code-Cap, aber #Accounts wächst linear mit `scalefactor` (Basis ist groß). Der aktuelle empirische Stand ist klar: `sf <= 10` funktioniert, `sf > 10` scheitert reproduzierbar. Im gezielten Grenztest schlugen alle Runs oberhalb `sf10` mit `FATAL: sorry, too many clients already` fehl; wahrscheinlich erzeugt der OLTPBench-SmallBank-Loader dann zu viele gleichzeitige DB-Verbindungen. | `scalefactor` (Accounts; fein möglich, aber praktisch aktuell auf `sf=1..10` begrenzt), `terminals` (fein), `weights` (fein), `time` | Standard: `rate=unlimited`, KPI = Throughput; optional p95/p99 Latency. |
 | **voter** | **Cap:** `scalefactor` skaliert Contestants, wird aber auf eine Maximalzahl gekappt (durch feste Namensliste). Damit ist `scalefactor` als „Leiter“ nur begrenzt sinnvoll.
 Praktisches Limit eher über `terminals`/Contention. In den bisherigen Experimenten war `terminals=128` nicht mehr lauffähig; niedrigere getestete Werte funktionierten. | `terminals` (fein), `weights` (falls relevant), `time`. `scalefactor` eher nur in kleinem Bereich sinnvoll (sonst Cap). | Standard: `rate=unlimited`, KPI = Throughput. Für RQ2-Leiter eher `terminals` statt `scalefactor`. |
 
@@ -166,8 +166,9 @@ Strukturelle Leiter:
 
 Metrische Leiter:
 - `terminals` (Min-Konzept: 1; Max-Konzept: bis Sättigung). Realistische Startwerte im Repo: `terminals=1`.
-- `scalefactor` (Datenmenge/Accounts; Min-Konzept: 1; Max-Konzept: durch Load/IO begrenzt). Realistische Startwerte im Repo: `sf=1` und `sf=10`.
-- Praktisch zeigten `sf=20` und `sf=50` in den bisherigen Experimenten keine erfolgreichen Runs; die kleineren sichtbaren Stufen funktionierten.
+- `scalefactor` (Datenmenge/Accounts; Min-Konzept: 1; Max-Konzept: durch Load/IO begrenzt). Realistische robuste Startwerte im Repo und in den aktuellen Experimenten: `sf=1` bis `sf=10`.
+- Praktisch zeigten `sf=20` und `sf=50` in den bisherigen Experimenten keine erfolgreichen Runs.
+- Ein zusätzlicher Grenztest bestätigte die Grenze noch klarer: alle Runs mit `sf11` bis `sf20` scheiterten reproduzierbar mit `too many clients already`.
 
 Strukturelle Leiter:
 - `weights` (Transaktionsmix): Konzept: graduell Anteile verschieben. Extreme: „Default-Mix“ vs. „eine Prozedur dominiert“.

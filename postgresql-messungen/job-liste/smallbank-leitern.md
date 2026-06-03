@@ -46,7 +46,13 @@ Wenn **Throughput** die primäre Performance-Metrik ist:
 - In den bisherigen Leiter-Experimenten zeigten sich praktische Upper Limits bei höheren `scalefactor`-Werten:
   - `sf=20` funktionierte nicht.
   - `sf=50` funktionierte ebenfalls nicht.
-- Die aktuell kleineren sichtbaren Leiterstufen funktionierten hingegen in den bisherigen Tests.
+- Ein gezielter Grenztest mit `sf=8` bis `sf=20` zeigte anschließend noch klarer:
+  - alle Runs mit `sf <= 10` funktionierten stabil
+  - alle Runs mit `sf > 10` schlugen reproduzierbar fehl
+- Die Fehlursache war dabei nicht zufällig, sondern konsistent:
+  - PostgreSQL meldete `FATAL: sorry, too many clients already`
+  - Ursache ist sehr wahrscheinlich der OLTPBench-SmallBank-Loader, der mit wachsendem `scalefactor` sehr viele Loader-Threads und damit DB-Verbindungen erzeugt
+- Für die aktuelle Messkampagne wird `smallbank.scalefactor` daher praktisch auf **`1` bis `10`** begrenzt.
 
 ## Leiter-Kandidaten (RQ2)
 
@@ -89,18 +95,17 @@ Nach unserem aktuellen Stand bleiben (bei Throughput-Setup und fixem `time=60`) 
 - Für RQ2 eher **wenige** Stufen, damit der Load-Overhead (Zeit + Storage) das Budget nicht dominiert.
 
 **Beispiel-Stufen (kern, weil bereits Beispiele existieren):**
-- 4 Stufen: `scalefactor ∈ {1, 2, 5, 10}`
-  - entspricht ca. `{1M, 2M, 5M, 10M}` Accounts
-- Diese Stufen passen auch zu den bisherigen experimentellen Beobachtungen: `sf=20` und `sf=50` erwiesen sich als nicht lauffähig und werden daher aktuell nicht mehr als robuste Leiterstufen betrachtet.
-
-**Pilot-Empfehlung:**
-- Vor der vollen Leiter 1–2 hohe `scalefactor`-Werte testweise laden und dokumentieren:
-  - create/load Dauer
-  - resultierende DB-Größe
-  - Stabilität der Throughput-Messung (Noise)
+- 10 Stufen: `scalefactor ∈ {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}`
+  - entspricht ca. `{1M, 2M, 3M, 4M, 5M, 6M, 7M, 8M, 9M, 10M}` Accounts
+- Diese Stufen passen zu den aktuellen experimentellen Beobachtungen: `sf > 10` erwies sich im gezielten Grenztest als nicht lauffähig und wird daher aktuell nicht mehr als robuste Leiterstufe betrachtet.
 
 **Aktueller empirischer Stand:**
-- Diese Vorabklärung ist für `sf=20` und `sf=50` bereits negativ ausgefallen; beide Werte funktionierten in den bisherigen Experimenten nicht.
+- Die Vorabklärung ist für `sf=20` und `sf=50` bereits negativ ausgefallen.
+- Ein zusätzlicher Grenztest mit `sf=11` bis `sf=20` zeigte ebenfalls durchgehend Fehlschläge.
+- Damit gilt aktuell:
+  - **robuster Bereich:** `sf=1` bis `sf=10`
+  - **praktische Grenze:** `sf > 10`
+  - **technische Fehlursache:** reproduzierbar `too many clients already` während des SmallBank-Loaders
 
 ### 3) Strukturelle Leiter: `weights` (Transaktionsmix)
 

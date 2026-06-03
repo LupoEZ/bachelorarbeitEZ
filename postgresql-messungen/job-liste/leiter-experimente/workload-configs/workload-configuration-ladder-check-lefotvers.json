@@ -1,0 +1,155 @@
+{
+    "metadata": {
+      "description": "Source of truth for workload ladder experiments. PostgreSQL configurations are still read from configs_vorstudie.csv.",
+      "default_selection_seed": 20260528
+    },
+    "benchmarks": {
+      "ycsb": {
+        "template_file": "ycsb-base.xml",
+        "ladders": [
+          {
+            "id": "terminals",
+            "description": "YCSB concurrency ladder with fixed dataset size and default operation mix.",
+            "baseline": {
+              "scalefactor": 400,
+              "weights": [50, 5, 15, 10, 10, 10]
+            },
+            "steps": [
+              { "id": "t24", "terminals": 24 },
+              { "id": "t56", "terminals": 56 },
+              { "id": "t64", "terminals": 64 },
+              { "id": "t80", "terminals": 80 },
+              { "id": "t96", "terminals": 96 }
+            ]
+          },
+          {
+            "id": "scalefactor",
+            "description": "YCSB dataset size ladder with fixed terminals and default operation mix.",
+            "baseline": {
+              "terminals": 40,
+              "weights": [50, 5, 15, 10, 10, 10]
+            },
+            "steps": [
+              { "id": "sf0500", "scalefactor": 500 },
+              { "id": "sf1100", "scalefactor": 1100 }
+            ]
+          },
+          {
+            "id": "weights_readmodifywriterecord",
+            "description": "YCSB mix ladder varying ReadModifyWriteRecord from 0% to 100% in 10% steps.",
+            "baseline": {
+              "terminals": 40,
+              "scalefactor": 400
+            },
+            "steps": [
+              { "id": "mix01", "weights": [55, 6, 17, 11, 11, 0] },
+              { "id": "mix02", "weights": [50, 5, 15, 10, 10, 10] },
+              { "id": "mix03", "weights": [45, 4, 13, 9, 9, 20] },
+              { "id": "mix04", "weights": [38, 4, 12, 8, 8, 30] },
+              { "id": "mix05", "weights": [33, 3, 10, 7, 7, 40] },
+              { "id": "mix06", "weights": [28, 3, 9, 5, 5, 50] },
+              { "id": "mix07", "weights": [23, 2, 7, 4, 4, 60] },
+              { "id": "mix08", "weights": [17, 2, 5, 3, 3, 70] },
+              { "id": "mix09", "weights": [12, 1, 3, 2, 2, 80] },
+              { "id": "mix10", "weights": [5, 1, 2, 1, 1, 90] },
+              { "id": "mix11", "weights": [0, 0, 0, 0, 0, 100] }
+            ]
+          },
+          {
+            "id": "weights_scanrecord",
+            "description": "YCSB mix ladder varying ScanRecord from 0% to 100% in 10% steps.",
+            "baseline": {
+              "terminals": 40,
+              "scalefactor": 400
+            },
+            "steps": [
+              { "id": "mix01", "weights": [58, 6, 0, 12, 12, 12] },
+              { "id": "mix11", "weights": [0, 0, 100, 0, 0, 0] }
+            ]
+          },
+          {
+            "id": "weights_readrecord",
+            "description": "YCSB mix ladder varying ReadRecord from 0% to 100% in 10% steps.",
+            "baseline": {
+              "terminals": 40,
+              "scalefactor": 400
+            },
+            "steps": [
+              { "id": "mix11", "weights": [100, 0, 0, 0, 0, 0] }
+            ]
+          },
+          {
+            "id": "weights_insertrecord",
+            "description": "YCSB mix ladder varying InsertRecord from 0% to 100% in 10% steps.",
+            "baseline": {
+              "terminals": 40,
+              "scalefactor": 400
+            },
+            "steps": [
+              { "id": "mix05", "weights": [32, 40, 10, 6, 6, 6] },
+              { "id": "mix10", "weights": [5, 90, 2, 1, 1, 1] }
+            ]
+          },
+          {
+            "id": "weights_updaterecord",
+            "description": "YCSB mix ladder varying UpdateRecord from 0% to 100% in 10% steps.",
+            "baseline": {
+              "terminals": 40,
+              "scalefactor": 400
+            },
+            "steps": [
+              { "id": "mix05", "weights": [33, 3, 10, 40, 7, 7] },
+              { "id": "mix09", "weights": [12, 1, 3, 80, 2, 2] }
+            ]
+          }
+        ]
+      },
+      "smallbank": {
+        "template_file": "smallbank-base.xml",
+        "ladders": [
+            {
+                "id": "weights_depositchecking",
+                "description": "SmallBank mix ladder varying DepositChecking from 0% to 100% in 10% steps.",
+                "baseline": {
+                  "terminals": 16,
+                  "scalefactor": 10
+                },
+                "steps": [
+                  { "id": "mix01", "weights": [18, 18, 0, 28, 18, 18] },
+                  { "id": "mix02", "weights": [16, 16, 10, 26, 16, 16] },
+                  { "id": "mix03", "weights": [14, 14, 20, 24, 14, 14] },
+                  { "id": "mix04", "weights": [12, 12, 30, 22, 12, 12] },
+                  { "id": "mix05", "weights": [11, 11, 40, 16, 11, 11] },
+                  { "id": "mix06", "weights": [9, 9, 50, 14, 9, 9] },
+                  { "id": "mix07", "weights": [7, 7, 60, 12, 7, 7] },
+                  { "id": "mix08", "weights": [5, 5, 70, 10, 5, 5] },
+                  { "id": "mix09", "weights": [4, 4, 80, 4, 4, 4] },
+                  { "id": "mix10", "weights": [2, 2, 90, 2, 2, 2] },
+                  { "id": "mix11", "weights": [0, 0, 100, 0, 0, 0] }
+                ]
+            },
+            {
+                "id": "weights_transactsavings",
+                "description": "SmallBank mix ladder varying TransactSavings from 0% to 100% in 10% steps.",
+                "baseline": {
+                  "terminals": 16,
+                  "scalefactor": 10
+                },
+                "steps": [
+                  { "id": "mix01", "weights": [18, 18, 18, 28, 0, 18] },
+                  { "id": "mix02", "weights": [16, 16, 16, 26, 10, 16] },
+                  { "id": "mix03", "weights": [14, 14, 14, 24, 20, 14] },
+                  { "id": "mix04", "weights": [12, 12, 12, 22, 30, 12] },
+                  { "id": "mix05", "weights": [11, 11, 11, 16, 40, 11] },
+                  { "id": "mix06", "weights": [9, 9, 9, 14, 50, 9] },
+                  { "id": "mix07", "weights": [7, 7, 7, 12, 60, 7] },
+                  { "id": "mix08", "weights": [5, 5, 5, 10, 70, 5] },
+                  { "id": "mix09", "weights": [4, 4, 4, 4, 80, 4] },
+                  { "id": "mix10", "weights": [2, 2, 2, 2, 90, 2] },
+                  { "id": "mix11", "weights": [0, 0, 0, 0, 100, 0] }
+                ]
+            }
+        ]
+    }
+  }
+}

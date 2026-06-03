@@ -137,6 +137,18 @@ def _find_latest_subdir(parent: Path) -> Path:
         return max(subdirs, key=lambda p: (p.stat().st_mtime, p.name))
 
 
+def _find_single_summary_file(results_dir: Path) -> Path:
+    summary_files = [p for p in results_dir.iterdir() if p.is_file() and p.suffix == ".summary"]
+    if not summary_files:
+        raise RuntimeError(f"Expected exactly 1 summary file in {results_dir}, found none")
+    if len(summary_files) != 1:
+        names = ", ".join(sorted(p.name for p in summary_files))
+        raise RuntimeError(
+            f"Expected exactly 1 summary file in {results_dir}, found {len(summary_files)}: {names}"
+        )
+    return summary_files[0]
+
+
 def _parse_parameter_meta_json(parameter_txt: Path) -> Dict[str, Any]:
     """Extract meta_json from energy parameter.txt.
 
@@ -390,7 +402,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     # 3) Iterate runs; parse summary + energy; produce one row per run
     # ──────────────────────────────────────────────────────────────────────────
     rows: List[Dict[str, Any]] = []
-    failed_runs: List[str] = []
+    failed_runs_missing_summary: List[str] = []
+    failed_runs_empty_measurement: List[str] = []
     skipped: List[str] = []
 
     for run in runs:
@@ -401,11 +414,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             pg_conf = _read_optional_postgresql_conf(pg_conf_path)
 
             # 3.1) Load OLTPBench summary JSON
-            summary_path = run.results_dir / f"{run.run_id}.summary"
-            if not summary_path.exists():
-                failed_runs.append(run.run_id)
+            try:
+                summary_path = _find_single_summary_file(run.results_dir)
+            except RuntimeError:
+                failed_runs_missing_summary.append(run.run_id)
                 print(
-                    f"INFO: Run {run.run_id} has no summary file and is treated as unsuccessful benchmark run.",
+                    f"INFO: Run {run.run_id} has no unique summary file and is treated as unsuccessful benchmark run.",
                     file=sys.stderr,
                 )
                 continue
@@ -421,7 +435,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 throughput_req_s = _to_finite_float(summary.get("Throughput (requests/second)"))
                 lat_avg_ms = _to_finite_float(lat.get("Average Latency (milliseconds)"))
             except (TypeError, ValueError) as exc:
-                failed_runs.append(run.run_id)
+                failed_runs_empty_measurement.append(run.run_id)
                 print(
                     f"INFO: Run {run.run_id} has invalid throughput/latency values and is treated as unsuccessful benchmark run: {exc}",
                     file=sys.stderr,
@@ -429,7 +443,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 continue
 
             if throughput_req_s <= 0 or lat_avg_ms < 0:
-                failed_runs.append(run.run_id)
+                failed_runs_empty_measurement.append(run.run_id)
                 print(
                     f"INFO: Run {run.run_id} has non-useful OLTPBench results "
                     f"(throughput={throughput_req_s}, lat_avg_ms={lat_avg_ms}) and is treated as unsuccessful benchmark run.",
@@ -583,8 +597,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         "n_unique_config_ids": len(unique_config_ids),
         "n_unique_workload_ids": len(unique_workload_ids),
         "expected_rows_from_unique_config_workload_product": expected_rows_from_unique_config_workload_product,
-        "n_runs_failed": len(failed_runs),
-        "failed_run_ids": failed_runs,
+        "n_runs_failed": len(failed_runs_missing_summary) + len(failed_runs_empty_measurement),
+        "n_failed_runs_missing_summary": len(failed_runs_missing_summary),
+        "failed_run_ids_missing_summary": failed_runs_missing_summary,
+        "n_failed_runs_empty_measurement": len(failed_runs_empty_measurement),
+        "failed_run_ids_empty_measurement": failed_runs_empty_measurement,
         "n_runs_skipped": len(skipped),
         "skipped_run_ids": skipped,
         "columns": columns,
@@ -608,8 +625,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     print(f"Wrote CSV:  {out_csv}")
     print(f"Wrote CSV:  {out_human_csv}")
     print(f"Wrote meta: {out_meta}")
-    if failed_runs:
-        print(f"Unsuccessful benchmark runs without summary: {len(failed_runs)} (see meta JSON)")
+    if failed_runs_missing_summary:
+        print(
+            f"Unsuccessful benchmark runs without summary: {len(failed_runs_missing_summary)} (see meta JSON)"
+        )
+    if failed_runs_empty_measurement:
+        print(
+            f"Unsuccessful benchmark runs with empty measurement: {len(failed_runs_empty_measurement)} (see meta JSON)"
+        )
     if skipped:
         print(f"Skipped runs: {len(skipped)} (see meta JSON)")
 
