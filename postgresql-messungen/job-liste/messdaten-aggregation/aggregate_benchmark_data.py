@@ -36,7 +36,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 
 _RUN_ID_RE = re.compile(r"^(?P<config_id>[^_]+)__(?P<workload_id>.+)$")
-_SLURM_RESULTS_DIR_RE = re.compile(r"^results_(?P<slurm_id>\d+)$")
+_SLURM_RESULTS_DIR_RE = re.compile(r"^results_(?P<suffix>.+)$")
 
 
 @dataclass(frozen=True)
@@ -55,13 +55,25 @@ def _utc_now_iso() -> str:
 
 
 def _extract_slurm_id_from_results_root(results_root: Path) -> str:
+    """Extract the numeric Slurm ID from names like results_1872335_merged."""
+
     match = _SLURM_RESULTS_DIR_RE.match(results_root.name)
     if not match:
         raise ValueError(
             "Could not extract slurm id from results root. "
-            f"Expected directory name like 'results_1867853', got: {results_root.name}"
+            "Expected directory name like 'results_1867853' or "
+            f"'results_1867853_merged', got: {results_root.name}"
         )
-    return match.group("slurm_id")
+
+    suffix = match.group("suffix")
+    slurm_id_match = re.match(r"^(?P<slurm_id>\d+)(?:_.+)?$", suffix)
+    if not slurm_id_match:
+        raise ValueError(
+            "Could not extract numeric slurm id from results root. "
+            "Expected a name starting with 'results_<digits>', got: "
+            f"{results_root.name}"
+        )
+    return slurm_id_match.group("slurm_id")
 
 
 def _read_json(path: Path) -> Dict[str, Any]:
