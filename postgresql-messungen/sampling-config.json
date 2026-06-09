@@ -1,0 +1,11 @@
+{
+  "feature_model_path": "postgresql-messungen/Sampling/FeatureModel.xml",
+  "output_csv_path": "postgresql-messungen/Sampling/samplings/configs.csv",
+  "output_meta_path": "postgresql-messungen/Sampling/samplings/configs.meta.json",
+  "docker_image": "sjahns/splc",
+  "random_count": 55,
+  "random_seed": 183,
+  "distance_count": 55,
+  "distance_seed": 120,
+  "limit_final_configs": null
+}

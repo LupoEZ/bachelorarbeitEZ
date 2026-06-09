@@ -1,0 +1,251 @@
+{
+  "metadata": {
+    "description": "Final RQ2 workload configuration with the 7 selected ladders from the ladder-check evaluation.",
+    "default_selection_seed": 20260603
+  },
+  "benchmarks": {
+    "tpcc": {
+      "template_file": "tpcc-base.xml",
+      "ladders": [
+        {
+          "id": "scalefactor",
+          "description": "TPC-C warehouse ladder with fixed terminals and default transaction mix.",
+          "baseline": {
+            "terminals": 16,
+            "weights": [45, 43, 4, 4, 4]
+          },
+          "steps": [
+            { "id": "sf02", "scalefactor": 2 },
+            { "id": "sf04", "scalefactor": 4 },
+            { "id": "sf06", "scalefactor": 6 },
+            { "id": "sf08", "scalefactor": 8 },
+            { "id": "sf10", "scalefactor": 10 },
+            { "id": "sf12", "scalefactor": 12 },
+            { "id": "sf14", "scalefactor": 14 },
+            { "id": "sf16", "scalefactor": 16 },
+            { "id": "sf18", "scalefactor": 18 },
+            { "id": "sf20", "scalefactor": 20 },
+            { "id": "sf22", "scalefactor": 22 },
+            { "id": "sf24", "scalefactor": 24 },
+            { "id": "sf26", "scalefactor": 26 },
+            { "id": "sf28", "scalefactor": 28 },
+            { "id": "sf30", "scalefactor": 30 },
+            { "id": "sf32", "scalefactor": 32 },
+            { "id": "sf34", "scalefactor": 34 },
+            { "id": "sf36", "scalefactor": 36 },
+            { "id": "sf38", "scalefactor": 38 },
+            { "id": "sf40", "scalefactor": 40 },
+            { "id": "sf42", "scalefactor": 42 },
+            { "id": "sf44", "scalefactor": 44 },
+            { "id": "sf46", "scalefactor": 46 },
+            { "id": "sf48", "scalefactor": 48 },
+            { "id": "sf50", "scalefactor": 50 },
+            { "id": "sf52", "scalefactor": 52 },
+            { "id": "sf54", "scalefactor": 54 },
+            { "id": "sf56", "scalefactor": 56 },
+            { "id": "sf58", "scalefactor": 58 },
+            { "id": "sf60", "scalefactor": 60 },
+            { "id": "sf62", "scalefactor": 62 },
+            { "id": "sf64", "scalefactor": 64 }
+          ]
+        },
+        {
+          "id": "weights_delivery",
+          "description": "TPC-C mix ladder varying Delivery from 0% to 100% in 5% steps.",
+          "baseline": {
+            "terminals": 16,
+            "scalefactor": 4
+          },
+          "steps": [
+            { "id": "mix01", "weights": [47, 45, 4, 0, 4] },
+            { "id": "mix02", "weights": [44, 43, 4, 5, 4] },
+            { "id": "mix03", "weights": [42, 40, 4, 10, 4] },
+            { "id": "mix04", "weights": [39, 38, 4, 15, 4] },
+            { "id": "mix05", "weights": [38, 36, 3, 20, 3] },
+            { "id": "mix06", "weights": [35, 34, 3, 25, 3] },
+            { "id": "mix07", "weights": [33, 31, 3, 30, 3] },
+            { "id": "mix08", "weights": [30, 29, 3, 35, 3] },
+            { "id": "mix09", "weights": [28, 26, 3, 40, 3] },
+            { "id": "mix10", "weights": [26, 25, 2, 45, 2] },
+            { "id": "mix11", "weights": [24, 22, 2, 50, 2] },
+            { "id": "mix12", "weights": [21, 20, 2, 55, 2] },
+            { "id": "mix13", "weights": [19, 17, 2, 60, 2] },
+            { "id": "mix14", "weights": [17, 16, 1, 65, 1] },
+            { "id": "mix15", "weights": [15, 13, 1, 70, 1] },
+            { "id": "mix16", "weights": [12, 11, 1, 75, 1] },
+            { "id": "mix17", "weights": [10, 8, 1, 80, 1] },
+            { "id": "mix18", "weights": [8, 7, 0, 85, 0] },
+            { "id": "mix19", "weights": [6, 4, 0, 90, 0] },
+            { "id": "mix20", "weights": [3, 2, 0, 95, 0] },
+            { "id": "mix21", "weights": [0, 0, 0, 100, 0] }
+          ]
+        }
+      ]
+    },
+    "ycsb": {
+      "template_file": "ycsb-base.xml",
+      "ladders": [
+        {
+          "id": "terminals",
+          "description": "YCSB concurrency ladder with fixed dataset size and default operation mix.",
+          "baseline": {
+            "scalefactor": 400,
+            "weights": [50, 5, 15, 10, 10, 10]
+          },
+          "steps": [
+            { "id": "t04", "terminals": 4 },
+            { "id": "t08", "terminals": 8 },
+            { "id": "t12", "terminals": 12 },
+            { "id": "t16", "terminals": 16 },
+            { "id": "t20", "terminals": 20 },
+            { "id": "t24", "terminals": 24 },
+            { "id": "t28", "terminals": 28 },
+            { "id": "t32", "terminals": 32 },
+            { "id": "t36", "terminals": 36 },
+            { "id": "t40", "terminals": 40 },
+            { "id": "t44", "terminals": 44 },
+            { "id": "t48", "terminals": 48 },
+            { "id": "t52", "terminals": 52 },
+            { "id": "t56", "terminals": 56 },
+            { "id": "t60", "terminals": 60 },
+            { "id": "t64", "terminals": 64 },
+            { "id": "t68", "terminals": 68 },
+            { "id": "t72", "terminals": 72 },
+            { "id": "t76", "terminals": 76 },
+            { "id": "t80", "terminals": 80 },
+            { "id": "t84", "terminals": 84 },
+            { "id": "t88", "terminals": 88 },
+            { "id": "t92", "terminals": 92 },
+            { "id": "t96", "terminals": 96 }
+          ]
+        },
+        {
+          "id": "weights_deleterecord",
+          "description": "YCSB mix ladder varying DeleteRecord from 0% to 100% in 5% steps.",
+          "baseline": {
+            "terminals": 40,
+            "scalefactor": 400
+          },
+          "steps": [
+            { "id": "mix01", "weights": [55, 6, 17, 11, 0, 11] },
+            { "id": "mix02", "weights": [53, 5, 16, 11, 5, 10] },
+            { "id": "mix03", "weights": [50, 5, 15, 10, 10, 10] },
+            { "id": "mix04", "weights": [47, 5, 15, 9, 15, 9] },
+            { "id": "mix05", "weights": [45, 4, 13, 9, 20, 9] },
+            { "id": "mix06", "weights": [42, 4, 13, 8, 25, 8] },
+            { "id": "mix07", "weights": [38, 4, 12, 8, 30, 8] },
+            { "id": "mix08", "weights": [36, 4, 11, 7, 35, 7] },
+            { "id": "mix09", "weights": [33, 3, 10, 7, 40, 7] },
+            { "id": "mix10", "weights": [31, 3, 9, 6, 45, 6] },
+            { "id": "mix11", "weights": [28, 3, 9, 5, 50, 5] },
+            { "id": "mix12", "weights": [25, 3, 7, 5, 55, 5] },
+            { "id": "mix13", "weights": [23, 2, 7, 4, 60, 4] },
+            { "id": "mix14", "weights": [19, 2, 6, 4, 65, 4] },
+            { "id": "mix15", "weights": [17, 2, 5, 3, 70, 3] },
+            { "id": "mix16", "weights": [14, 1, 4, 3, 75, 3] },
+            { "id": "mix17", "weights": [12, 1, 3, 2, 80, 2] },
+            { "id": "mix18", "weights": [8, 1, 2, 2, 85, 2] },
+            { "id": "mix19", "weights": [5, 1, 2, 1, 90, 1] },
+            { "id": "mix20", "weights": [3, 0, 2, 0, 95, 0] },
+            { "id": "mix21", "weights": [0, 0, 0, 0, 100, 0] }
+          ]
+        }
+      ]
+    },
+    "smallbank": {
+      "template_file": "smallbank-base.xml",
+      "ladders": [
+        {
+          "id": "scalefactor",
+          "description": "SmallBank account-count ladder with fixed terminals and default transaction mix.",
+          "baseline": {
+            "terminals": 16,
+            "weights": [15, 15, 15, 25, 15, 15]
+          },
+          "steps": [
+            { "id": "sf01", "scalefactor": 1 },
+            { "id": "sf02", "scalefactor": 2 },
+            { "id": "sf03", "scalefactor": 3 },
+            { "id": "sf04", "scalefactor": 4 },
+            { "id": "sf05", "scalefactor": 5 },
+            { "id": "sf06", "scalefactor": 6 },
+            { "id": "sf07", "scalefactor": 7 },
+            { "id": "sf08", "scalefactor": 8 },
+            { "id": "sf09", "scalefactor": 9 },
+            { "id": "sf10", "scalefactor": 10 }
+          ]
+        },
+        {
+          "id": "weights_balance",
+          "description": "SmallBank mix ladder varying Balance from 0% to 100% in 5% steps.",
+          "baseline": {
+            "terminals": 16,
+            "scalefactor": 10
+          },
+          "steps": [
+            { "id": "mix01", "weights": [18, 0, 18, 28, 18, 18] },
+            { "id": "mix02", "weights": [17, 5, 17, 27, 17, 17] },
+            { "id": "mix03", "weights": [16, 10, 16, 26, 16, 16] },
+            { "id": "mix04", "weights": [15, 15, 15, 25, 15, 15] },
+            { "id": "mix05", "weights": [14, 20, 14, 24, 14, 14] },
+            { "id": "mix06", "weights": [13, 25, 13, 23, 13, 13] },
+            { "id": "mix07", "weights": [12, 30, 12, 22, 12, 12] },
+            { "id": "mix08", "weights": [12, 35, 12, 17, 12, 12] },
+            { "id": "mix09", "weights": [11, 40, 11, 16, 11, 11] },
+            { "id": "mix10", "weights": [10, 45, 10, 15, 10, 10] },
+            { "id": "mix11", "weights": [9, 50, 9, 14, 9, 9] },
+            { "id": "mix12", "weights": [8, 55, 8, 13, 8, 8] },
+            { "id": "mix13", "weights": [7, 60, 7, 12, 7, 7] },
+            { "id": "mix14", "weights": [6, 65, 6, 11, 6, 6] },
+            { "id": "mix15", "weights": [5, 70, 5, 10, 5, 5] },
+            { "id": "mix16", "weights": [5, 75, 5, 5, 5, 5] },
+            { "id": "mix17", "weights": [4, 80, 4, 4, 4, 4] },
+            { "id": "mix18", "weights": [3, 85, 3, 3, 3, 3] },
+            { "id": "mix19", "weights": [2, 90, 2, 2, 2, 2] },
+            { "id": "mix20", "weights": [1, 95, 1, 1, 1, 1] },
+            { "id": "mix21", "weights": [0, 100, 0, 0, 0, 0] }
+          ]
+        }
+      ]
+    },
+    "voter": {
+      "template_file": "voter-base.xml",
+      "ladders": [
+        {
+          "id": "terminals",
+          "description": "Voter concurrency ladder with fixed capped scalefactor.",
+          "baseline": {
+            "scalefactor": 10,
+            "weights": [100]
+          },
+          "steps": [
+            { "id": "t04", "terminals": 4 },
+            { "id": "t08", "terminals": 8 },
+            { "id": "t12", "terminals": 12 },
+            { "id": "t16", "terminals": 16 },
+            { "id": "t20", "terminals": 20 },
+            { "id": "t24", "terminals": 24 },
+            { "id": "t28", "terminals": 28 },
+            { "id": "t32", "terminals": 32 },
+            { "id": "t36", "terminals": 36 },
+            { "id": "t40", "terminals": 40 },
+            { "id": "t44", "terminals": 44 },
+            { "id": "t48", "terminals": 48 },
+            { "id": "t52", "terminals": 52 },
+            { "id": "t56", "terminals": 56 },
+            { "id": "t60", "terminals": 60 },
+            { "id": "t64", "terminals": 64 },
+            { "id": "t68", "terminals": 68 },
+            { "id": "t72", "terminals": 72 },
+            { "id": "t76", "terminals": 76 },
+            { "id": "t80", "terminals": 80 },
+            { "id": "t84", "terminals": 84 },
+            { "id": "t88", "terminals": 88 },
+            { "id": "t92", "terminals": 92 },
+            { "id": "t96", "terminals": 96 }
+          ]
+        }
+      ]
+    }
+  }
+}
