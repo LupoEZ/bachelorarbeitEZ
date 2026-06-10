@@ -117,14 +117,11 @@ Unterschiedliche Wege:
 
 **Schwächste Option**: **poppler**, weil \(n \approx 16\) pro Workload für CP in der Praxis sehr eng ist (kleine Calib/Test Sets).
 
-#### Einfluss deines geplanten CP-Setups: Localized + CV+
+#### Einfluss deines geplanten CP-Setups: CV+
 Du planst laut deinem Vorgehen:
-- **Localized Conformal Prediction** (lokale/feature-stratifizierte Betrachtung)
 - **CV+ (CrossValidation+)** als robuste CP-Variante
 
 Konsequenzen für die Auswahl (Interpretation, aber stark durch Betreuer-Resultate gestützt):
-- **Localized CP reduziert die „effektive“ Datenmenge** pro Testpunkt/Region (du kalibrierst mit Nachbarschaften/Clustern/Weights statt dem ganzen Workload-Datensatz).
-  - Damit werden kleine \(n) noch problematischer: `poppler` wird praktisch kaum kalibrierbar; `nodejs` wird schnell wacklig; `lingeling` bleibt am ehesten tragfähig.
 - **CV+ stabilisiert** Intervalle gegenüber einem einzelnen Split, **ersetzt aber keine Datenmenge**:
   - Bei sehr kleinem \(n) bleiben Fold-spezifische Calib-Sets winzig.
   - Bei mittlerem \(n) (nodejs) ist CV+ hilfreich, aber die Varianz kann weiterhin groß sein.
@@ -142,7 +139,7 @@ Konsequenzen für die Auswahl (Interpretation, aber stark durch Betreuer-Resulta
 ## 5) Empfehlung (begründet) + Vorgehensvorschlag
 
 ### Empfehlung für deine Bachelorarbeit (ein System auswählen)
-**Wenn RQ1 (Unsicherheitsvergleich über Workloads) dein Hauptfokus ist – und du Localized + CV+ nutzen willst: wähle `lingeling`.**
+**Wenn RQ1 (Unsicherheitsvergleich über Workloads) dein Hauptfokus ist – und du CV+ nutzen willst: wähle `lingeling`.**
 
 Begründung (Observed Fakten):
 - Beste Datenbasis pro Workload: **100 Konfigurationen**.
@@ -151,13 +148,13 @@ Begründung (Observed Fakten):
 Wichtige Bedingung:
 - Du brauchst einen klaren Umgang mit „Null-Workloads“ (Filter/Timeout-Handling), sonst drohen Artefakte.
 
-**Wenn RQ2 (kontrollierte Workload-Variation) wirklich zentral wird und du stark auf viele Workloads setzt: `nodejs` ist die Alternative** (aber dann musst du Localized/CV+ gegen \(n≈50) pro Workload abwägen).
+**Wenn RQ2 (kontrollierte Workload-Variation) wirklich zentral wird und du stark auf viele Workloads setzt: `nodejs` ist die Alternative** (aber dann musst du CV+ gegen \(n≈50) pro Workload abwägen).
 
 Begründung:
 - Sehr viele Workloads (**1932**), Workload-Features vorhanden.
 - Parametrisches Workload-Design wirkt plausibel (Benchmark-Config-Strings), aber ist ohne Ausführung nicht vollständig verifizierbar.
 
-**`poppler` würde ich nur wählen, wenn du bewusst mit extrem kleinem Konfigurationsraum arbeiten willst** (z.B. Fokus auf Workload-Effekte bei quasi-fixem Config-Space) **und** du akzeptierst, dass CP (insb. Localized/CV+) mit \(n=16) pro Workload voraussichtlich sehr instabil wird. Für CP-basierte Unsicherheitsanalysen ist es daher der riskanteste Kandidat.
+**`poppler` würde ich nur wählen, wenn du bewusst mit extrem kleinem Konfigurationsraum arbeiten willst** (z.B. Fokus auf Workload-Effekte bei quasi-fixem Config-Space) **und** du akzeptierst, dass CP mit \(n=16) pro Workload voraussichtlich sehr instabil wird. Für CP-basierte Unsicherheitsanalysen ist es daher der riskanteste Kandidat.
 
 ### Praktischer Fahrplan (phased)
 - **Phase 1 (Start, existierende Messungen)**:
@@ -177,7 +174,6 @@ Begründung:
 - **lingeling Nullwerte**: Sind das Timeouts? Abbrüche? „UNSAT/SAT“-Encoding? (Das muss vor Modellierung klar entschieden werden.)
 - **nodejs Workload-Semantik**: Entspricht jede `*.csv` einer Benchmark-Konfiguration aus `listInputs.txt` (Container-Kontext) und ist die Parameter-Variation “einfach genug” für RQ2?
 - **Zielvariable**: Welche Performance-Metrik nutzt du final (poppler: `time` vs `size`; lingeling: `conflicts` vs `cps` vs `reductions`)? (Für UQ ist eine klare, stabile Zielvariable wichtig.)
-- **Localized CP Design**: Wie definierst du „Lokalität“ (über Workload-Features? über Konfigurationsfeatures? über Cluster)? Das beeinflusst die effektive Kalibrierungsmenge und damit Interval-Stabilität.
 - **CV+ Parameter**: Wie viele Folds sind bei \(n=50) bzw. \(n=100) pro Workload sinnvoll, ohne dass Calib-Sets zu klein werden?
 
 ## Provenance

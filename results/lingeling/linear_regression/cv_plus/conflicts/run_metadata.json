@@ -4,8 +4,8 @@
     "mapie": "0.8.3",
     "numpy": "1.26.3",
     "pandas": "1.5.3",
-    "platform": "Windows-10-10.0.26200-SP0",
-    "python": "3.10.1 (tags/v3.10.1:2cd268a, Dec  6 2021, 19:10:37) [MSC v.1929 64 bit (AMD64)]",
+    "platform": "Linux-6.17.0-35-generic-x86_64-with-glibc2.39",
+    "python": "3.10.20 (main, Mar  3 2026, 09:24:47) [GCC 13.3.0]",
     "sklearn": "1.4.0"
   },
   "feature_columns": [
@@ -20,11 +20,11 @@
     "--sweepirr",
     "--sweepred"
   ],
-  "generated_at_utc": "2026-03-06T11:45:40+00:00",
+  "generated_at_utc": "2026-06-10T10:58:00+00:00",
   "model": "linear_regression",
   "paths": {
-    "metrics_per_workload": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\lingeling\\linear_regression\\cv_plus\\conflicts\\metrics_per_workload.csv",
-    "predictions_test": "C:\\Users\\ericz\\Desktop\\Bachelorarbeit\\Coding\\BachelorarbeitEZ\\results\\lingeling\\linear_regression\\cv_plus\\conflicts\\predictions_test.csv"
+    "metrics_per_workload": "/home/ericz/Documents/Bachelorarbeit/Coding/BachelorarbeitEZ/results/lingeling/linear_regression/cv_plus/conflicts/metrics_per_workload.csv",
+    "predictions_test": "/home/ericz/Documents/Bachelorarbeit/Coding/BachelorarbeitEZ/results/lingeling/linear_regression/cv_plus/conflicts/predictions_test.csv"
   },
   "spec": {
     "alpha": 0.1,
@@ -34,12 +34,7 @@
       "n_splits": 5,
       "random_state": 42
     },
-    "lcp": {
-      "alpha": 0.1,
-      "h": 0.2
-    },
     "split": {
-      "calib_size": 0.2,
       "random_state": 42,
       "test_size": 0.2
     },

@@ -39,8 +39,8 @@ def coverage_score(y_true: np.ndarray, y_lower: np.ndarray, y_upper: np.ndarray)
     if not (y_true.size == y_lower.size == y_upper.size):
         raise ValueError("y_true, y_lower, y_upper must have the same length")
 
-    # MAPIE rejects +/-inf bounds, but some CP methods (e.g., LCP) can legitimately
-    # return unbounded intervals (Inf) for certain inputs.
+    # MAPIE rejects +/-inf bounds, but callers may legitimately pass unbounded
+    # intervals for certain inputs.
     if np.isinf(y_lower).any() or np.isinf(y_upper).any():
         if np.isnan(y_true).any() or np.isnan(y_lower).any() or np.isnan(y_upper).any():
             raise ValueError("coverage_score does not support NaN values")

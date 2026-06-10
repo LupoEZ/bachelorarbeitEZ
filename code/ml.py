@@ -2,7 +2,7 @@
 
 This module keeps ML-related helpers in one place:
 - baseline model factory (Lasso Regression / Random Forest)
-- reproducible train/test and train/calib/test splits
+- reproducible train/test splits
 - conversion helpers (pandas -> numpy arrays) for sklearn / MAPIE
 """
 
@@ -28,12 +28,10 @@ class SplitSpec:
 
     Attributes:
         test_size: Fraction of samples used for the test set.
-        calib_size: Fraction of total samples used for calibration (split conformal methods).
         random_state: Seed used for shuffling/splitting and (where applicable) models.
     """
 
     test_size: float = 0.2
-    calib_size: float = 0.2  # fraction of total; only used for split-conformal style methods
     random_state: int = 42
 
 
@@ -86,40 +84,6 @@ def split_train_test(df: pd.DataFrame, *, split: SplitSpec) -> tuple[pd.DataFram
         shuffle=True,
     )
     return train_df.reset_index(drop=True), test_df.reset_index(drop=True)
-
-
-def split_train_calib_test(
-    df: pd.DataFrame, *, split: SplitSpec
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Split into train/calib/test with `calib_size` interpreted as fraction of total."""
-
-    if split.test_size <= 0 or split.test_size >= 1:
-        raise ValueError("test_size must be in (0,1)")
-    if split.calib_size <= 0 or split.calib_size >= 1:
-        raise ValueError("calib_size must be in (0,1)")
-    if split.test_size + split.calib_size >= 1:
-        raise ValueError("test_size + calib_size must be < 1")
-
-    temp_df, test_df = train_test_split(
-        df,
-        test_size=split.test_size,
-        random_state=split.random_state,
-        shuffle=True,
-    )
-    calib_rel = split.calib_size / (1.0 - split.test_size)
-
-    train_df, calib_df = train_test_split(
-        temp_df,
-        test_size=calib_rel,
-        random_state=split.random_state,
-        shuffle=True,
-    )
-    return (
-        train_df.reset_index(drop=True),
-        calib_df.reset_index(drop=True),
-        test_df.reset_index(drop=True),
-    )
-
 
 def as_numpy_xy(df: pd.DataFrame, *, feature_cols: list[str], target_col: str) -> tuple[np.ndarray, np.ndarray]:
     """Convert a processed dataframe into (X, y) numpy arrays for sklearn-style models."""

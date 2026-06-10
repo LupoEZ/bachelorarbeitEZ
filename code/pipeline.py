@@ -18,8 +18,7 @@ The in-memory return values mirror the CSV artefacts:
 - `predictions_df` corresponds to `predictions_test.csv` (one row per test sample)
 
 This module is designed to be imported and called from notebooks or driver scripts
-(it is not a CLI entry point). For the German implementation overview, see:
-`BachelorarbeitEZ/docs/implementierung/entrypoints-and-flow.md`.
+(it is not a CLI entry point).
 """
 
 from __future__ import annotations
@@ -35,7 +34,7 @@ import pandas as pd
 
 from evaluation import regression_metrics
 from utils.io_utils import ensure_dirs, now_utc_iso, write_json
-from ml import ModelName, SplitSpec, as_numpy_xy, make_model, split_train_calib_test, split_train_test
+from ml import ModelName, SplitSpec, as_numpy_xy, make_model, split_train_test
 from utils.schema import (
     COL_CONFIG_ID,
     COL_SOURCE,
@@ -45,10 +44,9 @@ from utils.schema import (
     validate_target_col,
 )
 from uq.conformal import CvPlusSpec, predict_intervals_cv_plus
-from uq.lcp import GuanLcpSpec, predict_intervals_guan_lcp_split
 
 
-CpMethod = Literal["cv_plus", "lcp"]
+CpMethod = Literal["cv_plus"]
 
 
 @dataclass(frozen=True)
@@ -59,9 +57,8 @@ class RunSpec:
         system: System identifier used for schema validation and labeling outputs.
         target_col: Target column name (e.g., performance metric) to predict.
         alpha: Miscoverage level for prediction intervals (target coverage: 1 - alpha).
-        split: Train/calibration/test split specification (ratios + random seeds).
+        split: Train/test split specification (ratios + random seeds).
         cv_plus: Settings specific to CV+ prediction intervals.
-        lcp: Settings specific to Guan's LCP (distance-localized split conformal).
     """
 
     system: str
@@ -69,7 +66,6 @@ class RunSpec:
     alpha: float = 0.1
     split: SplitSpec = SplitSpec()
     cv_plus: CvPlusSpec = CvPlusSpec()
-    lcp: GuanLcpSpec = GuanLcpSpec()
 
 
 @dataclass(frozen=True)
@@ -259,7 +255,7 @@ def run_pipeline(
             and the target column specified in `spec.target_col`.
         meta: Importer metadata dictionary. Must contain `columns.feature_columns`.
         model: Base regression model identifier used by `make_model`.
-        cp_method: Conformal Prediction method ("cv_plus" or "lcp").
+        cp_method: Conformal Prediction method ("cv_plus").
         spec: Run specification (system/target/alpha + split + method settings).
         out_dir: Output directory for this run; will be created if missing.
 
@@ -290,7 +286,7 @@ def run_pipeline(
 
     ensure_dirs(out_dir, create_figures_dir=True)
 
-    # Each workload gets its own model fit + CP calibration and a separate metrics row.
+    # Each workload gets its own model fit + prediction interval computation and a separate metrics row.
     workloads = sorted(df[COL_WORKLOAD_ID].unique())
 
     metrics_rows: list[WorkloadMetricsRow] = []
@@ -350,80 +346,38 @@ def run_pipeline(
             X_train, y_train = as_numpy_xy(train_df, feature_cols=feature_cols, target_col=spec.target_col)
             X_test, y_test = as_numpy_xy(test_df, feature_cols=feature_cols, target_col=spec.target_col)
 
-            # Ensure a valid number of folds given the available training samples.
-            n_splits = int(min(spec.cv_plus.n_splits, len(train_df)))
-            if n_splits < 2:
-                metrics_rows.append(
-                    WorkloadMetricsRow.make_skipped(
-                        system=spec.system,
-                        source=df_workload[COL_SOURCE].iloc[0],
-                        workload_id=workload_id,
-                        model=model,
-                        cp_method=cp_method,
-                        target_col=spec.target_col,
-                        alpha=spec.alpha,
-                        n_total=int(len(df_workload)),
-                        n_total_before_dropna=n_before_dropna,
-                        n_test=int(len(test_df)),
-                        skip_reason="cv_n_splits_too_large_for_train",
-                    )
+        # Ensure a valid number of folds given the available training samples.
+        n_splits = int(min(spec.cv_plus.n_splits, len(train_df)))
+        if n_splits < 2:
+            metrics_rows.append(
+                WorkloadMetricsRow.make_skipped(
+                    system=spec.system,
+                    source=df_workload[COL_SOURCE].iloc[0],
+                    workload_id=workload_id,
+                    model=model,
+                    cp_method=cp_method,
+                    target_col=spec.target_col,
+                    alpha=spec.alpha,
+                    n_total=int(len(df_workload)),
+                    n_total_before_dropna=n_before_dropna,
+                    n_test=int(len(test_df)),
+                    skip_reason="cv_n_splits_too_large_for_train",
                 )
-                continue
-
-            # Use per-run alpha, but keep CV+ random_state configurable separately.
-            cv_spec = CvPlusSpec(alpha=spec.alpha, n_splits=n_splits, random_state=spec.cv_plus.random_state)
-            y_pred, y_lower, y_upper = predict_intervals_cv_plus(
-                estimator=estimator,
-                X_train=X_train,
-                y_train=y_train,
-                X_test=X_test,
-                spec=cv_spec,
             )
+            continue
 
-            # Keep IDs to reattach configuration identifiers to test predictions.
-            test_ids = test_df[[COL_CONFIG_ID]].reset_index(drop=True)
+        # Use per-run alpha, but keep CV+ random_state configurable separately.
+        cv_spec = CvPlusSpec(alpha=spec.alpha, n_splits=n_splits, random_state=spec.cv_plus.random_state)
+        y_pred, y_lower, y_upper = predict_intervals_cv_plus(
+            estimator=estimator,
+            X_train=X_train,
+            y_train=y_train,
+            X_test=X_test,
+            spec=cv_spec,
+        )
 
-        elif cp_method == "lcp":
-            # LCP uses an explicit calibration set: train/calib/test.
-            train_df, calib_df, test_df = split_train_calib_test(df_workload, split=spec.split)
-            if len(train_df) < 2 or len(calib_df) < 2 or len(test_df) < 2:
-                metrics_rows.append(
-                    WorkloadMetricsRow.make_skipped(
-                        system=spec.system,
-                        source=df_workload[COL_SOURCE].iloc[0],
-                        workload_id=workload_id,
-                        model=model,
-                        cp_method=cp_method,
-                        target_col=spec.target_col,
-                        alpha=spec.alpha,
-                        n_total=int(len(df_workload)),
-                        n_total_before_dropna=n_before_dropna,
-                        n_test=int(len(test_df)),
-                        skip_reason="too_few_samples_after_split",
-                    )
-                )
-                continue
-
-            X_train, y_train = as_numpy_xy(train_df, feature_cols=feature_cols, target_col=spec.target_col)
-            X_calib, y_calib = as_numpy_xy(calib_df, feature_cols=feature_cols, target_col=spec.target_col)
-            X_test, y_test = as_numpy_xy(test_df, feature_cols=feature_cols, target_col=spec.target_col)
-
-            # Keep per-run alpha; allow h to be configured separately in the spec.
-            lcp_spec = GuanLcpSpec(alpha=spec.alpha, h=spec.lcp.h)
-            y_pred, y_lower, y_upper = predict_intervals_guan_lcp_split(
-                estimator=estimator,
-                X_train=X_train,
-                y_train=y_train,
-                X_calib=X_calib,
-                y_calib=y_calib,
-                X_test=X_test,
-                spec=lcp_spec,
-            )
-
-            test_ids = test_df[[COL_CONFIG_ID]].reset_index(drop=True)
-
-        else:
-            raise ValueError(f"Unknown cp_method: {cp_method}")
+        # Keep IDs to reattach configuration identifiers to test predictions.
+        test_ids = test_df[[COL_CONFIG_ID]].reset_index(drop=True)
 
         interval_width_raw = np.asarray(y_upper, dtype=float) - np.asarray(y_lower, dtype=float)
         non_finite_mask = ~np.isfinite(interval_width_raw)
