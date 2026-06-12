@@ -1,0 +1,652 @@
+# Datenfluss der Analyse-Pipeline
+
+Dieses Dokument beschreibt den aktuellen End-to-End-Datenfluss in
+`BachelorarbeitEZ/code/`.
+
+Ziel ist nicht, den Python-Code im Detail nachzuerzählen, sondern die
+**Datenformate**, **Übergaben** und **Artefakte** so zu erklären, dass neue
+Entwickler und Code-Agenten schnell verstehen:
+
+- welche Daten woher kommen,
+- wie sie vereinheitlicht werden,
+- welche internen Tabellen und Objekte entstehen,
+- welche CSV/JSON-Dateien auf dem Weg geschrieben werden,
+- und welche Artefakte am Ende die Grundlage für die eigentliche Analyse sind.
+
+## Kurzüberblick
+
+Der Datenfluss ist aktuell:
+
+1. Rohdaten pro Softwaresystem
+2. Import in ein gemeinsames internes CSV-Format
+3. Laden dieser verarbeiteten Datensätze im Notebook als `datasets`
+4. Pro `system × target × model × cp_method` ein Pipeline-Run
+5. Pro Run:
+   - `metrics_per_workload.csv`
+   - `predictions_test.csv`
+   - `run_metadata.json`
+6. Im Notebook Aggregation aller `metrics_per_workload.csv` zu `metrics_all`
+7. Optionale Post-Run-Analyse auf Basis von `predictions_test.csv`
+
+## 1. Rohdaten der Softwaresysteme
+
+Aktuell unterstützt die Pipeline zwei Systeme:
+
+- `jump3r`
+- `lingeling`
+
+Beide Systeme haben unterschiedliche Rohformate. Die Importer bringen sie auf
+ein gemeinsames internes Schema.
+
+### 1.1 Rohdaten `jump3r`
+
+Rohdateien:
+
+- `BachelorarbeitEZ/data/raw/jump3r/measurements.csv`
+- `BachelorarbeitEZ/data/raw/jump3r/sample.csv`
+
+#### `measurements.csv`
+
+Diese Datei enthält die Messwerte pro Kombination aus Workload und Konfiguration.
+
+Beispiel:
+
+```text
+time,workload,config_id
+16.15,beethoven.wav,1
+3.64,dual-channel.wav,1
+6.55,helix.wav,1
+```
+
+Bedeutung:
+
+- `time`: Zielgröße, die später vorhergesagt werden soll
+- `workload`: Eingabe/Audio-Datei
+- `config_id`: Verweis auf eine Konfiguration in `sample.csv`
+
+#### `sample.csv`
+
+Diese Datei enthält die eigentlichen Konfigurationsoptionen pro `config_id`.
+
+Beispiel:
+
+```text
+NoRes,NoReplayGain,Downmix,ReplayGainFast,...,config_id,Resampling,CBR,VBRRange
+False,True,False,False,...,1,44,8,0
+False,False,False,False,...,2,48,160,0
+False,True,False,False,...,3,44,8,2
+```
+
+Bedeutung:
+
+- boolesche und numerische Konfigurationsoptionen
+- `config_id` ist der Join-Schlüssel zu `measurements.csv`
+
+### 1.2 Rohdaten `lingeling`
+
+Rohformat:
+
+- `BachelorarbeitEZ/data/raw/lingeling/*.csv`
+
+Hier existiert **eine CSV pro Workload**. Der Dateiname wird später zur
+`workload_id`.
+
+Beispiel aus `mp1-rubikcube101.csv`:
+
+```text
+configurationID,--boost,--carduse,--decompose,--gluescale,...,conflicts,cps,reductions
+0,1,3,0,2,..., 90678 , 9009.5 , 20
+1,1,3,0,1,..., 86620 , 8600.7 , 20
+10,0,2,0,2,..., 90939 , 9022.6 , 19
+```
+
+Bedeutung:
+
+- `configurationID`: Konfigurations-ID innerhalb dieses Systems
+- `--...`: Feature-/Optionsspalten
+- `conflicts`, `cps`, `reductions`: mögliche Zielgrößen
+
+Wichtige Besonderheit:
+
+- Manche Workloads enthalten Zeilen mit `conflicts = cps = reductions = 0`
+- diese werden im Import standardmäßig als fehlende Messwerte interpretiert
+
+## 2. Vereinheitlichung in ein internes Format
+
+Die Vereinheitlichung passiert in:
+
+- `data_import/import_jump3r.py`
+- `data_import/import_lingeling.py`
+
+Ziel ist ein **kanonisches Processed Dataset** pro System.
+
+### 2.1 Gemeinsames Zielschema
+
+Ein verarbeiteter Datensatz enthält mindestens:
+
+- `system`
+- `source`
+- `workload_id`
+- `config_id`
+- eine oder mehrere `metric_columns` als Targets
+- `feature_columns` für das Modell
+
+Die eigentliche Schema-Basis liegt in `utils/schema.py`.
+
+### 2.2 Verarbeitung `jump3r`
+
+Importer:
+
+- liest `measurements.csv`
+- liest `sample.csv`
+- benennt `workload` in `workload_id` um
+- konvertiert `config_id` in `int`
+- konvertiert boolesche Features in `0/1`
+- joint Messwerte und Konfigurationen auf `config_id`
+
+Ergebnis:
+
+- eine Zeile pro `(workload_id, config_id)`
+- `time` als Zielspalte
+- Optionswerte als Features
+
+Beispiel aus `jump3r.csv`:
+
+```text
+system,source,workload_id,config_id,time,NoRes,NoReplayGain,...,Resampling,CBR,VBRRange
+jump3r,muehlbauer,beethoven.wav,1,16.15,0,1,...,44,8,0
+jump3r,muehlbauer,dual-channel.wav,1,3.64,0,1,...,44,8,0
+```
+
+### 2.3 Verarbeitung `lingeling`
+
+Importer:
+
+- liest alle `*.csv` im Rohdatenordner
+- verwendet den Dateinamen als `workload_id`
+- benennt `configurationID` in `config_id` um
+- konvertiert Zielspalten zu numerischen Werten
+- konvertiert Feature-Spalten zu numerischen Werten
+- ersetzt Nullvektoren der Metriken standardmäßig durch `NA`
+
+Ergebnis:
+
+- eine lange Tabelle über alle Workloads
+- Targets: `conflicts`, `cps`, `reductions`
+- Features: `--boost`, `--carduse`, ...
+
+Beispiel aus `lingeling.csv`:
+
+```text
+system,source,workload_id,config_id,conflicts,cps,reductions,--boost,--carduse,...
+lingeling,lesoil,g2-ACG-15-10p1,0,,,,1,3,...
+lingeling,lesoil,g2-ACG-15-10p1,1,,,,1,3,...
+```
+
+Die leeren Felder bei den Targets bedeuten hier: im Import als fehlend markiert.
+
+## 3. Externe Artefakte nach dem Import
+
+Nach dem Import gibt es pro System genau zwei zentrale Dateien:
+
+- `<system>.csv`
+- `<system>_metadata.json`
+
+Für die aktuellen Systeme:
+
+- `BachelorarbeitEZ/data/processed/jump3r.csv`
+- `BachelorarbeitEZ/data/processed/jump3r_metadata.json`
+- `BachelorarbeitEZ/data/processed/lingeling.csv`
+- `BachelorarbeitEZ/data/processed/lingeling_metadata.json`
+
+### 3.1 Was ist `jump3r.csv` / `lingeling.csv`?
+
+Diese Dateien sind die **kanonischen System-Datensätze**, mit denen die
+eigentliche Pipeline arbeitet.
+
+Sie sind:
+
+- bereits vereinheitlicht,
+- bereits typisiert,
+- bereits mit festen ID-Spalten versehen,
+- und enthalten alle Modell-Features sowie die möglichen Targets.
+
+Man kann sie als den **offiziellen Input der Analysepipeline** verstehen.
+
+### 3.2 Was ist in `*_metadata.json`?
+
+Diese Dateien liefern die notwendigen Metadaten zum jeweiligen Datensatz.
+
+Wichtige Bereiche:
+
+- `columns.id_columns`
+- `columns.metric_columns`
+- `columns.feature_columns`
+- `quality_checks`
+- `raw_paths`
+- `output_paths`
+- `notes`
+
+Besonders wichtig für die Pipeline ist:
+
+- `columns.feature_columns`
+
+Nur diese Liste definiert, welche Spalten als Modell-Features verwendet werden.
+
+Beispiel `jump3r_metadata.json`:
+
+```json
+{
+  "system": "jump3r",
+  "source": "muehlbauer",
+  "columns": {
+    "id_columns": ["system", "source", "workload_id", "config_id"],
+    "metric_columns": ["time"],
+    "feature_columns": [
+      "NoRes",
+      "NoReplayGain",
+      "Downmix",
+      "ReplayGainFast",
+      "MidSideStereo"
+    ]
+  }
+}
+```
+
+Beispiel `lingeling_metadata.json`:
+
+```json
+{
+  "system": "lingeling",
+  "source": "lesoil",
+  "columns": {
+    "id_columns": ["system", "source", "workload_id", "config_id"],
+    "metric_columns": ["conflicts", "cps", "reductions"],
+    "feature_columns": [
+      "--boost",
+      "--carduse",
+      "--decompose",
+      "--gluescale",
+      "--lkhd"
+    ]
+  },
+  "notes": {
+    "zero_vector_as_missing": true
+  }
+}
+```
+
+## 4. Laden im Notebook: Was ist `datasets`?
+
+Im Notebook `orchestration.ipynb` werden die verarbeiteten Datensätze in Schritt 2
+geladen:
+
+- `load_processed(processed_csv=..., metadata_json=...)`
+
+Ergebnis ist ein Dictionary:
+
+```python
+datasets = {
+    "jump3r": {"df": df_sys, "meta": meta_sys},
+    "lingeling": {"df": df_sys, "meta": meta_sys},
+}
+```
+
+Bedeutung:
+
+- `datasets[system]["df"]`
+  ist der vollständige verarbeitete Datensatz als Pandas-DataFrame
+- `datasets[system]["meta"]`
+  ist die passende Metadatenstruktur als Python-`dict`
+
+Damit ist `datasets` der zentrale **interne Übergabepunkt** zwischen Importphase
+und eigentlicher Modell-/UQ-Pipeline.
+
+## 5. Konfiguration vor dem eigentlichen Run
+
+Im Notebook werden danach die globalen Run-Parameter gebaut:
+
+- `SplitSpec`
+- `CvPlusSpec`
+- `SYSTEM_CONFIG`
+- `MODELS`
+- `CP_METHODS`
+
+Aktuell:
+
+- Modelle:
+  - `linear_regression`
+  - `random_forest`
+- CP-Methode:
+  - `cv_plus`
+
+Wichtig:
+
+- `linear_regression` wird in `ml.py` als `Lasso` umgesetzt
+- `random_forest` wird als `RandomForestRegressor` umgesetzt
+
+## 6. Was passiert in `run_pipeline(...)`?
+
+Ein einzelner Run ist eine Kombination aus:
+
+- `system`
+- `target_col`
+- `model`
+- `cp_method`
+
+Das Notebook iteriert über diese Kombinationen und ruft pro Kombination
+`run_pipeline(...)` auf.
+
+### 6.1 Interne Verarbeitung pro Workload
+
+Innerhalb von `run_pipeline(...)` wird nicht ein großes Modell über alle
+Workloads trainiert, sondern:
+
+- jeder `workload_id` wird separat betrachtet
+- pro Workload wird ein eigenes Modell trainiert
+- pro Workload werden eigene Testvorhersagen und Intervallmetriken erzeugt
+
+Verarbeitungsschritte pro Workload:
+
+1. Slice auf einen Workload
+2. `dropna` auf Target, Feature-Spalten und `config_id`
+3. Skip, falls danach weniger als 20 Samples übrig sind
+4. train/test-Split
+5. Modelltraining
+6. CV+-Prediction-Intervals
+7. Berechnung von Metriken
+8. Sammlung der Ergebniszeilen für CSV-Artefakte
+
+## 7. Welche internen Datenformate entstehen dabei?
+
+### 7.1 `metrics_df`
+
+In `pipeline.py` wird pro Run ein DataFrame `metrics_df` erzeugt.
+
+Granularität:
+
+- **eine Zeile pro Workload**
+
+Quelle:
+
+- aus einer Liste von `WorkloadMetricsRow`
+
+Typische Spalten:
+
+- `system`
+- `source`
+- `workload_id`
+- `model`
+- `cp_method`
+- `target_col`
+- `alpha`
+- `n_total`
+- `n_total_before_dropna`
+- `n_test`
+- `coverage`
+- `mean_interval_width`
+- `median_interval_width`
+- `mae`
+- `mape`
+- `n_non_finite_intervals`
+- `frac_non_finite_intervals`
+- `skipped`
+- `skip_reason`
+
+### 7.2 `predictions_df`
+
+Zusätzlich entsteht pro Run `predictions_df`.
+
+Granularität:
+
+- **eine Zeile pro Test-Sample**
+
+Typische Spalten:
+
+- `system`
+- `source`
+- `workload_id`
+- `config_id`
+- `model`
+- `cp_method`
+- `target_col`
+- `alpha`
+- `y_true`
+- `y_pred`
+- `pi_lower`
+- `pi_upper`
+- `interval_width`
+
+Dieses DataFrame ist der detaillierteste Datenträger der Pipeline.
+
+## 8. Welche externen Dateien entstehen pro Run?
+
+Für jeden Run-Ordner unter
+`BachelorarbeitEZ/results/<system>/<model>/<cp_method>/<target_col>/`
+werden geschrieben:
+
+- `metrics_per_workload.csv`
+- `predictions_test.csv`
+- `run_metadata.json`
+
+### 8.1 `metrics_per_workload.csv`
+
+Das ist die Datei-Version von `metrics_df`.
+
+Bedeutung:
+
+- kompakte Workload-Level-Zusammenfassung
+- gut für Vergleiche auf Workload-Ebene
+- direkt geeignet für Tabellen wie Coverage oder mittlere Intervallbreite pro Workload
+
+### 8.2 `predictions_test.csv`
+
+Das ist die Datei-Version von `predictions_df`.
+
+Bedeutung:
+
+- enthält alle Testvorhersagen
+- enthält die Prediction Intervals pro Testpunkt
+- enthält `config_id`, sodass gleiche Konfigurationen über Workloads hinweg
+  ausgerichtet werden können
+
+Diese Datei ist der **wichtigste Datenträger für spätere Analysen**, weil sie die
+feinste Auflösung enthält. Aus ihr kann man:
+
+- Intervallbreiten ableiten
+- Fehlermaße auf Sample-Ebene ableiten
+- Coverage auf Sample-Ebene ableiten
+- spätere Workload-Aggregationen berechnen
+
+### 8.3 `run_metadata.json`
+
+Diese Datei dokumentiert den Run selbst.
+
+Sie enthält u. a.:
+
+- Zeitstempel
+- `spec`
+- `model`
+- `cp_method`
+- tatsächlich verwendete `feature_columns`
+- Pfade der geschriebenen CSVs
+- Umgebungsinformationen (`python`, `numpy`, `pandas`, `sklearn`, `mapie`)
+
+Diese Datei ist wichtig für Reproduzierbarkeit und Provenance, aber nicht der
+eigentliche Analyse-Datenträger.
+
+## 9. Was ist `metrics_all` im Notebook?
+
+Im Notebook werden nach allen Runs alle `metrics_df` zusammengeführt:
+
+```python
+metrics_all = pd.concat(all_metrics, ignore_index=True)
+metrics_all = metrics_all.sort_values(
+    ["system", "target_col", "model", "cp_method", "workload_id"]
+).reset_index(drop=True)
+```
+
+`metrics_all` ist also:
+
+- die notebook-seitige Aggregation aller `metrics_per_workload.csv`
+- über alle Systeme, Targets und Modelle hinweg
+- weiterhin auf **Workload-Ebene**
+
+Wichtiger Punkt:
+
+- `metrics_all` enthält **nicht** die Test-Samples selbst
+- `metrics_all` enthält **pro Run und pro Workload genau eine verdichtete Zeile**
+
+Eine Zeile in `metrics_all` bedeutet also sinngemäß:
+
+> "Für dieses System, dieses Modell, dieses Target und diesen Workload sieht das
+> Ergebnis auf dem Testset so aus."
+
+Damit ist `metrics_all` die zentrale Notebook-Tabelle für schnelle Übersichten
+und Vergleiche.
+
+Man kann es als die **globale Workload-Level-Summary aller Runs** verstehen.
+
+### 9.1 Welche Spalten hat `metrics_all`?
+
+`metrics_all` übernimmt das Format von `metrics_per_workload.csv`.
+Typische Spalten sind:
+
+- Run-Kontext:
+  - `system`
+  - `source`
+  - `workload_id`
+  - `model`
+  - `cp_method`
+  - `target_col`
+  - `alpha`
+- Datenmengen:
+  - `n_total`
+  - `n_total_before_dropna`
+  - `n_test`
+- Ergebniskennzahlen:
+  - `coverage`
+  - `mean_interval_width`
+  - `median_interval_width`
+  - `mae`
+  - `mape`
+- Robustheits-/Statusspalten:
+  - `n_non_finite_intervals`
+  - `frac_non_finite_intervals`
+  - `skipped`
+  - `skip_reason`
+
+### 9.2 Beispiel-Format von `metrics_all`
+
+Ein Ausschnitt kann z. B. so aussehen:
+
+```text
+system,source,workload_id,model,cp_method,target_col,alpha,n_total,n_total_before_dropna,n_test,coverage,mean_interval_width,median_interval_width,mae,mape,n_non_finite_intervals,frac_non_finite_intervals,skipped,skip_reason
+jump3r,muehlbauer,beethoven.wav,linear_regression,cv_plus,time,0.1,4196,4196,840,0.8988095238095238,9.907944554948651,9.913099006467132,2.218551618884096,0.25778849226912354,0,0.0,False,
+jump3r,muehlbauer,dual-channel.wav,linear_regression,cv_plus,time,0.1,4196,4196,840,0.905952380952381,2.711897686291482,2.711880799755476,0.5967294738616797,0.23170646149795823,0,0.0,False,
+jump3r,muehlbauer,helix.wav,linear_regression,cv_plus,time,0.1,4196,4196,840,0.9154761904761904,5.077431147355174,5.077464108842699,1.060763254703884,0.2445917368156141,0,0.0,False,
+```
+
+So liest man diese Tabelle:
+
+- jede Zeile steht für **einen Workload**
+- alle Kennzahlen beziehen sich auf das **Testset dieses Workloads**
+- `coverage` und `mean_interval_width` beschreiben die Unsicherheitsqualität
+- `mae` und `mape` beschreiben die Punktvorhersagequalität
+- `skipped=True` würde bedeuten, dass dieser Workload zwar Teil des Runs war,
+  aber keine regulären Metriken berechnet werden konnten
+
+### 9.3 Warum ist `metrics_all` praktisch nützlich?
+
+`metrics_all` ist die richtige Tabelle, wenn man Fragen stellen will wie:
+
+- Welches Modell ist für `jump3r` im Mittel stabiler?
+- Welche `lingeling`-Workloads haben besonders breite Intervalle?
+- Für welche Workloads wurden Zeilen übersprungen?
+- Unterscheiden sich Targets eines Systems deutlich in Coverage oder Fehlermaß?
+
+Typisch ist `metrics_all` nützlich für:
+
+- Vergleiche von `jump3r` vs `lingeling`
+- Vergleiche von `linear_regression` vs `random_forest`
+- Vergleiche der Zielgrößen innerhalb eines Systems
+- Überblick über Skips und deren Gründe
+
+## 10. Was ist das eigentliche Endresultat der Pipeline?
+
+Das hängt davon ab, was genau mit "Analyse" gemeint ist.
+
+### 10.1 Für die eigentliche Weiteranalyse
+
+Der wichtigste Datenträger ist:
+
+- `predictions_test.csv`
+
+Warum?
+
+- höchste Auflösung
+- enthält Vorhersage, Ground Truth und Intervall pro Testpunkt
+- daraus lassen sich spätere Kennzahlen erneut ableiten
+- daraus baut `analysis.py` seine nachgelagerten Analysen
+
+Wenn du später neue Analysen oder Visualisierungen bauen willst, ist das in der
+Regel die wichtigste Basisdatei.
+
+### 10.2 Für kompakte Run-Vergleiche
+
+Die wichtigste verdichtete Tabelle ist:
+
+- `metrics_per_workload.csv`
+
+und notebook-übergreifend:
+
+- `metrics_all`
+
+Diese sind die richtige Basis, wenn du bereits auf Workload-Level vergleichen
+willst und keine Sample-Level-Daten mehr brauchst.
+
+### 10.3 Für die bereits implementierte Nachanalyse
+
+`analysis.py` liest `predictions_test.csv` und erzeugt weitere Artefakte:
+
+- `analysis/workload_aggregate_<metric>.csv`
+- `figures/<metric>_boxplot*.png`
+- `analysis/analysis_summary.json`
+
+Diese Artefakte sind nachgelagert. Die eigentliche fachliche Primärbasis bleibt
+aber `predictions_test.csv`.
+
+## 11. Praktische Orientierung: Welche Datei lese ich wofür?
+
+- Rohformat eines Systems verstehen:
+  - `data/raw/jump3r/*`
+  - `data/raw/lingeling/*.csv`
+- verarbeitete Standardform verstehen:
+  - `data/processed/jump3r.csv`
+  - `data/processed/lingeling.csv`
+- wissen, welche Spalten Modell-Features sind:
+  - `*_metadata.json`
+- globalen Notebook-Zwischenstand verstehen:
+  - `datasets`
+  - `metrics_all`
+- kompletten Run auf Sample-Ebene analysieren:
+  - `predictions_test.csv`
+- kompletten Run auf Workload-Ebene analysieren:
+  - `metrics_per_workload.csv`
+
+## Fazit
+
+Die Pipeline trennt sauber zwischen:
+
+- **systemspezifischen Rohdaten**
+- **vereinheitlichten Processed Datasets**
+- **internen Notebook-Strukturen**
+- **Run-Artefakten pro Kombination aus System, Modell und Target**
+
+Die zwei wichtigsten Analyseebenen sind:
+
+- `predictions_test.csv` als feingranulare Basis
+- `metrics_per_workload.csv` bzw. `metrics_all` als verdichtete Workload-Level-Sicht
+
+Wenn man diesen Übergang versteht, ist der Rest des Codes deutlich leichter zu
+navigieren.
