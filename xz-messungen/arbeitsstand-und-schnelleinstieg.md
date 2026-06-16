@@ -286,7 +286,134 @@ Gleichzeitig zeigt es:
 
 ---
 
-## 6. Kanonische Dateien in `xz-messungen/`
+## 6. Sampling-Stand für `xz`
+
+## 6.1 Aktueller Stand
+Das Sampling für `xz` ist inzwischen umgesetzt.
+
+Ziel war, den für die eigenen Neumessungen geplanten kombinierten Ansatz aus:
+- `Random Sampling`
+- und `Distance-Based` bzw. verteilungsbewusstem Sampling
+
+auch für `xz` nutzbar zu machen, ohne den funktionierenden bestehenden PostgreSQL-Pfad anfassen zu müssen.
+
+## 6.2 Ergebnis
+Im aktuellen Stand liegt ein erster Satz gesampelter `xz`-Konfigurationen als CSV vor.
+
+Wichtige Artefakte:
+- `experimente/xz-configs.csv`
+- `experimente/xz-configs.meta.json`
+- `Sampling/samplings/configs.csv`
+
+Die zugehörigen Metadaten dokumentieren insbesondere:
+- verwendetes `FeatureModel.xml`
+- verwendete Seeds
+- Sampling-Strategien
+- resultierende Konfigurationsanzahl
+
+Beobachteter aktueller Stand:
+- `55` Konfigurationen aus dem Random-Zweig
+- `55` Konfigurationen aus dem distribution-aware Zweig
+- `110` eindeutige Konfigurationen nach Deduplikation
+
+Interpretation:
+- der Sampling-Pfad ist nicht mehr nur konzeptionell vorhanden, sondern liefert bereits konkrete `xz`-Konfigurationsmengen
+- damit ist die Konfigurationsseite für erste Messläufe aktuell ausreichend vorbereitet
+
+---
+
+## 7. Build- und Machbarkeitsstand der `xz`-Binary
+
+## 7.1 Binary auf der VM
+Für `xz` wurde auf der VM inzwischen erfolgreich eine lauffähige Binary gebaut und unter dem Tool-Pfad abgelegt.
+
+Aktuell relevante Binary:
+- `/home/ez12kyso/tools/xz-5.8.3/bin/xz`
+
+Wichtige Einordnung:
+- verwendet wird aktuell `xz` `5.8.3`
+- damit wird für die ersten eigenen Messungen **nicht** exakt die von `Mühlbauer et al.` verwendete Version `5.2.0` gespiegelt
+- für die aktuelle Machbarkeitsprüfung ist das aber akzeptabel, solange Version und Pfade sauber dokumentiert bleiben
+
+## 7.2 Smoke-Test auf der VM
+Die Binary wurde auf der VM erfolgreich mit einer kleinen Testdatei geprüft.
+
+Beobachtete Eigenschaften:
+- Aufruf von `xz --version` erfolgreich
+- Kompression einer Testdatei erfolgreich
+- Dekompression erfolgreich
+- Größenmessung via `stat -c %s` erfolgreich
+
+Damit ist geklärt:
+- die Binary ist funktional nutzbar
+- der vorgesehene Tool-Pfad unter `~/tools` funktioniert
+- `xz` kann grundsätzlich wie geplant in eine eigene Messpipeline eingebunden werden
+
+## 7.3 Smoke-Test auf einem Slurm-Node
+Zusätzlich wurde ein kleines Slurm-Smoke-Test-Skript verwendet, um die Binary-Nutzung auf einem Cluster-Node zu prüfen.
+
+Wichtige Ergebnisse:
+- die `xz`-Binary war auf dem Slurm-Node ausführbar
+- Kompression und Dekompression funktionierten auch dort
+- die Größenmessung funktionierte
+- auf dem Slurm-Node waren `/bin/time` und `/usr/bin/time` vorhanden
+
+Wichtige methodische Beobachtung:
+- die VM selbst hatte **kein** GNU-`time` unter `/bin/time` oder `/usr/bin/time`
+- der getestete Slurm-Node dagegen hatte GNU-`time`
+
+Konsequenz:
+- für den späteren Runner sollte Zeitmessung robust implementiert werden
+- bevorzugt mit GNU-`time`, wenn auf dem Node vorhanden
+- aber ohne harte Annahme, dass die VM dieselbe Tool-Verfügbarkeit hat
+
+---
+
+## 8. Metrik-Messung: aktueller Arbeitsstand
+
+## 8.1 Zielmetriken für die ersten `xz`-Messungen
+Der aktuelle Arbeitsstand für die ersten eigenen `xz`-Messungen ist:
+- Zeit
+- Größe
+- Energie
+
+## 8.2 Zeitmessung
+Aus den Vorarbeiten ergab sich:
+- `Mühlbauer et al.` messen bei `xz` primär Laufzeit- und Speichergrößen
+- `Lesoil et al.` messen explizit Laufzeit der `xz`-Kompression
+
+Für die eigene Pipeline ist Zeit aktuell die wichtigste Laufzeitmetrik.
+
+Praktische Erkenntnis aus der Machbarkeitsprüfung:
+- auf der VM ist nur das Shell-Builtin `time` vorhanden
+- auf dem getesteten Slurm-Node ist GNU-`time` vorhanden
+
+Das bedeutet:
+- der spätere Runner sollte die Zeitmessung so implementieren, dass sie auf der Zielumgebung robust funktioniert
+- eine feste Annahme `/usr/bin/time existiert überall` ist zu vermeiden
+
+## 8.3 Größenmessung
+Für die Größe ist aktuell klar:
+- die Originalgröße des Inputs soll Teil der Messung sein
+- die Größe des erzeugten `.xz`-Outputs soll Teil der Messung sein
+- abgeleitete Größen wie `compression_ratio` sollen erst später in der Aggregation berechnet werden
+
+Technisch wurde bereits geprüft:
+- `stat -c %s <datei>` funktioniert für Input und Output
+
+## 8.4 Energiemessung
+Für Energie ist die aktuelle Leitentscheidung:
+- derselbe Wrapper-Ansatz wie bei den bestehenden PostgreSQL-Messungen soll genutzt werden
+
+Damit ist der aktuelle Stand:
+- `xz`-Binary und Binärpfad sind geklärt
+- Größenmessung ist technisch bestätigt
+- Zeitmessung ist grundsätzlich geklärt, muss aber im Runner robust umgesetzt werden
+- Energie wird voraussichtlich über den bestehenden Mess-Wrapper eingebunden
+
+---
+
+## 9. Kanonische Dateien in `xz-messungen/`
 
 Für den schnellen Einstieg sind aktuell besonders wichtig:
 
@@ -308,52 +435,57 @@ Für den schnellen Einstieg sind aktuell besonders wichtig:
 - `options.json`
   - kopierte Referenz aus dem `Mühlbauer`-Artefakt zur schnellen Gegenprüfung
 
+- `experimente/xz-configs.csv`
+  - aktuell genutzte gesampelte `xz`-Konfigurationen für erste Messläufe
+
+- `experimente/xz-configs.meta.json`
+  - Metadaten zum aktuellen `xz`-Sampling
+
+- `experimente/slurm_smoke_test_xz.sh`
+  - kleines Slurm-Skript zur Prüfung von Binary-Nutzung, `time`-Verfügbarkeit und Mini-Kompression auf Cluster-Nodes
+
 ---
 
-## 7. Aktueller Gesamtstand in einem Satz
+## 10. Aktueller Gesamtstand in einem Satz
 
 Aktuell ist `xz` als realistischer zweiter Systemkandidat vorbereitet durch:
 - eine corpus-basierte Workload-Idee für `RQ1` und `RQ2`,
 - ein Mühlbauer-nahes, an `splc2py` angepasstes `FeatureModel.xml`,
-- und eine erfolgreiche Vollenumeration des daraus resultierenden Konfigurationsraums.
+- eine erfolgreiche Vollenumeration des daraus resultierenden Konfigurationsraums,
+- erste konkrete gesampelte `xz`-Konfigurationen,
+- und eine erfolgreich getestete `xz`-Binary auf VM und Slurm-Node.
 
 ---
 
-## 8. Next Steps / TODO-Plan
+## 11. Next Steps / TODO-Plan
 
-Bevor die finale Workloadauswahl für `xz` festgezogen wird, soll zuerst die grundsätzliche Machbarkeit der Messpipeline geprüft werden.
+Die frühe Machbarkeitsprüfung ist inzwischen deutlich weiter fortgeschritten:
+- das Sampling ist vorhanden
+- die `xz`-Binary ist auf VM und Slurm-Node getestet
+- die Grundidee der Metrikmessung ist konkretisiert
 
-Die aktuell bevorzugte Reihenfolge ist:
+Die aktuell nächsten Schritte sind daher:
 
-1. `Sampling` für `xz` nutzbar machen
-   - Ziel ist derselbe kombinierte Ansatz aus `Distance-Based Sampling` und `Random Sampling`, der bereits für `PostgreSQL` verwendet wird.
-   - Der bestehende Sampling-Code für `PostgreSQL` soll dabei nicht verändert werden.
-   - Falls direkte Wiederverwendung nicht möglich ist, sollen neue, getrennte Skripte für `xz` angelegt werden.
+1. `orchestrator.py` für `xz` anpassen
+   - Der Orchestrator soll die gesampelten `xz`-Konfigurationen mit den ersten realen `xz`-Workloads kombinieren.
+   - Er soll pro Run die benötigten Artefakte unter `results/<run_id>/util-generated/` materialisieren.
 
-2. `orchestrator.py` für `xz` aufsetzen
-   - Der Orchestrator soll als eigenes `xz`-Artefakt entstehen.
-   - Er soll Konfigurationen aus dem `FeatureModel.xml` bzw. aus Sampling-Ergebnissen mit `xz`-Workloads zu ausführbaren Messjobs kombinieren.
+2. `runner_script.sh` für `xz` anpassen
+   - Das Runner-Skript soll die eigentliche `xz`-Messung ausführen.
+   - Es soll mindestens Zeit, Inputgröße, Outputgröße und Energie robust erfassen bzw. persistieren.
 
-3. `runner_script.sh` für `xz` aufsetzen
-   - Das Runner-Skript soll ebenfalls als eigenes `xz`-Artefakt entstehen.
-   - Es soll die eigentliche `xz`-Messung, Ergebnisablage und möglichst auch die Energie-Messung robust kapseln.
+3. Workloads / File-Corpora auf die VM bringen
+   - Zunächst ohne spezielle `RQ2`-Anpassungen
+   - Erstes Ziel ist ein stabil nutzbarer Satz realer `xz`-Inputs für Smoke- und Debug-Runs.
 
-4. Erste Testläufe mit vollen Corpora durchführen
-   - Zuerst sollen praktische Smoke- und Debug-Runs mit vollständigen `xz`-Workloads erfolgen.
-   - Ziel ist zu prüfen, ob die Messung technisch stabil läuft und sinnvolle Benchmark-Ergebnisse erzeugt.
+4. Erste `xz`-Benchmark-Tests durchführen
+   - Mit realen Corpora
+   - Mit dem neuen Orchestrator/Runner-Pfad
+   - Fokus zunächst auf technische Stabilität und korrekte Ergebnisartefakte
 
-5. Messbarkeit validieren
-   - Es muss geprüft werden, ob:
-     - die `xz`-Benchmarks zuverlässig durchlaufen,
-     - verwertbare Laufzeit-/Ergebnisdaten entstehen,
-     - und die Energie-Messung in der Zielumgebung funktioniert.
-
-6. Erst danach finale Experimente konkretisieren
-   - Wenn die Messpipeline stabil funktioniert, können
-     - die finale Workloadauswahl für `xz`
-     - und das finale Sampling für die eigentlichen Experimente
-     fundiert festgelegt werden.
-
-Wichtiger methodischer Zusatz:
-- Für diese Machbarkeitsprüfung sollte zusätzlich noch einmal präzise nachvollzogen werden, wie `Mühlbauer et al.` die eigentliche `xz`-Messung operationalisiert haben.
-- Die Workload- und Konfigurationsseite ist bereits weitgehend geklärt; offen und kritisch für den nächsten Schritt ist vor allem die konkrete Benchmark-Messprozedur.
+5. Danach erst weitere Experimentkonkretisierung
+   - Wenn der End-to-End-Pfad stabil läuft, können
+     - Workload-Auswahl
+     - `RQ2`-Leitern
+     - und spätere finale Messkampagnen
+     fundiert verfeinert werden.

@@ -6,7 +6,7 @@
 #SBATCH --mem=8G
 #SBATCH --time=00:10:00
 #SBATCH --exclusive
-#SBATCH --partition=edison5a
+#SBATCH --partition=edison5b
 
 set -euo pipefail
 
