@@ -316,3 +316,44 @@ Aktuell ist `xz` als realistischer zweiter Systemkandidat vorbereitet durch:
 - eine corpus-basierte Workload-Idee für `RQ1` und `RQ2`,
 - ein Mühlbauer-nahes, an `splc2py` angepasstes `FeatureModel.xml`,
 - und eine erfolgreiche Vollenumeration des daraus resultierenden Konfigurationsraums.
+
+---
+
+## 8. Next Steps / TODO-Plan
+
+Bevor die finale Workloadauswahl für `xz` festgezogen wird, soll zuerst die grundsätzliche Machbarkeit der Messpipeline geprüft werden.
+
+Die aktuell bevorzugte Reihenfolge ist:
+
+1. `Sampling` für `xz` nutzbar machen
+   - Ziel ist derselbe kombinierte Ansatz aus `Distance-Based Sampling` und `Random Sampling`, der bereits für `PostgreSQL` verwendet wird.
+   - Der bestehende Sampling-Code für `PostgreSQL` soll dabei nicht verändert werden.
+   - Falls direkte Wiederverwendung nicht möglich ist, sollen neue, getrennte Skripte für `xz` angelegt werden.
+
+2. `orchestrator.py` für `xz` aufsetzen
+   - Der Orchestrator soll als eigenes `xz`-Artefakt entstehen.
+   - Er soll Konfigurationen aus dem `FeatureModel.xml` bzw. aus Sampling-Ergebnissen mit `xz`-Workloads zu ausführbaren Messjobs kombinieren.
+
+3. `runner_script.sh` für `xz` aufsetzen
+   - Das Runner-Skript soll ebenfalls als eigenes `xz`-Artefakt entstehen.
+   - Es soll die eigentliche `xz`-Messung, Ergebnisablage und möglichst auch die Energie-Messung robust kapseln.
+
+4. Erste Testläufe mit vollen Corpora durchführen
+   - Zuerst sollen praktische Smoke- und Debug-Runs mit vollständigen `xz`-Workloads erfolgen.
+   - Ziel ist zu prüfen, ob die Messung technisch stabil läuft und sinnvolle Benchmark-Ergebnisse erzeugt.
+
+5. Messbarkeit validieren
+   - Es muss geprüft werden, ob:
+     - die `xz`-Benchmarks zuverlässig durchlaufen,
+     - verwertbare Laufzeit-/Ergebnisdaten entstehen,
+     - und die Energie-Messung in der Zielumgebung funktioniert.
+
+6. Erst danach finale Experimente konkretisieren
+   - Wenn die Messpipeline stabil funktioniert, können
+     - die finale Workloadauswahl für `xz`
+     - und das finale Sampling für die eigentlichen Experimente
+     fundiert festgelegt werden.
+
+Wichtiger methodischer Zusatz:
+- Für diese Machbarkeitsprüfung sollte zusätzlich noch einmal präzise nachvollzogen werden, wie `Mühlbauer et al.` die eigentliche `xz`-Messung operationalisiert haben.
+- Die Workload- und Konfigurationsseite ist bereits weitgehend geklärt; offen und kritisch für den nächsten Schritt ist vor allem die konkrete Benchmark-Messprozedur.
