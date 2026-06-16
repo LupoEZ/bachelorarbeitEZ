@@ -1,17 +1,16 @@
-"""Ladder experiment orchestrator: PostgreSQL config/workload cross-product runner.
+"""XZ experiment orchestrator: config/workload cross-product runner.
 
 This script is intended to run on the VM (where `sbatch` is available).
-It reads a PostgreSQL config CSV and a workload-configuration JSON,
-expands workload ladders into concrete workload variants, builds the full
-cross-product between PostgreSQL configurations and workload variants,
-materializes the per-run `postgresql.conf` and `oltpbench.xml` files under
-`results/<run_id>/util-generated/`, writes `run_ids.txt`, and can submit a
-single Slurm job array.
+It reads an XZ config CSV and a `workloads/` directory, builds the full
+cross-product between configurations and corpus files, materializes per-run
+artifacts under `results/<run_id>/util-generated/`, writes `run_ids.txt`, and
+can submit a single Slurm job array.
 
-Important:
-- Each workload variation is executed once for every PostgreSQL configuration.
-- The PostgreSQL config CSV defines which configuration subset participates in
-  the experiment.
+For the current first iteration:
+- every direct `.tar` file below `workloads/` is treated as one workload
+- no RQ2-specific workload parameterization is assumed yet
+- the runner receives a per-run `run-spec.json` and a human-readable
+  `xz-command.txt`
 
 Python compatibility: 3.10+
 """
@@ -31,122 +30,208 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
 @dataclass(frozen=True)
-class PgConfigSpec:
-    """A single PostgreSQL configuration sampled from the CSV."""
+class XzConfigSpec:
+    """A single XZ configuration sampled from the CSV."""
 
     config_id: str
-    pg_conf_lines: List[str]
+    feature_values: Dict[str, int]
+    xz_args: List[str]
 
 
 @dataclass(frozen=True)
 class WorkloadSpec:
-    """A single workload ladder step expanded from the JSON configuration."""
+    """A single prepared `.tar` workload file discovered below `workloads/`."""
 
     workload_id: str
-    benchmark: str
-    ladder_id: str
-    step_id: str
-    template_file: str
-    scalefactor: int
-    terminals: int
-    weights: List[int]
+    relative_workload_path: str
+    source_name: str
 
 
 @dataclass(frozen=True)
 class RunSpec:
-    """A single run definition combining one workload and one PG config."""
+    """A single run definition combining one XZ config and one workload."""
 
     run_id: str
     config_id: str
     workload_id: str
-    benchmark: str
-    ladder_id: str
-    step_id: str
-    template_file: str
-    scalefactor: int
-    terminals: int
-    weights: List[int]
-    pg_conf_lines: List[str]
+    relative_workload_path: str
+    source_name: str
+    feature_values: Dict[str, int]
+    xz_args: List[str]
 
 
-_BOOL_KEYS_TO_PG_PARAMS: Dict[str, str] = {
-    "fsync": "fsync",
-    "synchronousCommit": "synchronous_commit",
-    "fullPageWrites": "full_page_writes",
-    "trackActivities": "track_activities",
-    "trackCounts": "track_counts",
+_MUTUALLY_EXCLUSIVE_GROUPS: Dict[str, Tuple[str, ...]] = {
+    "check": ("checkCrc32", "checkCrc64", "checkSha256", "checkNone"),
+    "match_finder": ("mfHc3", "mfHc4", "mfBt2", "mfBt3", "mfBt4"),
+    "lc_lp": (
+        "Lc4Lp0",
+        "Lc1Lp2",
+        "Lc1Lp3",
+        "Lc1Lp0",
+        "Lc1Lp1",
+        "Lc3Lp0",
+        "Lc3Lp1",
+        "Lc2Lp0",
+        "Lc2Lp1",
+        "Lc2Lp2",
+        "Lc0Lp4",
+        "Lc0Lp1",
+        "Lc0Lp0",
+        "Lc0Lp3",
+        "Lc0Lp2",
+    ),
+    "memlimit": ("memlimit4GiB", "memlimit8GiB"),
+    "nice": ("nice50", "nice150"),
+    "depth": ("depth50", "depth100"),
+    "dict": ("dict64KiB", "dict64MiB"),
+    "threads": ("threads1", "threads2"),
+    "block": ("block1MiB", "block256MiB"),
+    "pb": ("pb0", "pb4"),
 }
 
-_MEM_KEYS_TO_PG_PARAMS: Dict[str, str] = {
-    "sharedBuffers": "shared_buffers",
-    "tempBuffers": "temp_buffers",
-    "workMem": "work_mem",
+_OPTION_TO_CLI: Dict[str, str] = {
+    "checkCrc32": "--check=crc32",
+    "checkCrc64": "--check=crc64",
+    "checkSha256": "--check=sha256",
+    "checkNone": "--check=none",
+    "memlimit4GiB": "--memlimit=4GiB",
+    "memlimit8GiB": "--memlimit=8GiB",
+    "threads1": "--threads=1",
+    "threads2": "--threads=2",
+    "block1MiB": "--block-size=1MiB",
+    "block256MiB": "--block-size=256MiB",
+    "deltaDist64": "--delta=dist=64",
+    "flushTimeout1500": "--flush-timeout=1500",
 }
 
-_XML_PLACEHOLDERS: Dict[str, str] = {
-    "__SCALEFACTOR__": "scalefactor",
-    "__TERMINALS__": "terminals",
-    "__WEIGHTS__": "weights",
+_LZMA2_MATCH_FINDER: Dict[str, str] = {
+    "mfHc3": "mf=hc3",
+    "mfHc4": "mf=hc4",
+    "mfBt2": "mf=bt2",
+    "mfBt3": "mf=bt3",
+    "mfBt4": "mf=bt4",
 }
 
+_LZMA2_LC_LP: Dict[str, str] = {
+    "Lc4Lp0": "lc=4,lp=0",
+    "Lc1Lp2": "lc=1,lp=2",
+    "Lc1Lp3": "lc=1,lp=3",
+    "Lc1Lp0": "lc=1,lp=0",
+    "Lc1Lp1": "lc=1,lp=1",
+    "Lc3Lp0": "lc=3,lp=0",
+    "Lc3Lp1": "lc=3,lp=1",
+    "Lc2Lp0": "lc=2,lp=0",
+    "Lc2Lp1": "lc=2,lp=1",
+    "Lc2Lp2": "lc=2,lp=2",
+    "Lc0Lp4": "lc=0,lp=4",
+    "Lc0Lp1": "lc=0,lp=1",
+    "Lc0Lp0": "lc=0,lp=0",
+    "Lc0Lp3": "lc=0,lp=3",
+    "Lc0Lp2": "lc=0,lp=2",
+}
+
+_LZMA2_MISC: Dict[str, str] = {
+    "nice50": "nice=50",
+    "nice150": "nice=150",
+    "depth50": "depth=50",
+    "depth100": "depth=100",
+    "dict64KiB": "dict=64KiB",
+    "dict64MiB": "dict=64MiB",
+    "pb0": "pb=0",
+    "pb4": "pb=4",
+}
 
 def _utc_now_iso() -> str:
     return _dt.datetime.now(tz=_dt.timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _boolish_to_on_off(value: str) -> str:
+def _parse_binary_cell(value: str) -> int:
     raw = value.strip().lower()
     if raw in {"1", "true", "t", "yes", "y", "on"}:
-        return "on"
+        return 1
     if raw in {"0", "false", "f", "no", "n", "off"}:
-        return "off"
-    raise ValueError(f"Expected boolish value (0/1, true/false, on/off), got: {value!r}")
+        return 0
+    raise ValueError(f"Expected binary-ish value (0/1, true/false, on/off), got: {value!r}")
 
 
-def _mb_value_to_pg_string(value: str) -> str:
-    raw = value.strip()
-    number = float(raw)
-    if number.is_integer():
-        return f"{int(number)}MB"
-    return f"{number}MB"
+def _selected_feature(
+    row: Dict[str, int],
+    group_name: str,
+    options: Sequence[str],
+) -> str:
+    selected = [option for option in options if row.get(option, 0) == 1]
+    if len(selected) != 1:
+        raise ValueError(
+            f"Expected exactly one selected feature in group {group_name!r}, got {selected!r}"
+        )
+    return selected[0]
 
 
-def _build_pg_conf_lines(row: Dict[str, str]) -> List[str]:
-    lines: List[str] = []
+def _build_xz_args(feature_values: Dict[str, int]) -> List[str]:
+    root_value = feature_values.get("root")
+    if root_value != 1:
+        raise ValueError(f"Expected root feature to be enabled, got: {root_value!r}")
 
-    for csv_key, pg_param in _BOOL_KEYS_TO_PG_PARAMS.items():
-        if csv_key not in row:
-            raise KeyError(f"Missing column in PostgreSQL config CSV: {csv_key}")
-        lines.append(f"{pg_param}={_boolish_to_on_off(row[csv_key])}")
+    selected_check = _selected_feature(feature_values, "check", _MUTUALLY_EXCLUSIVE_GROUPS["check"])
+    selected_match_finder = _selected_feature(feature_values, "match_finder", _MUTUALLY_EXCLUSIVE_GROUPS["match_finder"])
+    selected_lc_lp = _selected_feature(feature_values, "lc_lp", _MUTUALLY_EXCLUSIVE_GROUPS["lc_lp"])
+    selected_memlimit = _selected_feature(feature_values, "memlimit", _MUTUALLY_EXCLUSIVE_GROUPS["memlimit"])
+    selected_nice = _selected_feature(feature_values, "nice", _MUTUALLY_EXCLUSIVE_GROUPS["nice"])
+    selected_depth = _selected_feature(feature_values, "depth", _MUTUALLY_EXCLUSIVE_GROUPS["depth"])
+    selected_dict = _selected_feature(feature_values, "dict", _MUTUALLY_EXCLUSIVE_GROUPS["dict"])
+    selected_threads = _selected_feature(feature_values, "threads", _MUTUALLY_EXCLUSIVE_GROUPS["threads"])
+    selected_block = _selected_feature(feature_values, "block", _MUTUALLY_EXCLUSIVE_GROUPS["block"])
+    selected_pb = _selected_feature(feature_values, "pb", _MUTUALLY_EXCLUSIVE_GROUPS["pb"])
 
-    for csv_key, pg_param in _MEM_KEYS_TO_PG_PARAMS.items():
-        if csv_key not in row:
-            raise KeyError(f"Missing column in PostgreSQL config CSV: {csv_key}")
-        lines.append(f"{pg_param}={_mb_value_to_pg_string(row[csv_key])}")
+    lzma2_parts = [
+        _LZMA2_MATCH_FINDER[selected_match_finder],
+        _LZMA2_LC_LP[selected_lc_lp],
+        _LZMA2_MISC[selected_nice],
+        _LZMA2_MISC[selected_depth],
+        _LZMA2_MISC[selected_dict],
+        _LZMA2_MISC[selected_pb],
+    ]
 
-    return lines
+    args: List[str] = ["-k", "-f"]
+    if feature_values.get("deltaDist64", 0) == 1:
+        args.append(_OPTION_TO_CLI["deltaDist64"])
+
+    args.append(f"--lzma2={','.join(lzma2_parts)}")
+    args.append(_OPTION_TO_CLI[selected_check])
+    args.append(_OPTION_TO_CLI[selected_memlimit])
+    if feature_values.get("flushTimeout1500", 0) == 1:
+        args.append(_OPTION_TO_CLI["flushTimeout1500"])
+    args.append(_OPTION_TO_CLI[selected_threads])
+    args.append(_OPTION_TO_CLI[selected_block])
+    return args
 
 
-def _read_pg_configs(csv_path: Path) -> List[PgConfigSpec]:
+def _read_xz_configs(csv_path: Path) -> List[XzConfigSpec]:
     with csv_path.open("r", encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f)
         if reader.fieldnames is None:
-            raise ValueError("PostgreSQL config CSV has no header")
+            raise ValueError("XZ config CSV has no header")
 
-        configs: List[PgConfigSpec] = []
+        configs: List[XzConfigSpec] = []
         for idx, row in enumerate(reader, start=2):
             try:
                 config_id = row["config_id"].strip()
                 if not config_id:
                     raise ValueError("Empty config_id")
+                feature_values = {
+                    name: _parse_binary_cell(value)
+                    for name, value in row.items()
+                    if name != "config_id" and value is not None
+                }
                 configs.append(
-                    PgConfigSpec(
+                    XzConfigSpec(
                         config_id=config_id,
-                        pg_conf_lines=_build_pg_conf_lines(row),
+                        feature_values=feature_values,
+                        xz_args=_build_xz_args(feature_values),
                     )
                 )
             except Exception as exc:  # noqa: BLE001
-                raise RuntimeError(f"Failed to parse PostgreSQL config row at line {idx}") from exc
+                raise RuntimeError(f"Failed to parse XZ config row at line {idx}") from exc
 
     config_ids = [cfg.config_id for cfg in configs]
     duplicates = {cfg_id for cfg_id in config_ids if config_ids.count(cfg_id) > 1}
@@ -155,141 +240,67 @@ def _read_pg_configs(csv_path: Path) -> List[PgConfigSpec]:
         raise ValueError(f"Duplicate config_id(s) detected: {dup_str}")
 
     if not configs:
-        raise ValueError("PostgreSQL config CSV is empty; nothing to schedule")
+        raise ValueError("XZ config CSV is empty; nothing to schedule")
 
     return configs
 
 
-def _load_workload_config(config_path: Path) -> Dict[str, Any]:
-    with config_path.open("r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    if not isinstance(data, dict):
-        raise ValueError("workload-configuration JSON must contain a top-level object")
-
-    benchmarks = data.get("benchmarks")
-    if not isinstance(benchmarks, dict) or not benchmarks:
-        raise ValueError("workload-configuration JSON must define at least one benchmark")
-
-    return data
+def _sanitize_workload_id(relative_path: str) -> str:
+    sanitized = re.sub(r"[^A-Za-z0-9._-]+", "-", relative_path)
+    sanitized = sanitized.replace("/", "--")
+    return sanitized.strip("-")
 
 
-def _require_int(name: str, value: Any) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"{name} must be an integer, got: {value!r}")
-    return value
+def _discover_workload_specs(workloads_dir: Path) -> List[WorkloadSpec]:
+    if not workloads_dir.is_dir():
+        raise FileNotFoundError(f"Missing workloads directory: {workloads_dir}")
 
-
-def _require_int_list(name: str, value: Any) -> List[int]:
-    if not isinstance(value, list) or not value:
-        raise TypeError(f"{name} must be a non-empty list of integers")
-    out: List[int] = []
-    for item in value:
-        out.append(_require_int(name, item))
-    return out
-
-
-def _expand_workload_specs(config: Dict[str, Any]) -> List[WorkloadSpec]:
     workload_specs: List[WorkloadSpec] = []
-
-    for benchmark, benchmark_cfg in config["benchmarks"].items():
-        if not isinstance(benchmark_cfg, dict):
-            raise TypeError(f"Benchmark config for {benchmark!r} must be an object")
-
-        template_file = benchmark_cfg.get("template_file")
-        if not isinstance(template_file, str) or not template_file:
-            raise ValueError(f"Benchmark {benchmark!r} must define a non-empty template_file")
-
-        ladders = benchmark_cfg.get("ladders")
-        if not isinstance(ladders, list) or not ladders:
-            raise ValueError(f"Benchmark {benchmark!r} must define at least one ladder")
-
-        for ladder_cfg in ladders:
-            if not isinstance(ladder_cfg, dict):
-                raise TypeError(f"Ladder config in benchmark {benchmark!r} must be an object")
-
-            ladder_id = ladder_cfg.get("id")
-            if not isinstance(ladder_id, str) or not ladder_id:
-                raise ValueError(f"Benchmark {benchmark!r} contains a ladder without a valid id")
-
-            baseline = ladder_cfg.get("baseline")
-            steps = ladder_cfg.get("steps")
-            if not isinstance(baseline, dict):
-                raise TypeError(f"Benchmark {benchmark!r} ladder {ladder_id!r} must define a baseline object")
-            if not isinstance(steps, list) or not steps:
-                raise ValueError(f"Benchmark {benchmark!r} ladder {ladder_id!r} must define at least one step")
-
-            for step_cfg in steps:
-                if not isinstance(step_cfg, dict):
-                    raise TypeError(
-                        f"Benchmark {benchmark!r} ladder {ladder_id!r} contains a non-object step"
-                    )
-                step_id = step_cfg.get("id")
-                if not isinstance(step_id, str) or not step_id:
-                    raise ValueError(
-                        f"Benchmark {benchmark!r} ladder {ladder_id!r} contains a step without a valid id"
-                    )
-
-                merged: Dict[str, Any] = dict(baseline)
-                merged.update({k: v for k, v in step_cfg.items() if k != "id"})
-
-                scalefactor = _require_int(
-                    f"{benchmark}.{ladder_id}.{step_id}.scalefactor",
-                    merged.get("scalefactor"),
-                )
-                terminals = _require_int(
-                    f"{benchmark}.{ladder_id}.{step_id}.terminals",
-                    merged.get("terminals"),
-                )
-                weights = _require_int_list(
-                    f"{benchmark}.{ladder_id}.{step_id}.weights",
-                    merged.get("weights"),
-                )
-
-                workload_specs.append(
-                    WorkloadSpec(
-                        workload_id=f"{benchmark}_{ladder_id}_{step_id}",
-                        benchmark=benchmark,
-                        ladder_id=ladder_id,
-                        step_id=step_id,
-                        template_file=template_file,
-                        scalefactor=scalefactor,
-                        terminals=terminals,
-                        weights=weights,
-                    )
-                )
+    for path in sorted(workloads_dir.iterdir()):
+        if not path.is_file():
+            continue
+        if path.suffix != ".tar":
+            continue
+        relative_workload_path = path.relative_to(workloads_dir).as_posix()
+        workload_specs.append(
+            WorkloadSpec(
+                workload_id=_sanitize_workload_id(relative_workload_path),
+                relative_workload_path=relative_workload_path,
+                source_name=path.name,
+            )
+        )
 
     workload_ids = [spec.workload_id for spec in workload_specs]
     duplicates = {workload_id for workload_id in workload_ids if workload_ids.count(workload_id) > 1}
     if duplicates:
-        dup_str = ", ".join(sorted(duplicates))
-        raise ValueError(f"Duplicate workload_id(s) detected in workload-configuration JSON: {dup_str}")
+        raise ValueError(
+            "Duplicate workload_id(s) detected after workload path sanitization: "
+            + ", ".join(sorted(duplicates))
+        )
+    if not workload_specs:
+        raise ValueError(f"No workload files found below: {workloads_dir}")
 
     return workload_specs
 
 
 def _build_run_specs(
     workload_specs: Sequence[WorkloadSpec],
-    pg_configs: Sequence[PgConfigSpec],
+    xz_configs: Sequence[XzConfigSpec],
 ) -> List[RunSpec]:
-    """Build the full experiment cross-product of workloads and PG configs."""
+    """Build the full experiment cross-product of workloads and XZ configs."""
 
     run_specs: List[RunSpec] = []
-    for pg_config in pg_configs:
+    for xz_config in xz_configs:
         for workload_spec in workload_specs:
             run_specs.append(
                 RunSpec(
-                    run_id=f"{pg_config.config_id}__{workload_spec.workload_id}",
-                    config_id=pg_config.config_id,
+                    run_id=f"{xz_config.config_id}__{workload_spec.workload_id}",
+                    config_id=xz_config.config_id,
                     workload_id=workload_spec.workload_id,
-                    benchmark=workload_spec.benchmark,
-                    ladder_id=workload_spec.ladder_id,
-                    step_id=workload_spec.step_id,
-                    template_file=workload_spec.template_file,
-                    scalefactor=workload_spec.scalefactor,
-                    terminals=workload_spec.terminals,
-                    weights=workload_spec.weights,
-                    pg_conf_lines=pg_config.pg_conf_lines,
+                    relative_workload_path=workload_spec.relative_workload_path,
+                    source_name=workload_spec.source_name,
+                    feature_values=dict(xz_config.feature_values),
+                    xz_args=list(xz_config.xz_args),
                 )
             )
 
@@ -314,44 +325,20 @@ def _write_text_file(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
-def _materialize_pg_conf(root: Path, spec: RunSpec) -> Path:
+def _materialize_run_spec(root: Path, spec: RunSpec) -> Path:
     _, util_dir, _ = _ensure_run_layout(root, spec.run_id)
-    conf_path = util_dir / "postgresql.conf"
-    content = "\n".join(spec.pg_conf_lines) + "\n"
-    _write_text_file(conf_path, content)
-    return conf_path
-
-
-def _render_workload_xml(template_content: str, spec: RunSpec) -> str:
-    values: Dict[str, str] = {
-        "scalefactor": str(spec.scalefactor),
-        "terminals": str(spec.terminals),
-        "weights": ",".join(str(weight) for weight in spec.weights),
+    run_spec_path = util_dir / "run-spec.json"
+    payload = {
+        "run_id": spec.run_id,
+        "config_id": spec.config_id,
+        "workload_id": spec.workload_id,
+        "relative_workload_path": spec.relative_workload_path,
+        "source_name": spec.source_name,
+        "feature_values": spec.feature_values,
+        "xz_args": spec.xz_args,
     }
-
-    rendered = template_content
-    for placeholder, key in _XML_PLACEHOLDERS.items():
-        rendered = rendered.replace(placeholder, values[key])
-
-    missing_placeholders = [placeholder for placeholder in _XML_PLACEHOLDERS if placeholder in rendered]
-    if missing_placeholders:
-        missing = ", ".join(sorted(missing_placeholders))
-        raise ValueError(f"Unresolved XML placeholder(s) remain in rendered template: {missing}")
-
-    return rendered
-
-
-def _materialize_workload_xml(root: Path, template_dir: Path, spec: RunSpec) -> Path:
-    _, util_dir, _ = _ensure_run_layout(root, spec.run_id)
-    xml_path = util_dir / "oltpbench.xml"
-    template_path = template_dir / spec.template_file
-    if not template_path.is_file():
-        raise FileNotFoundError(f"Missing workload XML base template: {template_path}")
-
-    template_content = template_path.read_text(encoding="utf-8")
-    rendered_content = _render_workload_xml(template_content, spec)
-    _write_text_file(xml_path, rendered_content)
-    return xml_path
+    _write_text_file(run_spec_path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    return run_spec_path
 
 
 def _materialize_workload_metadata(root: Path, spec: RunSpec) -> Path:
@@ -361,16 +348,19 @@ def _materialize_workload_metadata(root: Path, spec: RunSpec) -> Path:
         "run_id": spec.run_id,
         "config_id": spec.config_id,
         "workload_id": spec.workload_id,
-        "benchmark": spec.benchmark,
-        "ladder_id": spec.ladder_id,
-        "step_id": spec.step_id,
-        "template_file": spec.template_file,
-        "scalefactor": spec.scalefactor,
-        "terminals": spec.terminals,
-        "weights": spec.weights,
+        "relative_workload_path": spec.relative_workload_path,
+        "source_name": spec.source_name,
     }
     _write_text_file(metadata_path, json.dumps(metadata, indent=2, sort_keys=True) + "\n")
     return metadata_path
+
+
+def _materialize_xz_command_preview(root: Path, spec: RunSpec) -> Path:
+    _, util_dir, _ = _ensure_run_layout(root, spec.run_id)
+    command_path = util_dir / "xz-command.txt"
+    command = "xz " + " ".join(spec.xz_args) + f" workloads/{spec.relative_workload_path}"
+    _write_text_file(command_path, command + "\n")
+    return command_path
 
 
 def _write_run_ids(root: Path, run_specs: Sequence[RunSpec]) -> Path:
@@ -391,13 +381,9 @@ def _write_run_plan(root: Path, run_specs: Sequence[RunSpec]) -> Path:
                 "run_id": spec.run_id,
                 "config_id": spec.config_id,
                 "workload_id": spec.workload_id,
-                "benchmark": spec.benchmark,
-                "ladder_id": spec.ladder_id,
-                "step_id": spec.step_id,
-                "template_file": spec.template_file,
-                "scalefactor": spec.scalefactor,
-                "terminals": spec.terminals,
-                "weights": spec.weights,
+                "relative_workload_path": spec.relative_workload_path,
+                "source_name": spec.source_name,
+                "xz_args": spec.xz_args,
             }
             for spec in run_specs
         ],
@@ -498,35 +484,28 @@ def _submit_array(
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Generate per-run PostgreSQL configs and workload XMLs for ladder experiments.",
+        description="Generate per-run XZ run-spec files from xz-configs.csv and workloads/.",
     )
-    default_configs_csv = Path(__file__).with_name("postgresql-configs.csv")
-    default_workload_config = Path(__file__).with_name("workload-configuration.json")
-    default_template_dir = Path(__file__).with_name("workload-xml-templates")
+    default_configs_csv = Path(__file__).with_name("xz-configs.csv")
+    default_workloads_dir = Path(__file__).with_name("workloads")
 
     parser.add_argument(
         "--configs-csv",
         type=Path,
         default=default_configs_csv,
-        help=f"Path to the PostgreSQL config CSV subset for this run batch (default: {default_configs_csv})",
+        help=f"Path to the XZ config CSV subset for this run batch (default: {default_configs_csv})",
     )
     parser.add_argument(
-        "--workload-config",
+        "--workloads-dir",
         type=Path,
-        default=default_workload_config,
-        help=f"Path to the workload ladder JSON (default: {default_workload_config})",
-    )
-    parser.add_argument(
-        "--template-dir",
-        type=Path,
-        default=default_template_dir,
-        help=f"Directory containing workload XML base templates (default: {default_template_dir})",
+        default=default_workloads_dir,
+        help=f"Directory containing prepared .tar workload files (default: {default_workloads_dir})",
     )
     parser.add_argument(
         "--root",
         type=Path,
-        default=Path(os.environ.get("HOME", ".")) / "postgresql-measurements",
-        help="Root directory on the VM where <run_id>/ folders will be created (default: $HOME/postgresql-measurements)",
+        default=Path("/home/ez12kyso/testing/xz-measurements"),
+        help="Root directory on the VM where results/<run_id>/ folders will be created.",
     )
     parser.add_argument(
         "--concurrency",
@@ -563,10 +542,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.concurrency <= 0:
         raise ValueError("--concurrency must be >= 1")
 
-    pg_configs = _read_pg_configs(args.configs_csv)
-    workload_config = _load_workload_config(args.workload_config)
-    workload_specs = _expand_workload_specs(workload_config)
-    run_specs = _build_run_specs(workload_specs, pg_configs)
+    xz_configs = _read_xz_configs(args.configs_csv)
+    workload_specs = _discover_workload_specs(args.workloads_dir)
+    run_specs = _build_run_specs(workload_specs, xz_configs)
     sbatch_options = list(args.sbatch_option)
     if args.exclude_node:
         unique_excluded_nodes = sorted({node.strip() for node in args.exclude_node if node.strip()})
@@ -576,9 +554,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args.root.mkdir(parents=True, exist_ok=True)
 
     for spec in run_specs:
-        _materialize_pg_conf(args.root, spec)
-        _materialize_workload_xml(args.root, args.template_dir, spec)
+        _materialize_run_spec(args.root, spec)
         _materialize_workload_metadata(args.root, spec)
+        _materialize_xz_command_preview(args.root, spec)
 
     run_ids_path = _write_run_ids(args.root, run_specs)
     run_plan_path = _write_run_plan(args.root, run_specs)
@@ -595,8 +573,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
 
     submit_meta["run_generation_mode"] = "full_cross_product"
-    submit_meta["n_pg_configs_available"] = len(pg_configs)
-    submit_meta["n_workload_variants"] = len(workload_specs)
+    submit_meta["n_xz_configs_available"] = len(xz_configs)
+    submit_meta["n_workloads"] = len(workload_specs)
+    submit_meta["workloads_dir"] = str(args.workloads_dir)
 
     submit_meta_path = args.root / "results" / "submit_meta.json"
     submit_meta_path.write_text(json.dumps(submit_meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")

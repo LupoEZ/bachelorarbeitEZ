@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=pg-run
+#SBATCH --job-name=xz-run
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
@@ -9,15 +9,6 @@
 #SBATCH --partition=edison5b
 
 set -euo pipefail
-
-# Runner script for one run.
-# Contract:
-# - Called as: bash runner_script.sh <run_id>
-# - Uses fixed VM root layout:
-#     /home/ez12kyso/testing/postgresql-measurements/results/<run_id>/util-generated/postgresql.conf
-#     /home/ez12kyso/testing/postgresql-measurements/results/<run_id>/util-generated/oltpbench.xml
-# - Writes results/logs back into:
-#     /home/ez12kyso/testing/postgresql-measurements/results/<run_id>/{results,logs}
 
 RUN_ID="${1:-}"
 if [[ -z "$RUN_ID" ]]; then
@@ -31,23 +22,22 @@ fi
 
 CONFIG_ID="${RUN_ID%%__*}"
 WORKLOAD_ID="${RUN_ID#*__}"
-WORKLOAD="${WORKLOAD_ID%%_*}"  # benchmark name (tpcc/ycsb/smallbank/voter)
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Fixed root layout on VM (intentionally hardcoded)
 # ──────────────────────────────────────────────────────────────────────────────
-ROOT="/home/ez12kyso/testing/postgresql-measurements"
+ROOT="/home/ez12kyso/testing/xz-measurements"
 RUN_DIR="$ROOT/results/$RUN_ID"
 UTIL_DIR="$RUN_DIR/util-generated"
 RESULTS_HOME="$RUN_DIR/results"
 LOGS_HOME="$RUN_DIR/logs"
 
-PG_CONF_SRC="$UTIL_DIR/postgresql.conf"
-WORKLOAD_XML_SRC="$UTIL_DIR/oltpbench.xml"
+RUN_SPEC_SRC="$UTIL_DIR/run-spec.json"
+WORKLOAD_SPEC_SRC="$UTIL_DIR/workload-spec.json"
+XZ_COMMAND_PREVIEW_SRC="$UTIL_DIR/xz-command.txt"
 
 mkdir -p "$RESULTS_HOME" "$LOGS_HOME"
 
-# Mirror stdout/stderr into per-run logs (Slurm stdout/stderr remains a fallback)
 exec > >(tee -a "$LOGS_HOME/stdout.log") \
      2> >(tee -a "$LOGS_HOME/stderr.log" >&2)
 
@@ -56,126 +46,99 @@ exec > >(tee -a "$LOGS_HOME/stdout.log") \
 # ──────────────────────────────────────────────────────────────────────────────
 HOME_DIR="$HOME"
 TESTRUN_DIR="${TESTRUN_DIR:-$HOME_DIR/testrun}"
-
-JAVA_SRC_DIR="$TESTRUN_DIR/jdk-11.0.30+7"
-PG_SRC_DIR="$HOME_DIR/tools/postgresql-15"
-
-JAR="oltpbench-1.0-jar-with-dependencies.jar"
-LOG4J="log4j.properties"
-PLUGIN_XML="config/plugin.xml"
+XZ_SRC_DIR="$HOME_DIR/tools/xz-5.8.3"
+XZ_BIN_SRC_PATH="$XZ_SRC_DIR/bin/xz"
+WORKLOADS_SRC_DIR="$ROOT/workloads"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENERGY_WRAPPER="exec_bash.py"
-
-JAR_SRC_PATH="$TESTRUN_DIR/$JAR"
-LOG4J_SRC_PATH="$TESTRUN_DIR/$LOG4J"
-PLUGIN_SRC_PATH="$TESTRUN_DIR/$PLUGIN_XML"
 ENERGY_WRAPPER_SRC_PATH="$TESTRUN_DIR/$ENERGY_WRAPPER"
+RESOLVE_INPUT_HELPER_SRC="$SCRIPT_DIR/resolve_input_src_path.py"
+EXTRACT_ARGS_HELPER_SRC="$SCRIPT_DIR/extract_xz_args.py"
+RUN_XZ_HELPER_SRC="$SCRIPT_DIR/run_xz_with_gnu_time.py"
+WRITE_MEASUREMENT_HELPER_SRC="$SCRIPT_DIR/write_measurement_json.py"
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Sanity checks
+# 0) Sanity checks and fixed inputs
 # ──────────────────────────────────────────────────────────────────────────────
 if [[ ! -d "$RUN_DIR" ]]; then
     echo "ERROR: Missing run directory: $RUN_DIR" >&2
     exit 2
 fi
-if [[ ! -f "$PG_CONF_SRC" ]]; then
-    echo "ERROR: Missing per-run PostgreSQL config: $PG_CONF_SRC" >&2
+if [[ ! -f "$RUN_SPEC_SRC" ]]; then
+    echo "ERROR: Missing per-run run-spec.json: $RUN_SPEC_SRC" >&2
     exit 2
 fi
-if [[ ! -f "$WORKLOAD_XML_SRC" ]]; then
-    echo "ERROR: Missing per-run workload XML: $WORKLOAD_XML_SRC" >&2
+if [[ ! -f "$WORKLOAD_SPEC_SRC" ]]; then
+    echo "ERROR: Missing per-run workload-spec.json: $WORKLOAD_SPEC_SRC" >&2
     exit 2
 fi
-
-if [[ ! -f "$JAR_SRC_PATH" ]]; then
-    echo "ERROR: Missing OLTPBench jar: $JAR_SRC_PATH" >&2
+if [[ ! -f "$XZ_COMMAND_PREVIEW_SRC" ]]; then
+    echo "ERROR: Missing per-run xz-command.txt: $XZ_COMMAND_PREVIEW_SRC" >&2
     exit 2
 fi
-if [[ ! -f "$LOG4J_SRC_PATH" ]]; then
-    echo "ERROR: Missing log4j.properties: $LOG4J_SRC_PATH" >&2
+if [[ ! -x "$XZ_BIN_SRC_PATH" ]]; then
+    echo "ERROR: Missing xz binary: $XZ_BIN_SRC_PATH" >&2
     exit 2
 fi
-if [[ ! -f "$PLUGIN_SRC_PATH" ]]; then
-    echo "ERROR: Missing plugin registry: $PLUGIN_SRC_PATH" >&2
+if [[ ! -d "$WORKLOADS_SRC_DIR" ]]; then
+    echo "ERROR: Missing workloads directory: $WORKLOADS_SRC_DIR" >&2
     exit 2
 fi
 if [[ ! -f "$ENERGY_WRAPPER_SRC_PATH" ]]; then
     echo "ERROR: Missing energy wrapper: $ENERGY_WRAPPER_SRC_PATH" >&2
     exit 2
 fi
-if [[ ! -d "$JAVA_SRC_DIR" ]]; then
-    echo "ERROR: Missing JDK directory: $JAVA_SRC_DIR" >&2
+for helper in \
+    "$RESOLVE_INPUT_HELPER_SRC" \
+    "$EXTRACT_ARGS_HELPER_SRC" \
+    "$RUN_XZ_HELPER_SRC" \
+    "$WRITE_MEASUREMENT_HELPER_SRC"; do
+    if [[ ! -f "$helper" ]]; then
+        echo "ERROR: Missing helper script: $helper" >&2
+        exit 2
+    fi
+done
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "ERROR: Required command not found in PATH: python3" >&2
     exit 2
 fi
-if [[ ! -d "$PG_SRC_DIR" ]]; then
-    echo "ERROR: Missing PostgreSQL directory: $PG_SRC_DIR" >&2
+if [[ ! -x /usr/bin/time ]]; then
+    echo "ERROR: GNU time expected at /usr/bin/time but was not found on this node" >&2
     exit 2
 fi
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Scratch setup (node-local, fast I/O)
+# 1) Scratch setup (node-local, fast I/O)
 # ──────────────────────────────────────────────────────────────────────────────
-SCRATCH=/tmp/$USER/pg_run_${SLURM_JOB_ID:-$$}_${RUN_ID}
-PGDATA=$SCRATCH/pgdata
-PGPORT=5432
-PGHOST=$PGDATA
-
-OLTPB_DIR=$SCRATCH/oltpbench_run
-OLTPB_CONFIG_DIR=$OLTPB_DIR/config
-OLTPB_RESULTS_DIR=$OLTPB_DIR/results
-TOOL_STAGING_DIR=$SCRATCH/tools
-JAVA_DST_DIR=$TOOL_STAGING_DIR/jdk-11.0.30+7
-PG_DST_DIR=$TOOL_STAGING_DIR/postgresql-15
-JAR_DST_PATH=$OLTPB_DIR/$JAR
-LOG4J_DST_PATH=$OLTPB_DIR/$LOG4J
-WORKLOAD_DST_PATH=$OLTPB_DIR/oltpbench.xml
-PLUGIN_DST_PATH=$OLTPB_CONFIG_DIR/plugin.xml
-ENERGY_WRAPPER_DST_PATH=$OLTPB_DIR/$ENERGY_WRAPPER
+SCRATCH="/tmp/$USER/xz_run_${SLURM_JOB_ID:-$$}_${RUN_ID}"
+TOOL_STAGING_DIR="$SCRATCH/tools"
+WORK_DIR="$SCRATCH/workdir"
+XZ_DST_DIR="$TOOL_STAGING_DIR/xz-5.8.3"
+XZ_BIN_DST_PATH="$XZ_DST_DIR/bin/xz"
+ENERGY_WRAPPER_DST_PATH="$WORK_DIR/$ENERGY_WRAPPER"
+RESOLVE_INPUT_HELPER_DST="$WORK_DIR/resolve_input_src_path.py"
+EXTRACT_ARGS_HELPER_DST="$WORK_DIR/extract_xz_args.py"
+RUN_XZ_HELPER_DST="$WORK_DIR/run_xz_with_gnu_time.py"
+WRITE_MEASUREMENT_HELPER_DST="$WORK_DIR/write_measurement_json.py"
+RUN_SPEC_DST_PATH="$WORK_DIR/run-spec.json"
+WORKLOAD_SPEC_DST_PATH="$WORK_DIR/workload-spec.json"
+MEASUREMENT_PATH="$RESULTS_HOME/measurement.json"
 
 # Energy metering
-ENERGY_TMP=/tmp/$USER/energy
+ENERGY_TMP="/tmp/$USER/energy"
 ENERGY_REPO_DIR="$TESTRUN_DIR/energy-metering-master"
 ENERGY_REPO_SCRATCH_DIR="$TOOL_STAGING_DIR/energy-metering-master"
 ENERGY_CONFIG="$HOME_DIR/configs/config.yaml"
 ENERGY_RESULTS_HOME="$RESULTS_HOME/energy"
 ENERGY_VENV_DIR="$SCRATCH/environments/energy_env"
 RESULTS_PERSISTED=0
-JAVA_RC=999
-PGSTOP_RC=999
-FINAL_RC=999
+RUN_RC=999
 
-mkdir -p "$SCRATCH/pgdata"
-mkdir -p "$OLTPB_CONFIG_DIR"
-mkdir -p "$OLTPB_RESULTS_DIR"
 mkdir -p "$TOOL_STAGING_DIR"
+mkdir -p "$WORK_DIR"
 mkdir -p "$SCRATCH/environments"
 rm -rf "$ENERGY_TMP"
 mkdir -p "$ENERGY_TMP"
-
-# ──────────────────────────────────────────────────────────────────────────────
-# Copy tools/assets to scratch
-# ──────────────────────────────────────────────────────────────────────────────
-cp -a "$JAVA_SRC_DIR" "$JAVA_DST_DIR"
-cp -a "$PG_SRC_DIR" "$PG_DST_DIR"
-cp -f "$JAR_SRC_PATH" "$JAR_DST_PATH"
-cp -f "$LOG4J_SRC_PATH" "$LOG4J_DST_PATH"
-cp -f "$WORKLOAD_XML_SRC" "$WORKLOAD_DST_PATH"
-cp -f "$PLUGIN_SRC_PATH" "$PLUGIN_DST_PATH"
-cp -f "$ENERGY_WRAPPER_SRC_PATH" "$ENERGY_WRAPPER_DST_PATH"
-
-export JAVA_HOME=$JAVA_DST_DIR
-export PATH=$JAVA_HOME/bin:$PG_DST_DIR/bin:$PATH
-
-for cmd in java initdb pg_ctl createdb psql; do
-    if ! command -v "$cmd" >/dev/null 2>&1; then
-        echo "ERROR: Required command not found in PATH: $cmd" >&2
-        exit 2
-    fi
-done
-
-if ! command -v python3 >/dev/null 2>&1; then
-    echo "ERROR: Required command not found in PATH: python3" >&2
-    exit 2
-fi
 
 if [[ ! -d "$ENERGY_REPO_DIR" ]]; then
     echo "ERROR: Missing energy-metering repo: $ENERGY_REPO_DIR" >&2
@@ -186,12 +149,31 @@ if [[ ! -f "$ENERGY_CONFIG" ]]; then
     exit 2
 fi
 
-# Copy energy-metering repo to scratch to avoid concurrent wheel builds from a shared source directory.
+# ──────────────────────────────────────────────────────────────────────────────
+# 2) Stage tools and per-run metadata into scratch
+# ──────────────────────────────────────────────────────────────────────────────
+# The xz binary, energy wrapper, and run metadata are copied into scratch so
+# that the actual benchmark run is isolated from concurrent jobs.
+#
+# Important:
+# - Workloads are expected to already exist as prepared `.tar` files under the
+#   shared workloads/ directory.
+# - The selected `.tar` file is NOT used in-place during the benchmark.
+# - It is copied into scratch before the measurement starts.
+
+cp -a "$XZ_SRC_DIR" "$XZ_DST_DIR"
+cp -f "$ENERGY_WRAPPER_SRC_PATH" "$ENERGY_WRAPPER_DST_PATH"
+cp -f "$RESOLVE_INPUT_HELPER_SRC" "$RESOLVE_INPUT_HELPER_DST"
+cp -f "$EXTRACT_ARGS_HELPER_SRC" "$EXTRACT_ARGS_HELPER_DST"
+cp -f "$RUN_XZ_HELPER_SRC" "$RUN_XZ_HELPER_DST"
+cp -f "$WRITE_MEASUREMENT_HELPER_SRC" "$WRITE_MEASUREMENT_HELPER_DST"
+cp -f "$RUN_SPEC_SRC" "$RUN_SPEC_DST_PATH"
+cp -f "$WORKLOAD_SPEC_SRC" "$WORKLOAD_SPEC_DST_PATH"
 rm -rf "$ENERGY_REPO_SCRATCH_DIR"
 cp -a "$ENERGY_REPO_DIR" "$ENERGY_REPO_SCRATCH_DIR"
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Setup energy venv (kept identical to the smoke-test runner)
+# 3) Setup energy venv (kept as close as possible to the PostgreSQL runner)
 # ──────────────────────────────────────────────────────────────────────────────
 python3 -m venv "$ENERGY_VENV_DIR"
 # shellcheck disable=SC1090
@@ -210,29 +192,17 @@ python3 -m pip install --no-cache-dir \
 
 python3 -c "import swsEnergyMetering.mqttEnergy; print('=== energy package import: OK ===')"
 
-echo "=== job start:  $(date) ==="
-echo "=== run_id:     $RUN_ID ==="
-echo "=== config_id:  $CONFIG_ID ==="
-echo "=== node:       $(hostname) ==="
-echo "=== scratch:    $SCRATCH ==="
-java -version 2>&1
-
-# Ensure PostgreSQL is stopped and relevant artifacts are saved even on early exit
+# ──────────────────────────────────────────────────────────────────────────────
+# Cleanup
+# ──────────────────────────────────────────────────────────────────────────────
+# Cleanup removes the whole scratch directory, which also deletes:
+# - the scratch-local input corpus copy
+# - the scratch-local compressed output file
+# - all staged tool copies
 cleanup() {
-    pg_ctl -D "$PGDATA" stop -m fast 2>/dev/null || true
-
     mkdir -p "$RESULTS_HOME" 2>/dev/null || true
     mkdir -p "$LOGS_HOME" 2>/dev/null || true
 
-    if [[ $RESULTS_PERSISTED -ne 1 ]]; then
-        if [[ -d "$OLTPB_RESULTS_DIR" ]]; then
-            mkdir -p "$RESULTS_HOME/results" 2>/dev/null || true
-            cp -r "$OLTPB_RESULTS_DIR/." "$RESULTS_HOME/results/" 2>/dev/null || true
-        fi
-        if [[ -f "$SCRATCH/pg.log" ]]; then
-            cp "$SCRATCH/pg.log" "$LOGS_HOME/pg.log" 2>/dev/null || true
-        fi
-    fi
     if [[ -d "$ENERGY_TMP" ]]; then
         mkdir -p "$ENERGY_RESULTS_HOME" 2>/dev/null || true
         cp -r "$ENERGY_TMP/." "$ENERGY_RESULTS_HOME/" 2>/dev/null || true
@@ -245,149 +215,111 @@ cleanup() {
 trap cleanup EXIT
 
 # ──────────────────────────────────────────────────────────────────────────────
-# 1) Init a fresh PostgreSQL instance in scratch
+# 4) Resolve the concrete workload file for this run
 # ──────────────────────────────────────────────────────────────────────────────
-initdb -D "$PGDATA" --no-locale --encoding=UTF8 --auth-local=peer --auth-host=md5
+echo "=== job start:  $(date) ==="
+echo "=== run_id:     $RUN_ID ==="
+echo "=== config_id:  $CONFIG_ID ==="
+echo "=== workload_id:$WORKLOAD_ID ==="
+echo "=== node:       $(hostname) ==="
+echo "=== scratch:    $SCRATCH ==="
+echo "=== xz binary:  $XZ_BIN_DST_PATH ==="
 
-# ──────────────────────────────────────────────────────────────────────────────
-# 2) Apply per-run settings + infrastructure settings
-# ──────────────────────────────────────────────────────────────────────────────
-cat >> "$PGDATA/postgresql.conf" << EOF
+export RUN_SPEC_PATH="$RUN_SPEC_DST_PATH"
+export WORKLOADS_SRC_DIR
+export WORK_DIR
+export XZ_BIN="$XZ_BIN_DST_PATH"
 
-# --- run_id=$RUN_ID ---
-EOF
+INPUT_SRC_PATH="$(python3 "$RESOLVE_INPUT_HELPER_DST" --run-spec "$RUN_SPEC_DST_PATH" --workloads-dir "$WORKLOADS_SRC_DIR")"
 
-# Append run-specific settings produced by orchestrator
-cat "$PG_CONF_SRC" >> "$PGDATA/postgresql.conf"
-
-# Append infrastructure settings used by the runner
-cat >> "$PGDATA/postgresql.conf" << EOF
-
-# --- Infrastructure (runner) ---
-port                 = $PGPORT
-listen_addresses     = 'localhost'
-unix_socket_directories = '$PGDATA'
-
-# Force password hashes compatible with older JDBC drivers
-password_encryption  = md5
-EOF
-
-# Allow localhost connections for OLTPBench.
-# Note: OLTPBench may connect as different DB users (e.g., "postgres"); therefore
-# we allow all users/databases but restrict access to local machine only.
-cat > "$PGDATA/pg_hba.conf" << EOF
-# TYPE  DATABASE  USER  ADDRESS         METHOD
-local   all       all                   trust
-host    all       all   127.0.0.1/32    trust
-host    all       all   ::1/128         trust
-EOF
-
-# ──────────────────────────────────────────────────────────────────────────────
-# 3) Start PostgreSQL
-# ──────────────────────────────────────────────────────────────────────────────
-pg_ctl -D "$PGDATA" -l "$SCRATCH/pg.log" start -w
-echo "=== PostgreSQL is ready ==="
-
-# ──────────────────────────────────────────────────────────────────────────────
-# 4) Create database and set password for JDBC access
-# ──────────────────────────────────────────────────────────────────────────────
-# Bootstrap via unix socket (peer auth), then set password for TCP/JDBC access.
-PGHOST="$PGDATA" createdb -p "$PGPORT" "$WORKLOAD"
-PGHOST="$PGDATA" psql -p "$PGPORT" -d postgres -v ON_ERROR_STOP=1 <<'SQL'
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres') THEN
-        CREATE ROLE postgres WITH LOGIN SUPERUSER;
-    END IF;
-END
-$$;
-
-ALTER USER ez12kyso PASSWORD 'tofuwarrior';
-ALTER USER postgres  PASSWORD 'tofuwarrior';
-SQL
-
-# ──────────────────────────────────────────────────────────────────────────────
-# 5) Run OLTPBench: create + load + execute
-# ──────────────────────────────────────────────────────────────────────────────
-echo "=== oltpbench start: $(date) ==="
-
-cd "$OLTPB_DIR"
-
-LOG4J_CONFIG="$LOG4J_DST_PATH"
-echo "=== log4j config:    $LOG4J_CONFIG ==="
-
-set +e
-python3 "$ENERGY_WRAPPER_DST_PATH" \
-    java \
-    -Dlog4j.configuration=$LOG4J_CONFIG \
-    -jar "$JAR_DST_PATH" \
-    -b "$WORKLOAD" \
-    -c "$WORKLOAD_DST_PATH" \
-    --create=true \
-    --load=true \
-    --execute=true \
-    -s 5 \
-    -o "$RUN_ID"
-JAVA_RC=$?
-set -e
-
-echo "=== oltpbench end:   $(date) ==="
-echo "=== oltpbench rc:    $JAVA_RC ==="
-
-# ──────────────────────────────────────────────────────────────────────────────
-# 6) Stop PostgreSQL (do not abort before copying artifacts)
-# ──────────────────────────────────────────────────────────────────────────────
-set +e
-pg_ctl -D "$PGDATA" stop
-PGSTOP_RC=$?
-set -e
-if [[ $PGSTOP_RC -ne 0 ]]; then
-    echo "WARNING: pg_ctl stop failed with rc=$PGSTOP_RC" >&2
+if [[ ! -f "$INPUT_SRC_PATH" ]]; then
+    echo "ERROR: Input workload file missing: $INPUT_SRC_PATH" >&2
+    exit 2
 fi
 
 # ──────────────────────────────────────────────────────────────────────────────
-# 7) Copy results + logs back to VM (persistent storage)
+# 5) Copy the selected `.tar` workload into scratch
 # ──────────────────────────────────────────────────────────────────────────────
-if [[ ! -d "$OLTPB_RESULTS_DIR" ]]; then
-    echo "ERROR: Missing OLTPBench results dir: $OLTPB_RESULTS_DIR" >&2
+# The benchmark uses only the scratch-local copy so that parallel jobs cannot
+# interfere with each other through shared input/output paths.
+INPUT_BASENAME="$(basename "$INPUT_SRC_PATH")"
+INPUT_WORK_PATH="$WORK_DIR/$INPUT_BASENAME"
+cp -f "$INPUT_SRC_PATH" "$INPUT_WORK_PATH"
+OUTPUT_WORK_PATH="$INPUT_WORK_PATH.xz"
+TIME_OUTPUT_PATH="$WORK_DIR/time_result.csv"
+
+INPUT_SIZE_BYTES="$(stat -c %s "$INPUT_WORK_PATH")"
+
+echo "=== input path:  $INPUT_WORK_PATH ==="
+echo "=== input bytes: $INPUT_SIZE_BYTES ==="
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 6) Resolve the concrete xz CLI arguments for this run
+# ──────────────────────────────────────────────────────────────────────────────
+XZ_ARGS_JSON="$(python3 "$EXTRACT_ARGS_HELPER_DST" --run-spec "$RUN_SPEC_DST_PATH")"
+
+export XZ_ARGS_JSON INPUT_WORK_PATH TIME_OUTPUT_PATH
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 7) Run the xz benchmark under GNU time and the energy wrapper
+# ──────────────────────────────────────────────────────────────────────────────
+# Contract for now:
+# - GNU time must exist at /usr/bin/time on the Slurm node
+# - xz runs on the scratch-local corpus copy
+# - the compressed output is also created in scratch
+set +e
+python3 "$ENERGY_WRAPPER_DST_PATH" python3 "$RUN_XZ_HELPER_DST" \
+    --time-bin /usr/bin/time \
+    --time-output "$TIME_OUTPUT_PATH" \
+    --xz-bin "$XZ_BIN_DST_PATH" \
+    --input-path "$INPUT_WORK_PATH" \
+    --xz-args-json "$XZ_ARGS_JSON"
+RUN_RC=$?
+set -e
+
+if [[ $RUN_RC -ne 0 ]]; then
+    echo "ERROR: xz command failed with rc=$RUN_RC" >&2
+    exit "$RUN_RC"
+fi
+
+if [[ ! -f "$OUTPUT_WORK_PATH" ]]; then
+    echo "ERROR: Expected compressed output missing: $OUTPUT_WORK_PATH" >&2
     exit 3
 fi
-mkdir -p "$RESULTS_HOME/results"
+if [[ ! -f "$TIME_OUTPUT_PATH" ]]; then
+    echo "ERROR: Expected GNU time output missing: $TIME_OUTPUT_PATH" >&2
+    exit 3
+fi
 
-if [[ $JAVA_RC -eq 0 ]]; then
-    # Successful runs only keep the compact OLTPBench artifacts needed for aggregation.
-    for artifact in "$OLTPB_RESULTS_DIR"/*; do
-        base_name="$(basename "$artifact")"
-        if [[ "$base_name" == *.csv ]]; then
-            continue
-        fi
-        cp -r "$artifact" "$RESULTS_HOME/results/"
-    done
-else
-    cp -r "$OLTPB_RESULTS_DIR/." "$RESULTS_HOME/results/"
-    if [[ ! -f "$SCRATCH/pg.log" ]]; then
-        echo "ERROR: Missing PostgreSQL log: $SCRATCH/pg.log" >&2
-        exit 3
-    fi
-    cp "$SCRATCH/pg.log" "$LOGS_HOME/pg.log"
-fi
-if [[ -d "$ENERGY_TMP" ]]; then
-    mkdir -p "$ENERGY_RESULTS_HOME"
-    cp -r "$ENERGY_TMP/." "$ENERGY_RESULTS_HOME/"
-fi
+# ──────────────────────────────────────────────────────────────────────────────
+# 8) Collect raw measurement values and write measurement.json
+# ──────────────────────────────────────────────────────────────────────────────
+OUTPUT_SIZE_BYTES="$(stat -c %s "$OUTPUT_WORK_PATH")"
+
+python3 "$WRITE_MEASUREMENT_HELPER_DST" \
+    --run-id "$RUN_ID" \
+    --config-id "$CONFIG_ID" \
+    --workload-id "$WORKLOAD_ID" \
+    --run-spec "$RUN_SPEC_DST_PATH" \
+    --workload-spec "$WORKLOAD_SPEC_DST_PATH" \
+    --time-csv "$TIME_OUTPUT_PATH" \
+    --output-work-path "$OUTPUT_WORK_PATH" \
+    --prepared-input-path "$INPUT_WORK_PATH" \
+    --input-size-bytes "$INPUT_SIZE_BYTES" \
+    --output-size-bytes "$OUTPUT_SIZE_BYTES" \
+    --measurement-path "$MEASUREMENT_PATH"
+
 RESULTS_PERSISTED=1
 
+# ──────────────────────────────────────────────────────────────────────────────
+# 9) Final reporting; cleanup happens automatically via trap
+# ──────────────────────────────────────────────────────────────────────────────
 echo "=== results saved to: $RESULTS_HOME ==="
-ls -lh "$RESULTS_HOME/results/" || true
+ls -lh "$RESULTS_HOME" || true
 if [[ -d "$ENERGY_RESULTS_HOME" ]]; then
     echo "=== energy results saved to: $ENERGY_RESULTS_HOME ==="
     ls -lah "$ENERGY_RESULTS_HOME" || true
 fi
 
 echo "=== job done: $(date) ==="
-
-FINAL_RC=$JAVA_RC
-if [[ $FINAL_RC -eq 0 && $PGSTOP_RC -ne 0 ]]; then
-    FINAL_RC=$PGSTOP_RC
-fi
-exit $FINAL_RC
+exit 0
