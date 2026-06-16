@@ -1,4 +1,4 @@
-"""Preprocessing for the PostgreSQL sampling generator.
+"""Preprocessing for the XZ sampling generator.
 
 Responsibilities:
 - Load/validate `sampling-config.json`.
@@ -22,6 +22,7 @@ from splc2py_util import load_feature_model_class
 
 REQUIRED_CONFIG_KEYS = {
     "feature_model_path",
+    "full_configs_csv_path",
     "output_csv_path",
     "output_meta_path",
     "docker_image",
@@ -48,6 +49,7 @@ class Preprocessor:
 
         config = SamplingConfig(
             feature_model_path=_resolve_artifact_path(raw_config["feature_model_path"]),
+            full_configs_csv_path=_resolve_artifact_path(raw_config["full_configs_csv_path"]),
             output_csv_path=_resolve_artifact_path(raw_config["output_csv_path"]),
             output_meta_path=_resolve_artifact_path(raw_config["output_meta_path"]),
             docker_image=_validate_non_empty_str(raw_config["docker_image"], "docker_image"),
@@ -76,6 +78,18 @@ class Preprocessor:
                 f"{config.feature_model_path}"
             )
 
+        if not config.full_configs_csv_path.exists():
+            raise FileNotFoundError(
+                "Full configuration CSV does not exist: "
+                f"{config.full_configs_csv_path}"
+            )
+
+        if config.full_configs_csv_path.suffix.lower() != ".csv":
+            raise ValueError(
+                "full_configs_csv_path must point to a CSV file: "
+                f"{config.full_configs_csv_path}"
+            )
+
         output_paths = (config.output_csv_path, config.output_meta_path)
         for output_path in output_paths:
             if output_path.is_dir():
@@ -91,6 +105,7 @@ class Preprocessor:
         print("Loaded sampling configuration:")
         print(f"  artifact_root: {ARTIFACT_ROOT}")
         print(f"  feature_model_path: {config.feature_model_path}")
+        print(f"  full_configs_csv_path: {config.full_configs_csv_path}")
         print(f"  output_csv_path: {config.output_csv_path}")
         print(f"  output_meta_path: {config.output_meta_path}")
         print(f"  docker_image: {config.docker_image}")

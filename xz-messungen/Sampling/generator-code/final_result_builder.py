@@ -171,10 +171,11 @@ class FinalResultBuilder:
         metadata: dict[str, object] = {
             "created_utc": _utc_now_iso(),
             "input_feature_model_path": _path_for_metadata(config.feature_model_path),
+            "input_full_configs_csv_path": _path_for_metadata(config.full_configs_csv_path),
             "output_csv_path": _path_for_metadata(csv_export_result.csv_path),
             "strategies": {
                 "random": {
-                    "type": "custom-random-full-configurations",
+                    "type": "seeded-row-sampling-from-full-xz-config-space",
                     "seed": config.random_seed,
                     "requested_num_configs": config.random_count,
                 },
@@ -187,8 +188,8 @@ class FinalResultBuilder:
             },
             "random_generation": {
                 "summary": (
-                    "Random branch is generated fully in generator code as complete "
-                    "binary+numeric configurations without SPLConqueror-based random sampling."
+                    "Random branch samples rows from the precomputed full XZ configuration "
+                    "CSV and injects the constant root feature during normalization."
                 ),
             },
             "counts": {

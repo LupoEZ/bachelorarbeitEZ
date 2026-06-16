@@ -1,4 +1,4 @@
-"""Path constants for the PostgreSQL sampling generator.
+"""Path constants for the XZ sampling generator.
 
 This module centralizes path resolution so the generator keeps working even if the
 orchestrator file is moved within the Sampling folder.
@@ -14,8 +14,8 @@ from pathlib import Path
 
 GENERATOR_CODE_DIR = Path(__file__).resolve().parent
 SAMPLING_DIR = GENERATOR_CODE_DIR.parent
-POSTGRESQL_MEASUREMENTS_DIR = SAMPLING_DIR.parent
-ARTIFACT_ROOT = POSTGRESQL_MEASUREMENTS_DIR.parent
+XZ_MEASUREMENTS_DIR = SAMPLING_DIR.parent
+ARTIFACT_ROOT = XZ_MEASUREMENTS_DIR.parent
 WORKSPACE_ROOT = ARTIFACT_ROOT.parent
 
 SPLC2PY_REPO_ROOT = WORKSPACE_ROOT / "SPLC2py-main"

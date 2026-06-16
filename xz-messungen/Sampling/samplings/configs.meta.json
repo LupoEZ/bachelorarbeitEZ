@@ -1,0 +1,87 @@
+{
+  "created_utc": "2026-06-16T10:09:53Z",
+  "input_feature_model_path": "xz-messungen/Sampling/FeatureModel.xml",
+  "input_full_configs_csv_path": "xz-messungen/Sampling/xz-configs-all.csv",
+  "output_csv_path": "xz-messungen/Sampling/samplings/configs.csv",
+  "strategies": {
+    "random": {
+      "type": "seeded-row-sampling-from-full-xz-config-space",
+      "seed": 183,
+      "requested_num_configs": 55
+    },
+    "distribution_aware": {
+      "type": "splconqueror-distribution-aware",
+      "hybrid": "distribution-aware",
+      "seed": 120,
+      "requested_num_configs": 55
+    }
+  },
+  "random_generation": {
+    "summary": "Random branch samples rows from the precomputed full XZ configuration CSV and injects the constant root feature during normalization."
+  },
+  "counts": {
+    "random_input_count": 55,
+    "distribution_aware_input_count": 55,
+    "union_count_before_dedup": 110,
+    "unique_count_after_dedup": 110,
+    "final_count_after_optional_limit": 110,
+    "csv_exported_row_count": 110,
+    "limit_applied": false
+  },
+  "option_columns": [
+    "root",
+    "checkCrc32",
+    "checkCrc64",
+    "checkSha256",
+    "checkNone",
+    "mfHc3",
+    "mfHc4",
+    "mfBt2",
+    "mfBt3",
+    "mfBt4",
+    "Lc4Lp0",
+    "Lc1Lp2",
+    "Lc1Lp3",
+    "Lc1Lp0",
+    "Lc1Lp1",
+    "Lc3Lp0",
+    "Lc3Lp1",
+    "Lc2Lp0",
+    "Lc2Lp1",
+    "Lc2Lp2",
+    "Lc0Lp4",
+    "Lc0Lp1",
+    "Lc0Lp0",
+    "Lc0Lp3",
+    "Lc0Lp2",
+    "memlimit4GiB",
+    "memlimit8GiB",
+    "nice50",
+    "nice150",
+    "depth50",
+    "depth100",
+    "dict64KiB",
+    "dict64MiB",
+    "threads1",
+    "threads2",
+    "block1MiB",
+    "block256MiB",
+    "pb0",
+    "pb4",
+    "deltaDist64",
+    "flushTimeout1500"
+  ],
+  "python_version": "3.10.20",
+  "platform": "Linux-6.17.0-35-generic-x86_64-with-glibc2.39",
+  "package_versions": {
+    "docker": "7.1.0",
+    "splc2py": "local-workspace-checkout"
+  },
+  "seeds_and_budgets": {
+    "random_seed": 183,
+    "distance_seed": 120,
+    "random_count": 55,
+    "distance_count": 55,
+    "limit_final_configs": null
+  }
+}

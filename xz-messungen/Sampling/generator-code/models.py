@@ -1,4 +1,4 @@
-"""Data models used by the PostgreSQL sampling generator."""
+"""Data models used by the XZ sampling generator."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pathlib import Path
 @dataclass(frozen=True)
 class SamplingConfig:
     feature_model_path: Path
+    full_configs_csv_path: Path
     output_csv_path: Path
     output_meta_path: Path
     docker_image: str
