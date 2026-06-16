@@ -1,0 +1,38 @@
+{
+    "crc32": [" ", " --check=crc32"],
+    "crc64": [" ", " --check=crc64"],
+    "sha256": [" ", " --check=sha256"],
+    "none": [" ", " --check=none"],
+    "hc3": ["", "mf=hc3"],
+    "hc4": ["", "mf=hc4"],
+    "bt2": ["", "mf=bt2"],
+    "bt3": ["", "mf=bt3"],
+    "bt4": ["", "mf=bt4"],
+    "Lc4Lp0": ["", "lc=4,lp=0"],
+    "Lc1Lp2": ["", "lc=1,lp=2"],
+    "Lc1Lp3": ["", "lc=1,lp=3"],
+    "Lc1Lp0": ["", "lc=1,lp=0"],
+    "Lc1Lp1": ["", "lc=1,lp=1"],
+    "Lc3Lp0": ["", "lc=3,lp=0"],
+    "Lc3Lp1": ["", "lc=3,lp=1"],
+    "Lc2Lp0": ["", "lc=2,lp=0"],
+    "Lc2Lp1": ["", "lc=2,lp=1"],
+    "Lc2Lp2": ["", "lc=2,lp=2"],
+    "Lc0Lp4": ["", "lc=0,lp=4"],
+    "Lc0Lp1": ["", "lc=0,lp=1"],
+    "Lc0Lp0": ["", "lc=0,lp=0"],
+    "Lc0Lp3": ["", "lc=0,lp=3"],
+    "Lc0Lp2": ["", "lc=0,lp=2"],
+    "MemoryLimit": [" --memlimit=4GiB ", " --memlimit=8GiB"],
+    
+    "Nice": ["nice=50", "nice=150"],
+    "Depth": ["depth=50", "depth=100"],
+    "Dist": [" ", " --delta=dist=64"],
+    "BlockSize": [" --block-size=1MiB", " --block-size=256MiB"],
+    
+    "Dict": ["dict=64KiB", "dict=64MiB"],
+    "Multithreading": [" --threads=1", " --threads=2"],
+    
+    "FlushTimeout": [" ", " --flush-timeout=1500"],
+    "PositionBits": ["pb=0","pb=4"]
+}

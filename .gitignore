@@ -12,9 +12,13 @@ venv/
 data/**
 results/**
 **/vm-results/**
+postgresql-messungen/job-liste/experimente/messungen/**
 
-# PostgreSQL measurement testrun: ignore only the heavyweight bundled dependencies
+# PostgreSQL measurement
 postgresql-messungen/testrun/apache-maven-*/
 postgresql-messungen/testrun/jdk-*/
 postgresql-messungen/testrun/OpenJDK*.tar.gz
 postgresql-messungen/testrun/*oltpbench*-jar-with-dependencies.jar
+
+# xz measurment
+xz-messungen/corpora/**

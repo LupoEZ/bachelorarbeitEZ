@@ -341,3 +341,123 @@ Als naechster Schritt sollte aus dieser Notiz eine erste konkrete Arbeitsdefinit
 - Festlegung von 1 bis 2 Leitern fuer `RQ2`
 - bevorzugt Start mit `Silesia` und einer Umfangsleiter
 - danach Skizze fuer `xz`-Workload-Konfiguration, Orchestrator-Eingaben und Runner-Kontrakt
+
+## Übersicht potenzieller Corpora für `xz`
+
+### Silesia
+**Typ:** Etablierter Kompressionsbenchmark mit realen Daten
+
+**Inhalt:**
+- Mischung verschiedener Dateitypen
+- Text
+- XML
+- Binärdateien
+- Executables
+- Bilder
+
+**Vorteile:**
+- In der Kompressionsforschung weit verbreitet
+- Bereits in früheren Arbeiten im Umfeld verwendet
+- Hohe Heterogenität der Daten
+
+**Mögliche Leiter für RQ2:**
+- Umfangsleiter (Teilmenge → kompletter Corpus)
+- Zusammensetzungsleiter (Anteil bestimmter Dateitypen variieren)
+
+---
+
+### Canterbury Corpus
+**Typ:** Etablierter Kompressionsbenchmark mit realen und künstlichen Daten
+
+**Inhalt:**
+- Textdokumente
+- Quellcode
+- Binärdateien
+- Künstliche Daten (z. B. `artificl`)
+- Mehrere Teilcorpora unterschiedlicher Größe und Struktur
+- Canterbury Corpus und Large Canterbury Corpus
+
+**Vorteile:**
+- Klassischer und weit verbreiteter Benchmark der Kompressionsforschung
+- Bereits in früheren Arbeiten im Umfeld verwendet
+- Enthält sowohl reale als auch künstliche Daten
+- Einfach öffentlich verfügbar und reproduzierbar
+- Natürliche Unterteilung in mehrere Teilcorpora
+
+**Mögliche Leiter für RQ2:**
+- Umfangsleiter (schrittweise mehr Dateien bzw. Teilcorpora hinzufügen)
+- Zusammensetzungsleiter (Anteil von Text-, Binär- und künstlichen Daten variieren)
+- Diversitätsleiter (homogene Teilcorpora → gemischter Gesamtcorpus)
+
+**Besonderheit:**
+- Im Gegensatz zu Silesia liegt der Fokus weniger auf der Variation innerhalb eines einzelnen Corpus.
+- Stattdessen können die verschiedenen Teilcorpora des Canterbury-Ökosystems (z. B. `artificl`, `misc`, `large` und weitere Canterbury-Dateien) genutzt werden, um kontrollierte Änderungen der Workload-Zusammensetzung zu erzeugen.
+
+---
+
+### enwik8
+**Typ:** Text-Corpus
+
+**Inhalt:**
+- Erste 100 MB eines Wikipedia-Dumps
+- Reiner Text
+
+**Vorteile:**
+- Sehr einfach reproduzierbar
+- Standardbenchmark in der Kompressionsforschung
+- Gut kontrollierbare Eingabegröße
+
+**Mögliche Leiter für RQ2:**
+- Größenleiter (1 MB → 5 MB → 10 MB → ... → 100 MB)
+
+---
+
+### fannie_mae_500k
+**Typ:** Strukturierter Tabellendatensatz
+
+**Inhalt:**
+- Kredit- und Hypothekendaten
+- Numerische und kategorische Attribute
+- Große Anzahl von Datensätzen
+
+**Vorteile:**
+- Deutlich andere Domäne als klassische Kompressions-Corpora
+- Ermöglicht sowohl Größen- als auch Strukturvariationen
+
+**Mögliche Leiter für RQ2:**
+- Größenleiter (Anzahl Datensätze erhöhen)
+- Strukturleiter (Regionen, Zeiträume oder Kredittypen schrittweise variieren)
+
+---
+
+### uiq2
+**Typ:** Künstlich generierte Zufallsdaten
+
+**Inhalt:**
+- Kontrolliert erzeugte Noise-Daten
+- Praktisch keine semantische Struktur
+
+**Vorteile:**
+- Vollständig kontrollierbare Eingabeeigenschaften
+- Einfach reproduzierbar
+
+**Mögliche Leiter für RQ2:**
+- Größenleiter (`uiq2-4`, `uiq2-8`, `uiq2-16`, `uiq2-32`, ...)
+- Entropieleiter (unterschiedliche Komprimierbarkeit bzw. Zufälligkeit)
+
+---
+
+### Vorläufige Einschätzung
+
+**Besonders interessant für RQ1 (unterschiedliche Workload-Typen):**
+- Silesia
+- enwik8
+- fannie_mae_500k
+- uiq2
+
+**Besonders interessant für RQ2 (graduelle Workload-Änderungen):**
+- Silesia (Zusammensetzungsleiter)
+- fannie_mae_500k (Strukturleiter)
+- uiq2 (Entropieleiter)
+- enwik8 (Größenleiter)
+
