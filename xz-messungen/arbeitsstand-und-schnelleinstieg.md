@@ -363,9 +363,24 @@ Wichtige methodische Beobachtung:
 - der getestete Slurm-Node dagegen hatte GNU-`time`
 
 Konsequenz:
-- für den späteren Runner sollte Zeitmessung robust implementiert werden
-- bevorzugt mit GNU-`time`, wenn auf dem Node vorhanden
-- aber ohne harte Annahme, dass die VM dieselbe Tool-Verfügbarkeit hat
+- der eigentliche `xz`-Runner darf sich auf GNU-`time` auf den Slurm-Nodes stützen
+- die VM muss dafür nicht dieselbe Tool-Verfügbarkeit haben, weil die Messung nicht auf der VM selbst läuft
+- falls `/usr/bin/time` auf einem Node fehlt, soll der Job bewusst fehlschlagen statt auf ein anderes Verhalten auszuweichen
+
+## 7.4 Erster End-to-End-Test erfolgreich
+Inzwischen wurde nicht nur die Binary isoliert geprüft, sondern der gesamte erste `xz`-Messpfad erfolgreich ausgeführt:
+
+- `orchestrator.py` materialisiert die Run-Artefakte unter `/home/ez12kyso/testing/xz-measurements`
+- `runner_script.sh` führt die Kompression auf einem Slurm-Node aus
+- das Ergebnis landet pro Run kompakt unter:
+  - `results/measurement.json`
+  - `results/energy/`
+  - `logs/`
+
+Beobachteter Arbeitsstand:
+- ein erster Test-Run mit `xz-configs-5.csv` und `silesia.tar` wurde erfolgreich durchgeführt
+- pro Konfiguration wurde genau ein Run gegen das vorbereitete Workload-Archiv ausgeführt
+- die Ergebnisstruktur entspricht damit bereits weitgehend dem geplanten Zielartefakt
 
 ---
 
@@ -388,9 +403,22 @@ Praktische Erkenntnis aus der Machbarkeitsprüfung:
 - auf der VM ist nur das Shell-Builtin `time` vorhanden
 - auf dem getesteten Slurm-Node ist GNU-`time` vorhanden
 
-Das bedeutet:
-- der spätere Runner sollte die Zeitmessung so implementieren, dass sie auf der Zielumgebung robust funktioniert
-- eine feste Annahme `/usr/bin/time existiert überall` ist zu vermeiden
+Aktueller Umsetzungsstand:
+- der `xz`-Runner nutzt auf dem Slurm-Node bewusst GNU-`time` unter `/usr/bin/time`
+- die Rohwerte werden als CSV-Zeile persistiert und zusätzlich in `measurement.json` geparst abgelegt
+- aktuell werden gespeichert:
+  - `wall_clock_seconds`
+  - `kernel_seconds`
+  - `user_seconds`
+  - `max_resident_set_size_kib`
+  - `avg_resident_set_size_kib`
+  - `avg_memory_use_kib`
+  - `raw_csv`
+
+Beobachtung aus den ersten Testläufen:
+- `wall_clock_seconds`, `kernel_seconds`, `user_seconds` und `max_resident_set_size_kib` sind plausibel befüllt
+- `avg_resident_set_size_kib` und `avg_memory_use_kib` waren in den bisherigen Runs `0`
+- das ist aktuell kein Parserfehler, sondern entspricht der tatsächlich geschriebenen GNU-`time`-Rohzeile
 
 ## 8.3 Größenmessung
 Für die Größe ist aktuell klar:
@@ -401,15 +429,24 @@ Für die Größe ist aktuell klar:
 Technisch wurde bereits geprüft:
 - `stat -c %s <datei>` funktioniert für Input und Output
 
+Aktueller Umsetzungsstand:
+- `input_size_bytes` wird auf der Scratch-Kopie des `.tar`-Workloads gemessen
+- `output_size_bytes` wird auf der erzeugten `.xz`-Datei gemessen
+- beides wird direkt in `measurement.json` persistiert
+- abgeleitete Größen wie `compression_ratio` bleiben weiterhin ein Thema der späteren Aggregation
+
 ## 8.4 Energiemessung
 Für Energie ist die aktuelle Leitentscheidung:
 - derselbe Wrapper-Ansatz wie bei den bestehenden PostgreSQL-Messungen soll genutzt werden
 
-Damit ist der aktuelle Stand:
-- `xz`-Binary und Binärpfad sind geklärt
-- Größenmessung ist technisch bestätigt
-- Zeitmessung ist grundsätzlich geklärt, muss aber im Runner robust umgesetzt werden
-- Energie wird voraussichtlich über den bestehenden Mess-Wrapper eingebunden
+Aktueller Umsetzungsstand:
+- der bestehende Energy-Wrapper ist im `xz`-Runner eingebunden
+- die Energieartefakte werden pro Run unter `results/energy/` persistiert
+- erste Testläufe haben gezeigt, dass Energieartefakte tatsächlich geschrieben werden
+
+Offene kleine Nacharbeit:
+- der wiederverwendete Wrapper schreibt im Log `java start` / `java end`
+- das ist nur eine falsche Beschriftung aus dem Energie-Messungs-Kontext, der fürs Erste nicht geändert wird (ROI sehr klein)
 
 ---
 
@@ -444,6 +481,24 @@ Für den schnellen Einstieg sind aktuell besonders wichtig:
 - `experimente/slurm_smoke_test_xz.sh`
   - kleines Slurm-Skript zur Prüfung von Binary-Nutzung, `time`-Verfügbarkeit und Mini-Kompression auf Cluster-Nodes
 
+- `experimente/orchestrator.py`
+  - materialisiert `xz`-Runs, Job-Array-Inputs und per-Run-Metadaten für die Slurm-Ausführung
+
+- `experimente/runner_script.sh`
+  - führt einen einzelnen `xz`-Run mit Scratch-Kopie, GNU-`time` und Energy-Wrapper aus
+
+- `experimente/resolve_input_src_path.py`
+  - löst den Pfad zum vorbereiteten `.tar`-Workload für einen Run auf
+
+- `experimente/extract_xz_args.py`
+  - extrahiert die konkreten `xz`-CLI-Argumente aus `run-spec.json`
+
+- `experimente/run_xz_with_gnu_time.py`
+  - führt den eigentlichen `xz`-Aufruf unter GNU-`time` aus
+
+- `experimente/write_measurement_json.py`
+  - schreibt die kompakte `measurement.json` aus Run-Metadaten und Rohmesswerten
+
 ---
 
 ## 10. Aktueller Gesamtstand in einem Satz
@@ -453,39 +508,37 @@ Aktuell ist `xz` als realistischer zweiter Systemkandidat vorbereitet durch:
 - ein Mühlbauer-nahes, an `splc2py` angepasstes `FeatureModel.xml`,
 - eine erfolgreiche Vollenumeration des daraus resultierenden Konfigurationsraums,
 - erste konkrete gesampelte `xz`-Konfigurationen,
-- und eine erfolgreich getestete `xz`-Binary auf VM und Slurm-Node.
+- eine erfolgreich getestete `xz`-Binary auf VM und Slurm-Node,
+- einen angepassten `orchestrator.py`,
+- einen angepassten `runner_script.sh`,
+- und erste erfolgreiche End-to-End-`xz`-Messungen mit `measurement.json` und `energy/`-Artefakten.
 
 ---
 
 ## 11. Next Steps / TODO-Plan
 
-Die frühe Machbarkeitsprüfung ist inzwischen deutlich weiter fortgeschritten:
+Die frühe Machbarkeitsprüfung ist inzwischen weitgehend erfolgreich abgeschlossen:
 - das Sampling ist vorhanden
 - die `xz`-Binary ist auf VM und Slurm-Node getestet
-- die Grundidee der Metrikmessung ist konkretisiert
+- die Metrikmessung ist umgesetzt
+- der End-to-End-Pfad über Orchestrator, Runner und Slurm wurde erfolgreich getestet
 
 Die aktuell nächsten Schritte sind daher:
 
-1. `orchestrator.py` für `xz` anpassen
-   - Der Orchestrator soll die gesampelten `xz`-Konfigurationen mit den ersten realen `xz`-Workloads kombinieren.
-   - Er soll pro Run die benötigten Artefakte unter `results/<run_id>/util-generated/` materialisieren.
+1. Weitere reale Workloads als vorbereitete `.tar`-Dateien auf die VM bringen
+   - Bisher ist der Pfad mit `silesia.tar` getestet
+   - Für `RQ1` werden weitere Corpora benötigt
 
-2. `runner_script.sh` für `xz` anpassen
-   - Das Runner-Skript soll die eigentliche `xz`-Messung ausführen.
-   - Es soll mindestens Zeit, Inputgröße, Outputgröße und Energie robust erfassen bzw. persistieren.
+2. Weitere Testläufe zur technischen Stabilisierung durchführen
+   - mit mehreren Konfigurationen und später mehreren Workloads
+   - Fokus auf robuste Slurm-Ausführung, konsistente Ergebnisartefakte und Plausibilitätschecks der Messwerte
 
-3. Workloads / File-Corpora auf die VM bringen
-   - Zunächst ohne spezielle `RQ2`-Anpassungen
-   - Erstes Ziel ist ein stabil nutzbarer Satz realer `xz`-Inputs für Smoke- und Debug-Runs.
+3. Workload-Auswahl für `RQ1` finalisieren
+   - entscheiden, welche Corpora in die eigentlichen Vergleichsmessungen eingehen
 
-4. Erste `xz`-Benchmark-Tests durchführen
-   - Mit realen Corpora
-   - Mit dem neuen Orchestrator/Runner-Pfad
-   - Fokus zunächst auf technische Stabilität und korrekte Ergebnisartefakte
+4. `RQ2`-Leitern konkretisieren und vorbereiten
+   - aus Basis-Corpora wie `Silesia` systematische Varianten ableiten
+   - diese ebenfalls als vorbereitete `.tar`-Workloads in den Messpfad überführen
 
-5. Danach erst weitere Experimentkonkretisierung
-   - Wenn der End-to-End-Pfad stabil läuft, können
-     - Workload-Auswahl
-     - `RQ2`-Leitern
-     - und spätere finale Messkampagnen
-     fundiert verfeinert werden.
+5. Erst danach finale Messkampagnen planen
+   - wenn Workloads und Leitern stabil feststehen, können die größeren `xz`-Messreihen fundiert aufgesetzt werden
