@@ -406,7 +406,7 @@ Die aktuelle `RQ2`-Arbeitsrichtung lautet:
 
 Aktueller Stand:
 
-- `Silesia` -> `Leave-One-Category-Out`
+- `Silesia` -> `Leave-One-File-Out` und `Leave-One-Category-Out`
 - `Canterbury` -> `Leave-One-Directory-Out`
 - `enwik8` -> Groessenleiter
 
@@ -429,10 +429,9 @@ Aktuelle Idee:
    - Welche Varianten sind zu aehnlich?
    - Welche Laeufe dauern unpraktisch lang?
    - Welche Leiter ist fuer `RQ2` wirklich informativ?
-5. Erst danach finale Entscheidung ueber:
-   - Anzahl Konfigurationen,
-   - endgueltige Anzahl `RQ1`-Workloads,
-   - endgueltige Anzahl `RQ2`-Leiterstufen.
+5. Wenn die Ergebnisse interessant fuer alle Leiter bleiben, die komplette Workload-Menge fuer die naechste Messphase beibehalten.
+6. Danach die naechste Konfigurationsstufe nicht sofort maximal waehlen, sondern zuerst einen Zwischenlauf mit `500` Konfigurationen messen.
+7. Auf Basis der realen Laufzeiten entscheiden, wie stark die Konfigurationsmenge anschliessend erweitert werden kann.
 
 Diese Explorationsphase ist wichtig, weil:
 
@@ -440,18 +439,22 @@ Diese Explorationsphase ist wichtig, weil:
 - nicht sicher ist, welche Leiter spaeter wirklich starke Effekte zeigen,
 - und das Budget eine fruehe Fehlentscheidung teuer machen wuerde.
 
+Der aktuelle Stand nach der ersten Exploration ist allerdings bereits relativ positiv:
+
+- die Ergebnisse wirken fuer alle `34` definierten Workloads interessant genug,
+- sodass aktuell kein unmittelbarer Grund gesehen wird, die Workload-Menge schon jetzt zu reduzieren,
+- und dadurch mehr Budget auf der Konfigurationsseite verfuegbar bleibt als in den frueheren groben Schaetzungen.
+
 ## 10. Konkrete naechste Schritte
 
 Aus dem aktuellen Ergebnis folgen fuer die praktische Umsetzung die naechsten Schritte:
 
-1. `Silesia`-Kategorien als feste technische Gruppierung fuer `Leave-One-Category-Out` final im Code/Artefakt festhalten.
-2. `Canterbury`-Unterordner als feste `Leave-One-Directory-Out`-Varianten materialisieren.
-3. Fuer `enwik8` eine einfache und reproduzierbare artikelbasierte oder ersatzweise praefixbasierte Groessenleiter definieren.
-4. Eine kleine maschinenlesbare Workload-Beschreibung fuer diese Varianten entwerfen.
-5. Die Varianten in den `xz`-Messpfad ueberfuehren.
-6. Eine explorative Testkampagne mit `10` Konfigurationen aufsetzen.
-7. Laufzeit, Stabilitaet und erste Ergebnisunterschiede auswerten.
-8. Danach die finale Budgetaufteilung zwischen `RQ1` und `RQ2` festlegen.
+1. Die aktuell definierten `34` Workloads als Ausgangsmenge fuer die naechste Messphase beibehalten.
+2. Die naechste Konfigurationsstufe auf etwa `500` Konfigurationen erweitern.
+3. Dafuer eine `extend-samples`-Funktionalitaet fuer das `xz`-Sampling implementieren, damit eine bestehende erste Konfigurationsmenge gezielt um weitere Konfigurationen ergaenzt werden kann.
+4. Den `500`-Konfigurations-Zwischenlauf messen und die realen Laufzeiten erneut auswerten.
+5. Erst danach entscheiden, ob eine groeßere Zielmenge in der Groessenordnung von etwa `4000` Konfigurationen tragfaehig ist.
+6. Die spaetere Zuordnung und inhaltliche Aggregation fuer `RQ1` und `RQ2` nachgelagert behandeln; fuer die Messdurchfuehrung selbst ist zunaechst die stabile Erzeugung und Messung aller definierten Workloads entscheidend.
 
 ## 11. Kurzfassung fuer Entwickler/Code-Agenten
 
@@ -459,9 +462,9 @@ Wenn ein Entwickler oder Code-Agent nur die operative Richtung verstehen soll, d
 
 - Nutze genau drei Basis-Corpora: `Silesia`, `Canterbury`, `enwik8`.
 - Erfinde keine komplizierten kuenstlichen Leitern fuer alle Corpora.
-- Fuer `Silesia` setze auf `Leave-One-Category-Out`.
+- Fuer `Silesia` setze auf `Leave-One-File-Out` und `Leave-One-Category-Out`.
 - Fuer `Canterbury` setze auf `Leave-One-Directory-Out`, basierend auf den realen lokalen Unterordnern.
 - Fuer `enwik8` setze auf eine Groessenleiter, moeglichst artikelbasiert statt rein bytebasiert.
-- Halte die Anzahl der Varianten klein und budgetfreundlich.
-- Plane zuerst eine kleine Explorationskampagne mit `10` Konfigurationen.
-- Nutze die Ergebnisse dieser Exploration, um erst danach die finale Messkampagne festzulegen.
+- Behalte aktuell alle `34` definierten Workloads bei.
+- Gehe auf der Konfigurationsseite schrittweise vor: zuerst `500` Konfigurationen, danach erst ueber eine groessere Erweiterung entscheiden.
+- Plane dafuer eine `extend-samples`-Funktionalitaet, mit der bestehende Konfigurationsmengen erweitert werden koennen.

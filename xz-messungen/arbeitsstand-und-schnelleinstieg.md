@@ -484,6 +484,10 @@ Für den schnellen Einstieg sind aktuell besonders wichtig:
 - `experimente/orchestrator.py`
   - materialisiert `xz`-Runs, Job-Array-Inputs und per-Run-Metadaten für die Slurm-Ausführung
 
+- `experimente/corpora_definition.py`
+  - erzeugt aus den lokalen Basis-Corpora die konkreten Workload-Varianten für `RQ1`/`RQ2`
+  - materialisiert sowohl inspizierbare Varianten unter `corpora/corpora-variations/expanded/` als auch die fertigen `.tar`-Workloads unter `corpora/corpora-variations/workloads/`
+
 - `experimente/runner_script.sh`
   - führt einen einzelnen `xz`-Run mit Scratch-Kopie, GNU-`time` und Energy-Wrapper aus
 
@@ -499,6 +503,26 @@ Für den schnellen Einstieg sind aktuell besonders wichtig:
 - `experimente/write_measurement_json.py`
   - schreibt die kompakte `measurement.json` aus Run-Metadaten und Rohmesswerten
 
+- `experimente/aggregate_benchmark_data.py`
+  - aggregiert die per-Run-`measurement.json`- und Energieartefakte in eine gemeinsame CSV
+  - schreibt die Ergebnisse aktuell unter `experimente/aggregationen/`
+
+- `corpora/corpora-arbeitsrichtung.md`
+  - konsolidierte Zielnotiz zur aktuellen Arbeitsrichtung für `Silesia`, `Canterbury` und `enwik8`
+  - hält die aktuell priorisierten Leiter und den Budgetrahmen in einer Datei fest
+
+- `corpora/corpora-dokumentation.md`
+  - detaillierte Dokumentation der drei betrachteten Basis-Corpora
+
+- `corpora/corpora-leiter-analyse.md`
+  - methodische Analyse, aus der die aktuell vereinfachten Leiterannahmen abgeleitet wurden
+
+- `corpora/corpora-und-budget-plan.md`
+  - Planungsnotiz zu Budget, Corpus-Auswahl und explorativer Vorgehensweise
+
+- `corpora/corpora-variations/manifest.json`
+  - Manifest der aktuell lokal generierten Workload-Varianten und `.tar`-Artefakte
+
 ---
 
 ## 10. Aktueller Gesamtstand in einem Satz
@@ -511,7 +535,10 @@ Aktuell ist `xz` als realistischer zweiter Systemkandidat vorbereitet durch:
 - eine erfolgreich getestete `xz`-Binary auf VM und Slurm-Node,
 - einen angepassten `orchestrator.py`,
 - einen angepassten `runner_script.sh`,
-- und erste erfolgreiche End-to-End-`xz`-Messungen mit `measurement.json` und `energy/`-Artefakten.
+- lokal generierte Workload-Varianten für `Silesia`, `Canterbury` und `enwik8` inklusive fertiger `.tar`-Artefakte,
+- eine konsolidierte Arbeitsrichtung für die aktuell bevorzugten Leiter,
+- erste explorative Messungen über `34` Workloads und `10` Konfigurationen (`340` Runs insgesamt),
+- und eine funktionierende Aggregation der `measurement.json`- und Energieartefakte in eine gemeinsame CSV.
 
 ---
 
@@ -522,23 +549,28 @@ Die frühe Machbarkeitsprüfung ist inzwischen weitgehend erfolgreich abgeschlos
 - die `xz`-Binary ist auf VM und Slurm-Node getestet
 - die Metrikmessung ist umgesetzt
 - der End-to-End-Pfad über Orchestrator, Runner und Slurm wurde erfolgreich getestet
+- die aktuell priorisierten Workload-Varianten werden lokal generiert
+- eine erste explorative Messkampagne mit `34` Workloads × `10` Konfigurationen wurde ausgeführt
+- die Ergebnisse lassen sich per Aggregationsskript in eine gemeinsame CSV überführen
+- die final vorgesehenen Workload-Varianten liegen bereits auf der VM vor
 
 Die aktuell nächsten Schritte sind daher:
 
-1. Weitere reale Workloads als vorbereitete `.tar`-Dateien auf die VM bringen
-   - Bisher ist der Pfad mit `silesia.tar` getestet
-   - Für `RQ1` werden weitere Corpora benötigt
+1. Das Konfigurationsbudget für die nächste Messphase konkretisieren
+   - erste grobe Zielgröße: etwa `4500` Konfigurationen
+   - diese Zielgröße ergibt sich daraus, dass `34` Workloads gegenüber den ursprünglich grob angenommenen `~90` Workloads deutlich mehr Budget auf der Konfigurationsseite freilassen
+   - perspektivisch kann daher statt nur `~1 %` des Konfigurationsraums eher eine Größenordnung von `~3 %` realistisch werden
 
-2. Weitere Testläufe zur technischen Stabilisierung durchführen
-   - mit mehreren Konfigurationen und später mehreren Workloads
-   - Fokus auf robuste Slurm-Ausführung, konsistente Ergebnisartefakte und Plausibilitätschecks der Messwerte
+2. Vor der großen Messkampagne einen Zwischenstopp mit `500` Konfigurationen durchführen
+   - zuerst `500` Konfigurationen messen
+   - auf Basis der tatsächlichen Laufzeiten und des realen Ressourcenverbrauchs prüfen, wie groß die nächste Erweiterung sinnvoll sein kann
 
-3. Workload-Auswahl für `RQ1` finalisieren
-   - entscheiden, welche Corpora in die eigentlichen Vergleichsmessungen eingehen
+3. Eine `extend-samples`-Funktionalität für das `xz`-Sampling implementieren
+   - benötigt wird ein Skript oder Workflow, der eine bestehende erste Konfigurationsmenge um weitere Konfigurationen erweitern kann
+   - damit kann zunächst mit `500` Konfigurationen gestartet und danach schrittweise auf eine größere Menge erweitert werden
 
-4. `RQ2`-Leitern konkretisieren und vorbereiten
-   - aus Basis-Corpora wie `Silesia` systematische Varianten ableiten
-   - diese ebenfalls als vorbereitete `.tar`-Workloads in den Messpfad überführen
+4. Erst danach die finale Größe der eigentlichen größeren Messkampagne festlegen
+   - also nach dem `500`-Konfigurations-Zwischenlauf entscheiden, ob und wie stark über diese erste Menge hinaus erweitert wird
 
-5. Erst danach finale Messkampagnen planen
-   - wenn Workloads und Leitern stabil feststehen, können die größeren `xz`-Messreihen fundiert aufgesetzt werden
+5. `RQ1`-spezifische Auswahl und spätere inhaltliche Aggregation nachgelagert behandeln
+   - die genaue Zuordnung, welche Varianten später in `RQ1` und `RQ2` wie interpretiert oder aggregiert werden, ist für die Messdurchführung selbst zunächst nicht kritisch

@@ -280,21 +280,23 @@ Auf Basis des aktuellen Stands erscheint folgende Richtung plausibel:
    - `Canterbury`
    - `enwik8`
 
-2. Pro Corpus zunächst einige plausible Leitern entwerfen
-   - z. B. Größenleiter
-   - z. B. Struktur- oder Zusammensetzungsleiter
+2. Die aktuell priorisierten Leiter konkret in messbare Workload-Varianten überführen
+   - `Silesia`: `Leave-One-File-Out` und `Leave-One-Category-Out`
+   - `Canterbury`: `Leave-One-Directory-Out`
+   - `enwik8`: Größenleiter
 
-3. Leiterstufen explizit und reproduzierbar definieren
-   - perspektivisch über eine eigene kleine Workload-Konfiguration analog zur bisherigen PostgreSQL-Idee
-
-4. Alle Leiterstufen erst einmal nur mit `10` Konfigurationen ausprobieren
+3. Diese Workloads zunächst nur mit `10` Konfigurationen ausprobieren
    - als technische und methodische Exploration
 
-5. Erst danach die finale Aufteilung des Budgets entscheiden
-   - Anzahl Konfigurationen
-   - Anzahl tatsächlicher `RQ1`-Workloads
-   - Anzahl ausgewählter `RQ2`-Leitern
-   - Anzahl Stufen pro Leiter
+4. Falls die Ergebnisse für alle Varianten interessant wirken, die gesamte Workload-Menge zunächst beibehalten
+   - im aktuellen Stand spricht vieles dafür, alle `34` definierten Workloads weiter zu betrachten
+
+5. Die freiwerdende Budgetreserve auf der Konfigurationsseite nutzen
+   - statt nur grob `~1 %` des Konfigurationsraums anzuvisieren, erscheint perspektivisch eher eine Größenordnung von etwa `~4000` Konfigurationen plausibel
+
+6. Vor der finalen Entscheidung jedoch einen Zwischenstopp mit `500` Konfigurationen einplanen
+   - erst diese erste Erweiterungsstufe messen
+   - danach anhand realer Laufzeiten und Ressourcenverbräuche entscheiden, wie weit weiter skaliert werden soll
 
 ---
 
@@ -304,9 +306,8 @@ Bewusst offen bleiben aktuell:
 
 - ob wirklich nur diese drei Basis-Corpora verwendet werden,
 - wie viele Varianten pro Corpus für `RQ1` am Ende sinnvoll sind,
-- welche Leiter pro Corpus tatsächlich informativ genug sind,
-- wie fein oder grob die Leiterstufen werden sollen,
-- wie viele Konfigurationen nach der Explorationsphase tatsächlich gemessen werden,
+- ob wirklich alle `34` aktuell definierten Workloads auch in der größeren Messphase unverändert beibehalten werden,
+- wie viele Konfigurationen nach dem `500`-Konfigurations-Zwischenlauf tatsächlich sinnvoll sind,
 - und ob die grobe Obergrenze von `130k` Messungen später noch weiter abgesenkt werden sollte (oder vielleicht erhöht werden kann).
 
 ---
@@ -315,9 +316,9 @@ Bewusst offen bleiben aktuell:
 
 Aus dieser Notiz ergeben sich aktuell die folgenden praktischen Folgeschritte:
 
-1. `Canterbury` und `enwik8` als vorbereitete `.tar`-Workloads in den `xz`-Messpfad überführen
-2. Erste Leiterideen pro Basis-Corpus konkret aufschreiben
-3. Eine kleine Konfigurationsbeschreibung für Leiterstufen entwerfen
-4. Explorative Testkampagne mit `10` Konfigurationen aufsetzen
-5. Laufzeiten und Ergebnisunterschiede aus diesen Tests auswerten
-6. Darauf aufbauend die finale Budget- und Workloadaufteilung festlegen
+1. Die bereits definierten `34` Workloads als aktuelle Arbeitsmenge beibehalten
+2. Das Sampling um eine erste größere Stufe auf `500` Konfigurationen erweitern
+3. Dafür eine `extend-samples`-Funktionalität für das `xz`-Sampling bereitstellen
+4. Den `500`-Konfigurations-Zwischenlauf messen und die realen Laufzeiten auswerten
+5. Danach entscheiden, ob eine Zielgröße in der Größenordnung von etwa `4000` Konfigurationen tragfähig ist
+6. Erst im Anschluss die spätere inhaltliche Aufteilung zwischen `RQ1` und `RQ2` endgültig festziehen
