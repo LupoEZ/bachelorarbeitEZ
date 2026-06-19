@@ -1,5 +1,5 @@
 {
-  "created_utc": "2026-06-16T10:09:53Z",
+  "created_utc": "2026-06-19T12:45:49Z",
   "input_feature_model_path": "xz-messungen/Sampling/FeatureModel.xml",
   "input_full_configs_csv_path": "xz-messungen/Sampling/xz-configs-all.csv",
   "output_csv_path": "xz-messungen/Sampling/samplings/configs.csv",
@@ -7,25 +7,25 @@
     "random": {
       "type": "seeded-row-sampling-from-full-xz-config-space",
       "seed": 183,
-      "requested_num_configs": 55
+      "requested_num_configs": 250
     },
     "distribution_aware": {
       "type": "splconqueror-distribution-aware",
       "hybrid": "distribution-aware",
       "seed": 120,
-      "requested_num_configs": 55
+      "requested_num_configs": 250
     }
   },
   "random_generation": {
     "summary": "Random branch samples rows from the precomputed full XZ configuration CSV and injects the constant root feature during normalization."
   },
   "counts": {
-    "random_input_count": 55,
-    "distribution_aware_input_count": 55,
-    "union_count_before_dedup": 110,
-    "unique_count_after_dedup": 110,
-    "final_count_after_optional_limit": 110,
-    "csv_exported_row_count": 110,
+    "random_input_count": 250,
+    "distribution_aware_input_count": 250,
+    "union_count_before_dedup": 500,
+    "unique_count_after_dedup": 500,
+    "final_count_after_optional_limit": 500,
+    "csv_exported_row_count": 500,
     "limit_applied": false
   },
   "option_columns": [
@@ -80,8 +80,8 @@
   "seeds_and_budgets": {
     "random_seed": 183,
     "distance_seed": 120,
-    "random_count": 55,
-    "distance_count": 55,
+    "random_count": 250,
+    "distance_count": 250,
     "limit_final_configs": null
   }
 }

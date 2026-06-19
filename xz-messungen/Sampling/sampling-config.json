@@ -4,9 +4,9 @@
   "output_csv_path": "xz-messungen/Sampling/samplings/configs.csv",
   "output_meta_path": "xz-messungen/Sampling/samplings/configs.meta.json",
   "docker_image": "sjahns/splc",
-  "random_count": 55,
+  "random_count": 250,
   "random_seed": 183,
-  "distance_count": 55,
+  "distance_count": 250,
   "distance_seed": 120,
   "limit_final_configs": null
 }
