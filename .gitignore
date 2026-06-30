@@ -24,3 +24,5 @@ postgresql-messungen/testrun/*oltpbench*-jar-with-dependencies.jar
 xz-messungen/corpora/**
 xz-messungen/tools/**
 xz-messungen/experimente/messungen/**
+
+docs/**
