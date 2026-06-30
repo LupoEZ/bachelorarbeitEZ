@@ -18,7 +18,7 @@ Die aktuelle Analyse ist eine **Post-Run-Analyse pro Run-Ordner**.
 Sie nimmt die bereits erzeugte Datei `predictions_test.csv` und leitet daraus
 weitere Metriken auf **Sample-Ebene** ab. Danach werden diese Metriken
 **pro Workload aggregiert** und als CSV-Dateien gespeichert. Zusätzlich werden
-diagnostische Boxplots erzeugt.
+diagnostische Violin-Plots erzeugt.
 
 Die Analyse macht aktuell:
 
@@ -31,7 +31,7 @@ Sie macht aktuell:
 
 - Ableitung zusätzlicher Fehler-/Coverage-Spalten
 - Aggregation pro Workload
-- Boxplots pro Workload
+- Violin-Plots pro Workload
 - Zusammenfassung der erzeugten Artefakte
 
 ## 1. Wo startet die Analyse?
@@ -42,10 +42,13 @@ Im Notebook `orchestration.ipynb` in Schritt 5:
 from analysis import AnalysisSpec, analyze_run_dir
 
 analysis_spec = AnalysisSpec(
-    value_cols=["interval_width", "abs_error", "ape", "covered"],
+    value_cols=["Inter", "MAPE", "covered"],
     workload_col="workload_id",
-    boxplot_chunk_size=20,
+    plot_chunk_size=20,
 )
+
+run_manifest_df = pd.read_csv(run_manifest_csv)
+run_dirs = [Path(p) for p in run_manifest_df["run_dir"].tolist()]
 
 analysis_summaries: list[dict[str, Any]] = []
 for run_dir in run_dirs:
@@ -103,29 +106,30 @@ Wenn sie nicht existiert, bricht die Analyse für diesen Run mit einem Fehler ab
 
 ### 3.2 Ableitung zusätzlicher Metriken
 
-Danach ergänzt `analysis.py` drei zusätzliche Spalten, sofern die nötigen
+Danach ergänzt `analysis.py` zusätzliche Spalten, sofern die nötigen
 Prediction-Spalten vorhanden sind:
 
-- `abs_error = |y_true - y_pred|`
-- `ape = |y_true - y_pred| / max(|y_true|, eps)`
+- `MAPE`: basiert workload-weise auf `mean_absolute_percentage_error(y_true, y_pred)`
+- sample-level wird dafür der prozentuale Fehler `|y_true - y_pred| / max(|y_true|, eps)` genutzt
+- `Inter = |pi_upper - pi_lower| / max(|y_pred|, eps)`
 - `covered = 1`, wenn `y_true` im Prediction Interval liegt, sonst `0`
 
 Damit arbeitet die Analyse nicht nur mit der bereits vorhandenen
-`interval_width`, sondern auch mit Fehler- und Coverage-Sicht auf Sample-Ebene.
+`interval_width`, sondern auch mit einer **mittleren prozentualen Intervallbreite**
+(`Inter`) sowie Fehler- und Coverage-Sicht auf Sample-Ebene.
 
 ### 3.3 Auswahl der zu analysierenden Metriken
 
-Aktuell übergibt das Notebook diese vier Metriken:
+Aktuell übergibt das Notebook diese drei Metriken:
 
-- `interval_width`
-- `abs_error`
-- `ape`
+- `Inter`
+- `MAPE`
 - `covered`
 
 Das heißt:
 
-- Unsicherheit wird über `interval_width` betrachtet
-- Punktvorhersagefehler werden über `abs_error` und `ape` betrachtet
+- Unsicherheit wird über `Inter` als **mittlere prozentuale Intervallbreite** betrachtet
+- Punktvorhersagefehler werden über `MAPE` betrachtet
 - Intervalltreffer werden über `covered` betrachtet
 
 ### 3.4 Aggregation pro Workload
@@ -144,16 +148,16 @@ Das Ergebnis ist immer eine CSV-Datei unter:
 
 - `analysis/workload_aggregate_<metric>.csv`
 
-### 3.5 Erzeugung von Boxplots
+### 3.5 Erzeugung von Violin-Plots
 
-Für alle Metriken außer `covered` werden zusätzlich Boxplots geschrieben.
+Für alle Metriken außer `covered` werden zusätzlich Violin-Plots geschrieben.
 
 Warum nicht für `covered`?
 
 - `covered` ist eine binäre 0/1-Spalte
-- dafür ist die Aggregation meist informativer als ein Boxplot
+- dafür ist die Aggregation meist informativer als ein Violin-Plot
 
-Wenn es viele Workloads gibt, teilt `analysis.py` die Boxplots in mehrere
+Wenn es viele Workloads gibt, teilt `analysis.py` die Violin-Plots in mehrere
 Dateien auf.
 
 Das ist besonders bei `lingeling` wichtig, weil dort sehr viele Workloads
@@ -176,17 +180,15 @@ Diese Datei listet auf:
 
 Pro Run entstehen aktuell:
 
-- `analysis/workload_aggregate_interval_width.csv`
-- `analysis/workload_aggregate_abs_error.csv`
-- `analysis/workload_aggregate_ape.csv`
+- `analysis/workload_aggregate_Inter.csv`
+- `analysis/workload_aggregate_MAPE.csv`
 - `analysis/workload_aggregate_covered.csv`
 - `analysis/analysis_summary.json`
 
 Zusätzlich in `figures/`:
 
-- `interval_width_boxplot*.png`
-- `abs_error_boxplot*.png`
-- `ape_boxplot*.png`
+- `Inter_violinplot*.png`
+- `MAPE_violinplot*.png`
 
 ## 5. Was ist das Ergebnisformat der Analyse?
 
@@ -202,13 +204,13 @@ Eine Zeile in so einer CSV bedeutet:
 > "Für diesen Workload sieht die Verteilung dieser Metrik über alle Test-Samples
 > des Runs so aus."
 
-Beispiel für `interval_width`:
+Beispiel für `Inter`:
 
 ```text
 workload_id,count,mean,median,std,min,max
-beethoven.wav,840,9.90794455494865,9.913099006467132,0.018591107432059467,9.82350872601609,9.945492732465569
-dual-channel.wav,840,2.7118976862914823,2.711880799755476,0.006086442302835016,2.692726178239499,2.733552021784976
-helix.wav,840,5.077431147355174,5.077464108842699,0.00746652870722818,5.04958425120102,5.0983902242960255
+beethoven.wav,<count>,<mean>,<median>,<std>,<min>,<max>
+dual-channel.wav,<count>,<mean>,<median>,<std>,<min>,<max>
+helix.wav,<count>,<mean>,<median>,<std>,<min>,<max>
 ```
 
 Beispiel für `covered`:
@@ -247,19 +249,18 @@ Nach aktuellem Stand gibt es Analyse-Ergebnisse für diese Run-Kombinationen:
 Die zugehörige `analysis_summary.json` zeigt:
 
 - analysierte Metriken:
-  - `interval_width`
-  - `abs_error`
-  - `ape`
+  - `Inter`
+  - `MAPE`
   - `covered`
 - 6 Workloads
 - je eine CSV pro Metrik
-- je ein Boxplot für `interval_width`, `abs_error` und `ape`
+- je ein Violin-Plot für `Inter` und `MAPE`
 
-Für `interval_width` ergeben sich z. B.:
+Für `Inter` ergeben sich z. B.:
 
-- `beethoven.wav`: mittlere Intervallbreite ca. `9.91`
-- `dual-channel.wav`: mittlere Intervallbreite ca. `2.71`
-- `sweep.wav`: mittlere Intervallbreite ca. `0.30`
+- `beethoven.wav`: mittlere relative Intervallbreite grob bei `1.58`
+- `dual-channel.wav`: mittlere relative Intervallbreite grob bei `0.67`
+- `sweep.wav`: mittlere relative Intervallbreite deutlich kleiner
 
 Das zeigt bereits: Die Unsicherheit variiert deutlich zwischen den Workloads.
 
@@ -273,43 +274,43 @@ Das liegt grob im erwarteten Bereich für `alpha = 0.1`.
 
 ### 6.2 Beispiel: `jump3r / random_forest / cv_plus / time`
 
-Ein Ausschnitt aus `workload_aggregate_interval_width.csv`:
+Ein Ausschnitt aus `workload_aggregate_Inter.csv`:
 
 ```text
 workload_id,count,mean,median,std,min,max
-beethoven.wav,840,8.447857458336053,8.343438357513929,0.2723991872513141,8.252019698218508,10.161341672077905
-dual-channel.wav,840,2.3292170736903803,2.301191159322704,0.07419268382166376,2.277159047619034,2.831783177155081
-helix.wav,840,4.410552117405252,4.3486512879726025,0.16085550464372383,4.291091642298637,5.983684546334086
+beethoven.wav,<count>,<mean>,<median>,<std>,<min>,<max>
+dual-channel.wav,<count>,<mean>,<median>,<std>,<min>,<max>
+helix.wav,<count>,<mean>,<median>,<std>,<min>,<max>
 ```
 
 Im Vergleich zum linearen Modell sieht man hier bereits:
 
 - ähnliche Workload-Struktur
-- aber teilweise andere mittlere Intervallbreiten
+- aber teilweise andere mittlere relative Intervallbreiten
 
 ### 6.3 Beispiel: `lingeling / random_forest / cv_plus / cps`
 
 Für diesen Run ist die Analyse deutlich größer:
 
 - viele Workloads
-- deshalb Boxplots in viele Dateien aufgeteilt
+- deshalb Violin-Plots in viele Dateien aufgeteilt
 
-`analysis_summary.json` listet hier z. B. 14 Boxplot-Dateien pro Metrik auf.
+`analysis_summary.json` listet hier z. B. viele Violin-Plot-Dateien pro Metrik auf.
 
-Ein Ausschnitt aus `workload_aggregate_interval_width.csv`:
+Ein Ausschnitt aus `workload_aggregate_Inter.csv`:
 
 ```text
 workload_id,count,mean,median,std,min,max
-g2-Sz512_15128_1.smt2-cvc4,20,1231.220375000005,1232.3905000000132,37.081079679636275,1146.4109999999964,1315.6170000000093
-g2-T65.2.0,11,6.504727272727276,6.326499999999989,0.6002046469178871,5.97899999999999,7.703500000000008
-g2-UCG-15-10p1,20,514.4997250000011,517.974500000001,12.689617116569439,465.942,523.4100000000003
+g2-Sz512_15128_1.smt2-cvc4,<count>,<mean>,<median>,<std>,<min>,<max>
+g2-T65.2.0,<count>,<mean>,<median>,<std>,<min>,<max>
+g2-UCG-15-10p1,<count>,<mean>,<median>,<std>,<min>,<max>
 ```
 
 Das zeigt:
 
-- die Unsicherheitsniveaus unterscheiden sich zwischen `lingeling`-Workloads
-  extrem stark
-- manche Workloads haben sehr große, manche sehr kleine Intervallbreiten
+- die relativen Unsicherheitsniveaus unterscheiden sich zwischen `lingeling`-Workloads
+  weiterhin stark
+- manche Workloads haben deutlich größere, manche deutlich kleinere relative Intervalle
 - `count` ist nicht immer gleich, weil nur gültige Test-Samples eingehen
 
 Ein Ausschnitt aus `workload_aggregate_covered.csv` für einen anderen
@@ -335,7 +336,7 @@ Wenn man fragt "Was kommt aktuell aus der Analyse-Pipeline heraus?", dann ist di
 präziseste Antwort:
 
 > Die Analyse erzeugt pro Run workload-aggregierte CSV-Dateien für
-> Unsicherheits-, Fehler- und Coverage-Metriken sowie dazu passende Boxplots und
+> Unsicherheits-, Fehler- und Coverage-Metriken sowie dazu passende Violin-Plots und
 > eine JSON-Zusammenfassung der Artefakte.
 
 Das wichtigste aktuelle Ergebnisformat ist also:
@@ -368,7 +369,7 @@ Wenn du die Analyse verstehen oder erweitern willst, ist die aktuelle Logik:
 1. `pipeline.py` erzeugt `predictions_test.csv`
 2. `analysis.py` macht daraus zusätzliche sample-level Metriken
 3. `analysis.py` aggregiert diese Metriken pro Workload
-4. die daraus entstehenden CSVs und Plots sind die aktuellen Analyse-Ergebnisse
+4. die daraus entstehenden CSVs und Violin-Plots sind die aktuellen Analyse-Ergebnisse
 
 Der fachlich wichtigste Übergang ist also:
 

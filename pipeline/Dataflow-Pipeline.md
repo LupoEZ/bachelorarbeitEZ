@@ -610,7 +610,7 @@ willst und keine Sample-Level-Daten mehr brauchst.
 `analysis.py` liest `predictions_test.csv` und erzeugt weitere Artefakte:
 
 - `analysis/workload_aggregate_<metric>.csv`
-- `figures/<metric>_boxplot*.png`
+- `figures/<metric>_violinplot*.png`
 - `analysis/analysis_summary.json`
 
 Diese Artefakte sind nachgelagert. Die eigentliche fachliche Primärbasis bleibt
