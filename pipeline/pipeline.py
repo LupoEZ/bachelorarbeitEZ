@@ -1,21 +1,23 @@
-"""Pipeline: train models and quantify uncertainty per workload.
+"""Pipeline: run workload-separated experiments and persist raw predictions.
 
-This module implements the core pipeline for workload-separated modeling and
-uncertainty quantification: for each workload of a configurable software system it
-trains a regression model and computes prediction intervals via Conformal Prediction.
+This module implements step 4 of the thesis workflow: for each workload of a
+configurable software system it trains a regression model and computes prediction
+intervals via Conformal Prediction.
 
 Inputs:
 - A processed dataset CSV (canonical schema with workload + configuration ids)
 - A matching metadata JSON that includes `columns.feature_columns`
 
 Outputs (written to a run directory, typically under `BachelorarbeitEZ/pipeline/results/`):
-- `metrics_per_workload.csv`: per-workload performance + uncertainty metrics
-- `predictions_test.csv`: per-test-sample predictions and prediction intervals
+- `predictions_test.csv`: per-test-sample raw experiment outputs
+- `experiment_per_workload.csv`: workload-level experiment context
 - `run_metadata.json`: run spec, resolved feature columns, environment versions
 
-The in-memory return values mirror the CSV artefacts:
-- `metrics_df` corresponds to `metrics_per_workload.csv` (one row per workload)
+The in-memory return value mirrors the main sample-level CSV artefact:
 - `predictions_df` corresponds to `predictions_test.csv` (one row per test sample)
+
+Metric computation, aggregation, and plotting are intentionally handled by later
+workflow steps so that all metric logic is centralized outside the experiment step.
 
 This module is designed to be imported and called from notebooks or driver scripts
 (it is not a CLI entry point).
@@ -29,12 +31,12 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
-import numpy as np
+
 import pandas as pd
 
-from evaluation import regression_metrics
-from utils.io_utils import ensure_dirs, now_utc_iso, write_json
 from ml import ModelName, SplitSpec, as_numpy_xy, make_model, split_train_test
+from uq.conformal import CvPlusSpec, predict_intervals_cv_plus
+from utils.io_utils import ensure_dirs, now_utc_iso, write_json
 from utils.schema import (
     COL_CONFIG_ID,
     COL_SOURCE,
@@ -43,7 +45,6 @@ from utils.schema import (
     get_feature_columns_from_metadata,
     validate_target_col,
 )
-from uq.conformal import CvPlusSpec, predict_intervals_cv_plus
 
 
 CpMethod = Literal["cv_plus"]
@@ -66,111 +67,6 @@ class RunSpec:
     alpha: float = 0.1
     split: SplitSpec = SplitSpec()
     cv_plus: CvPlusSpec = CvPlusSpec()
-
-
-@dataclass(frozen=True)
-class WorkloadMetricsRow:
-    """One row in `metrics_per_workload.csv` for a single workload."""
-
-    system: str
-    source: str | None
-    workload_id: Any
-    model: ModelName
-    cp_method: CpMethod
-    target_col: str
-    alpha: float
-    n_total: int
-    n_total_before_dropna: int
-    n_test: int
-    coverage: float
-    mean_interval_width: float
-    median_interval_width: float
-    mean_inter: float
-    median_inter: float
-    mae: float
-    mape: float
-
-    @classmethod
-    def make_skipped(
-        cls,
-        *,
-        system: str,
-        source: str | None,
-        workload_id: Any,
-        model: ModelName,
-        cp_method: CpMethod,
-        target_col: str,
-        alpha: float,
-        n_total: int,
-        n_total_before_dropna: int,
-        n_test: int,
-        skip_reason: str,
-    ) -> "WorkloadMetricsRow":
-        """Create a skipped-workload row with NaNs for numeric metrics."""
-
-        return cls(
-            system=system,
-            source=source,
-            workload_id=workload_id,
-            model=model,
-            cp_method=cp_method,
-            target_col=target_col,
-            alpha=alpha,
-            n_total=n_total,
-            n_total_before_dropna=n_total_before_dropna,
-            n_test=n_test,
-            coverage=float(np.nan),
-            mean_interval_width=float(np.nan),
-            median_interval_width=float(np.nan),
-            mean_inter=float(np.nan),
-            median_inter=float(np.nan),
-            mae=float(np.nan),
-            mape=float(np.nan),
-        )
-
-    @classmethod
-    def success(
-        cls,
-        *,
-        system: str,
-        source: str,
-        workload_id: Any,
-        model: ModelName,
-        cp_method: CpMethod,
-        target_col: str,
-        alpha: float,
-        n_total: int,
-        n_total_before_dropna: int,
-        n_test: int,
-        coverage: float,
-        mean_interval_width: float,
-        median_interval_width: float,
-        mean_inter: float,
-        median_inter: float,
-        mae: float,
-        mape: float,
-    ) -> "WorkloadMetricsRow":
-        """Create a successful workload row."""
-
-        return cls(
-            system=system,
-            source=source,
-            workload_id=workload_id,
-            model=model,
-            cp_method=cp_method,
-            target_col=target_col,
-            alpha=alpha,
-            n_total=n_total,
-            n_total_before_dropna=n_total_before_dropna,
-            n_test=n_test,
-            coverage=float(coverage),
-            mean_interval_width=float(mean_interval_width),
-            median_interval_width=float(median_interval_width),
-            mean_inter=float(mean_inter),
-            median_inter=float(median_inter),
-            mae=float(mae),
-            mape=float(mape),
-        )
 
 
 def _env_versions() -> dict[str, Any]:
@@ -230,19 +126,18 @@ def run_pipeline(
     cp_method: CpMethod,
     spec: RunSpec,
     out_dir: Path,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Run the pipeline for a single (system, model, cp_method, target_col).
+) -> pd.DataFrame:
+    """Run one experiment configuration and persist raw per-sample outputs.
 
     For each workload in the input dataframe, the pipeline:
     - filters to that workload and drops rows with missing target/features/ids
     - performs a deterministic split (based on `spec.split`)
     - trains the chosen regression model
     - computes prediction intervals using the selected CP method
-    - computes metrics (coverage, interval width, MAE, MAPE, ...)
-    - appends test-only predictions/intervals for later analysis
+    - appends test-only predictions/intervals for later metric computation
 
-    The function persists CSV/JSON artefacts into `out_dir`. Plot generation and
-    deeper analyses are handled by `analysis.py`.
+    The function persists only raw experiment artefacts into `out_dir`. Metric
+    computation, aggregation, and plotting are handled by later workflow steps.
 
     Args:
         df: Processed dataset containing at least workload id, config id, features
@@ -254,10 +149,9 @@ def run_pipeline(
         out_dir: Output directory for this run; will be created if missing.
 
     Returns:
-        A tuple `(metrics_df, predictions_df)` for this *single run configuration*.
+        `predictions_df` for this *single run configuration*.
 
         Granularity:
-        - `metrics_df` has **one row per workload** (including skipped workloads).
         - `predictions_df` has **one row per test sample** (only for non-skipped
           workloads).
 
@@ -267,6 +161,8 @@ def run_pipeline(
         - `predictions_df` additionally includes `config_id` so analyses can align
           the same configuration across different workloads.
         - `predictions_df` may be empty if every workload is skipped.
+        - Workload-level experiment context is written separately to
+          `experiment_per_workload.csv` to keep sample-level artefacts normalized.
 
     Raises:
         ValueError: If required metadata (feature columns) is missing, or if
@@ -280,11 +176,11 @@ def run_pipeline(
 
     ensure_dirs(out_dir, create_figures_dir=True)
 
-    # Each workload gets its own model fit + prediction interval computation and a separate metrics row.
+    # Each workload gets its own model fit + prediction interval computation.
     workloads = sorted(df[COL_WORKLOAD_ID].unique())
 
-    metrics_rows: list[WorkloadMetricsRow] = []
     pred_rows: list[pd.DataFrame] = []
+    experiment_rows: list[dict[str, Any]] = []
 
     for workload_id in workloads:
         # Workload-scoped slice; copied to avoid chained assignment pitfalls downstream.
@@ -297,20 +193,22 @@ def run_pipeline(
 
         # Guard: skip workloads with too few usable samples
         if n_after_dropna < 20:
-            metrics_rows.append(
-                WorkloadMetricsRow.make_skipped(
-                    system=spec.system,
-                    source=df_workload[COL_SOURCE].iloc[0] if n_after_dropna else None,
-                    workload_id=workload_id,
-                    model=model,
-                    cp_method=cp_method,
-                    target_col=spec.target_col,
-                    alpha=spec.alpha,
-                    n_total=n_after_dropna,
-                    n_total_before_dropna=n_before_dropna,
-                    n_test=0,
-                    skip_reason="too_few_samples_after_dropna",
-                )
+            experiment_rows.append(
+                {
+                    COL_SYSTEM: spec.system,
+                    COL_SOURCE: df_workload[COL_SOURCE].iloc[0] if n_after_dropna else None,
+                    COL_WORKLOAD_ID: workload_id,
+                    "model": model,
+                    "cp_method": cp_method,
+                    "target_col": spec.target_col,
+                    "alpha": spec.alpha,
+                    "n_total_before_dropna": n_before_dropna,
+                    "n_total_after_dropna": n_after_dropna,
+                    "n_train": 0,
+                    "n_test": 0,
+                    "status": "skipped",
+                    "reason": "too_few_samples_after_dropna",
+                }
             )
             continue
 
@@ -321,42 +219,46 @@ def run_pipeline(
             # CV+ uses only a train/test split; calibration happens via cross-validation on train.
             train_df, test_df = split_train_test(df_workload, split=spec.split)
             if len(train_df) < 2 or len(test_df) < 2:
-                metrics_rows.append(
-                    WorkloadMetricsRow.make_skipped(
-                        system=spec.system,
-                        source=df_workload[COL_SOURCE].iloc[0],
-                        workload_id=workload_id,
-                        model=model,
-                        cp_method=cp_method,
-                        target_col=spec.target_col,
-                        alpha=spec.alpha,
-                        n_total=int(len(df_workload)),
-                        n_total_before_dropna=n_before_dropna,
-                        n_test=int(len(test_df)),
-                        skip_reason="too_few_samples_after_split",
-                    )
+                experiment_rows.append(
+                    {
+                        COL_SYSTEM: spec.system,
+                        COL_SOURCE: df_workload[COL_SOURCE].iloc[0],
+                        COL_WORKLOAD_ID: workload_id,
+                        "model": model,
+                        "cp_method": cp_method,
+                        "target_col": spec.target_col,
+                        "alpha": spec.alpha,
+                        "n_total_before_dropna": n_before_dropna,
+                        "n_total_after_dropna": int(len(df_workload)),
+                        "n_train": int(len(train_df)),
+                        "n_test": int(len(test_df)),
+                        "status": "skipped",
+                        "reason": "too_few_samples_after_split",
+                    }
                 )
                 continue
             X_train, y_train = as_numpy_xy(train_df, feature_cols=feature_cols, target_col=spec.target_col)
             X_test, y_test = as_numpy_xy(test_df, feature_cols=feature_cols, target_col=spec.target_col)
 
         # Ensure a valid number of folds given the available training samples.
-        n_splits = int(min(spec.cv_plus.n_splits, len(train_df)))
+        n_splits = min(spec.cv_plus.n_splits, len(train_df))
         if n_splits < 2:
-            metrics_rows.append(
-                WorkloadMetricsRow.make_skipped(
-                    system=spec.system,
-                    source=df_workload[COL_SOURCE].iloc[0],
-                    workload_id=workload_id,
-                    model=model,
-                    cp_method=cp_method,
-                    target_col=spec.target_col,
-                    alpha=spec.alpha,
-                    n_total=int(len(df_workload)),
-                    n_total_before_dropna=n_before_dropna,
-                    n_test=int(len(test_df)),
-                    skip_reason="cv_n_splits_too_large_for_train",
-                )
+            experiment_rows.append(
+                {
+                    COL_SYSTEM: spec.system,
+                    COL_SOURCE: df_workload[COL_SOURCE].iloc[0],
+                    COL_WORKLOAD_ID: workload_id,
+                    "model": model,
+                    "cp_method": cp_method,
+                    "target_col": spec.target_col,
+                    "alpha": spec.alpha,
+                    "n_total_before_dropna": n_before_dropna,
+                    "n_total_after_dropna": int(len(df_workload)),
+                    "n_train": int(len(train_df)),
+                    "n_test": int(len(test_df)),
+                    "status": "skipped",
+                    "reason": "cv_n_splits_too_large_for_train",
+                }
             )
             continue
 
@@ -373,32 +275,22 @@ def run_pipeline(
         # Keep IDs to reattach configuration identifiers to test predictions.
         test_ids = test_df[[COL_CONFIG_ID]].reset_index(drop=True)
 
-        interval_width_raw = np.asarray(y_upper, dtype=float) - np.asarray(y_lower, dtype=float)
-        inter_raw = np.abs(interval_width_raw) / np.abs(np.asarray(y_test, dtype=float))
-
-        # Compute metrics on the held-out test set for this workload.
-        m = regression_metrics(y_true=y_test, y_pred=y_pred, y_lower=y_lower, y_upper=y_upper)
-
-        metrics_rows.append(
-            WorkloadMetricsRow.success(
-                system=spec.system,
-                source=df_workload[COL_SOURCE].iloc[0],
-                workload_id=workload_id,
-                model=model,
-                cp_method=cp_method,
-                target_col=spec.target_col,
-                alpha=spec.alpha,
-                n_total=int(len(df_workload)),
-                n_total_before_dropna=n_before_dropna,
-                n_test=int(len(y_test)),
-                coverage=m.coverage,
-                mean_interval_width=m.mean_interval_width,
-                median_interval_width=m.median_interval_width,
-                mean_inter=float(np.mean(inter_raw)),
-                median_inter=float(np.median(inter_raw)),
-                mae=m.mae,
-                mape=m.mape,
-            )
+        experiment_rows.append(
+            {
+                COL_SYSTEM: spec.system,
+                COL_SOURCE: df_workload[COL_SOURCE].iloc[0],
+                COL_WORKLOAD_ID: workload_id,
+                "model": model,
+                "cp_method": cp_method,
+                "target_col": spec.target_col,
+                "alpha": spec.alpha,
+                "n_total_before_dropna": n_before_dropna,
+                "n_total_after_dropna": int(len(df_workload)),
+                "n_train": int(len(train_df)),
+                "n_test": int(len(test_df)),
+                "status": "success",
+                "reason": "",
+            }
         )
 
         pred_df = pd.DataFrame(
@@ -416,20 +308,18 @@ def run_pipeline(
                 "y_pred": y_pred,
                 "pi_lower": y_lower,
                 "pi_upper": y_upper,
-                "interval_width": interval_width_raw,
-                "Inter": inter_raw,
             }
         )
         pred_rows.append(pred_df)
 
-    metrics_df = pd.DataFrame([asdict(r) for r in metrics_rows])
     predictions_df = pd.concat(pred_rows, ignore_index=True) if pred_rows else pd.DataFrame()
+    experiment_df = pd.DataFrame(experiment_rows)
 
     # Persist results
-    metrics_path = out_dir / "metrics_per_workload.csv"
     preds_path = out_dir / "predictions_test.csv"
-    metrics_df.to_csv(metrics_path, index=False)
+    experiment_path = out_dir / "experiment_per_workload.csv"
     predictions_df.to_csv(preds_path, index=False)
+    experiment_df.to_csv(experiment_path, index=False)
 
     # Summary + environment for reproducibility and later provenance checks.
     summary = {
@@ -439,12 +329,20 @@ def run_pipeline(
         "cp_method": cp_method,
         "feature_columns": feature_cols,
         "paths": {
-            "metrics_per_workload": str(metrics_path),
             "predictions_test": str(preds_path),
+            "experiment_per_workload": str(experiment_path),
+        },
+        "workloads": {
+            "total": len(workloads),
+            "with_predictions": int(predictions_df[COL_WORKLOAD_ID].nunique()) if not predictions_df.empty else 0,
+            "successful": int((experiment_df["status"] == "success").sum()) if not experiment_df.empty else 0,
+            "skipped": experiment_df[experiment_df["status"] == "skipped"].to_dict(orient="records")
+            if not experiment_df.empty
+            else [],
         },
         "env": _env_versions(),
     }
     write_json(out_dir / "run_metadata.json", summary)
 
-    return metrics_df, predictions_df
+    return predictions_df
 

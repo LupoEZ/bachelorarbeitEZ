@@ -39,12 +39,20 @@ Der Schwerpunkt liegt aktuell auf RQ1:
    - `BachelorarbeitEZ/pipeline/data/processed/<system>_metadata.json`
 3. `orchestration.ipynb` lädt CSV und Metadaten.
 4. Für jede Run-Kombination aus System, Target, Modell und CP-Methode ruft das
-   Notebook `pipeline.run_pipeline(...)` auf.
+   Notebook in **Schritt 4** `pipeline.run_pipeline(...)` auf.
 5. `pipeline.py` verarbeitet jeden Workload separat und schreibt in einen
    Run-Ordner unter `BachelorarbeitEZ/pipeline/results/<system>/<target_col>/<model>/<cp_method>/`:
-   - `metrics_per_workload.csv`
    - `predictions_test.csv`
+   - `experiment_per_workload.csv`
    - `run_metadata.json`
+6. In **Schritt 5** liest `metrics.py` die Rohartefakte aus Schritt 4 und schreibt:
+   - `metrics_per_sample.csv`
+   - `metrics_per_workload.csv`
+   - `metrics/metrics_summary.json`
+7. In **Schritt 6** liest `analysis.py` die Metrik-Artefakte aus Schritt 5 und schreibt:
+   - `analysis/workload_aggregate_<metric>.csv`
+   - `figures/<metric>_violinplot*.png`
+   - `analysis/analysis_summary.json`
 
 ## Zentrale Datenübergaben
 
@@ -86,30 +94,41 @@ die Features nicht selbst zu erraten.
 
 ### 3. Pipeline -> Run-Artefakte
 
-Die Pipeline schreibt zwei zentrale Tabellen:
+Die Pipeline schreibt in Schritt 4 die Rohartefakte des Experiments:
 
+- `predictions_test.csv`
+  eine Zeile pro Test-Sample mit Vorhersage, wahrem Wert und Prediction Interval
+- `experiment_per_workload.csv`
+  eine Zeile pro Workload mit experimentellem Kontext wie Datenmengen,
+  Trainings-/Testgröße und Status des Runs
+- `run_metadata.json`
+  dokumentiert den ausgeführten Run inklusive Parametern, Feature-Spalten und
+  Umgebungsinformationen
+
+Schritt 5 ergänzt diese Daten um zentrale Metrikartefakte:
+
+- `metrics_per_sample.csv`
+  eine kumulative Datei mit allen Rohspalten aus `predictions_test.csv` plus
+  berechneten Sample-Metriken wie `abs_error`, `APE`, `interval_width`,
+  `Inter` und `covered`
 - `metrics_per_workload.csv`
   eine Zeile pro Workload mit zusammengefassten Qualitäts- und
   Unsicherheitsmetriken, inklusive `mean_inter` und `median_inter`
-- `predictions_test.csv`
-  eine Zeile pro Test-Sample mit Vorhersage, wahrem Wert,
-  Prediction Interval
-
-Zusätzlich dokumentiert `run_metadata.json` den ausgeführten Run
-inklusive Parametern, Feature-Spalten und Umgebungsinformationen.
 
 ## Wichtigste Dateien
 
 - `orchestration.ipynb`
   Steuert den typischen Workflow.
 - `pipeline.py`
-  Verbindet Daten, Modelltraining und Unsicherheitsquantifizierung.
+  Führt Schritt 4 aus: Daten, Modelltraining und Unsicherheitsquantifizierung.
+- `metrics.py`
+  Führt Schritt 5 aus: zentrale Metrikberechnung und Aggregation.
 - `ml.py`
   Enthält Modellfabrik und reproduzierbare Splits.
 - `evaluation.py`
-  Berechnet Coverage, Intervallbreite, MAE und MAPE.
+  Enthält elementare Bewertungsfunktionen für Coverage, MAE und MAPE.
 - `analysis.py`
-  Nachgelagerte Analyse bereits erzeugter Run-Artefakte.
+  Führt Schritt 6 aus: nachgelagerte Analyse bereits erzeugter Metrik-Artefakte.
 - `data_import/import_jump3r.py`
   Importer für jump3r.
 - `data_import/import_lingeling.py`

@@ -1,15 +1,15 @@
-"""Post-run analysis for pipeline outputs.
+"""Post-run analysis for metric artefacts.
 
-This module analyzes a single run directory produced by `pipeline.run_pipeline`.
-It reads the test-sample level predictions (`predictions_test.csv`) and derives:
-- workload-level aggregates (mean/median/std/min/max of a chosen value)
+This module implements step 6 of the thesis workflow. It analyzes a single run
+directory after step 5 has already produced sample-level metric artefacts.
+It reads `metrics_per_sample.csv` and derives:
+- workload-level descriptive summaries of an existing metric column
 - optional diagnostic plots (violin plot per workload)
 
 Inputs:
-- `<run_dir>/predictions_test.csv` with at least:
+- `<run_dir>/metrics_per_sample.csv` with at least:
   - `workload_id` (workload identifier)
-    - prediction-related columns used to derive metrics (e.g. `y_true`, `y_pred`, `pi_lower`, `pi_upper`)
-    - one or more numeric metric columns to aggregate (e.g. `interval_width`)
+  - one or more numeric metric columns already computed in step 5 (e.g. `APE`, `Inter`)
 
 Outputs (written under the same run directory):
 - `<run_dir>/analysis/workload_aggregate_<value_col>.csv`
@@ -26,7 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import gc
 
@@ -73,13 +73,8 @@ class AnalysisSpec:
 
     Attributes:
         value_col: Backwards-compatible single metric to analyze.
-        value_cols: Optional list of metrics to analyze. If set, it takes precedence over `value_col`.
-            Metrics can be either columns already present in `predictions_test.csv`
-            or derived metrics that this module can compute from predictions:
-            - `MAPE`: |y_true - y_pred| / max(|y_true|, eps)
-            - `covered`: 1 if y_true in [pi_lower, pi_upper] else 0
-            - `Inter`: abs(pi_upper - pi_lower) / max(|y_pred|, eps)
-            - `Inter_y_true`: abs(pi_upper - pi_lower) / max(|y_true|, eps)
+        value_cols: Optional list of already-computed metric columns to analyze.
+            If set, it takes precedence over `value_col`.
         workload_col: Column name that identifies workloads.
         plot_chunk_size: If the number of workloads is large, generate multiple plots in chunks of this size.
     """
@@ -96,63 +91,24 @@ def _metrics_to_analyze(spec: AnalysisSpec) -> list[str]:
     return [spec.value_col]
 
 
-def _ensure_derived_metrics(df: pd.DataFrame) -> pd.DataFrame:
-    """Add derived, per-test-sample metric columns if possible.
-
-    This keeps the analysis centered on `predictions_test.csv` (per test sample / config)
-    and enables analyzing performance-related metrics and interval widths at
-    the same granularity.
-
-    Note:
-        `eps` is the machine epsilon for floating-point numbers. It prevents divisions
-        by zero (or values numerically indistinguishable from zero) when normalizing
-        by `y_true` or `y_pred`.
-    """
-
-    required = {"y_true", "y_pred", "pi_lower", "pi_upper"}
-    if not required.issubset(df.columns):
-        return df
-
-    y_true = df["y_true"].to_numpy(dtype=float, copy=False)
-    y_pred = df["y_pred"].to_numpy(dtype=float, copy=False)
-    pi_lower = df["pi_lower"].to_numpy(dtype=float, copy=False)
-    pi_upper = df["pi_upper"].to_numpy(dtype=float, copy=False)
-
-    eps = np.finfo(float).eps
-    mape = np.abs(y_true - y_pred) / np.maximum(np.abs(y_true), eps)
-    inter = np.abs(pi_upper - pi_lower) / np.maximum(np.abs(y_pred), eps)
-    inter_y_true = np.abs(pi_upper - pi_lower) / np.maximum(np.abs(y_true), eps)
-    covered = ((y_true >= pi_lower) & (y_true <= pi_upper)).astype(float)
-
-    if "MAPE" not in df.columns:
-        df = df.assign(MAPE=mape)
-    if "Inter" not in df.columns:
-        df = df.assign(Inter=inter)
-    if "Inter_y_true" not in df.columns:
-        df = df.assign(Inter_y_true=inter_y_true)
-    if "covered" not in df.columns:
-        df = df.assign(covered=covered)
-    return df
-
-
 def _filter_below_percentile(df: pd.DataFrame, value_col: str, percentile: float = 99.0) -> pd.DataFrame:
     """Return rows whose `value_col` is at or below the given percentile threshold."""
 
     values = df[value_col].dropna()
     if values.empty:
         return df.iloc[0:0]
-    threshold = float(np.percentile(values.to_numpy(dtype=float, copy=False), percentile))
+    threshold = float(values.quantile(percentile / 100.0))
     return df[df[value_col] <= threshold]
 
 
-def load_predictions(path: Path) -> pd.DataFrame:
-    """Load the per-test-sample prediction artefact produced by the pipeline.
+def load_metrics_per_sample(path: Path) -> pd.DataFrame:
+    """Load the per-test-sample metric artefact produced by step 5.
 
     Args:
-        path: Path to `predictions_test.csv`.
+        path: Path to `metrics_per_sample.csv`.
 
     Returns:
-        The predictions dataframe.
+        The metrics dataframe.
     """
 
     return pd.read_csv(path)
@@ -162,7 +118,7 @@ def _plot_workload_violinplot(df: pd.DataFrame, *, spec: AnalysisSpec, out_path:
     """Plot the distribution of `spec.value_col` per workload as a violin plot.
 
     Args:
-        df: Predictions dataframe (test samples), must contain `spec.workload_col` and `spec.value_col`.
+        df: Sample-level metrics dataframe, must contain `spec.workload_col` and `spec.value_col`.
         spec: Analysis configuration (columns).
         out_path: Target image path (directories are created if needed).
         title: Plot title.
@@ -231,7 +187,7 @@ def _plot_workload_violinplots_chunked(
 def _aggregate_metric(df: pd.DataFrame, *, workload_col: str, metric: str) -> pd.DataFrame:
     """Aggregate one analysis metric to workload level.
 
-    For `MAPE`, the workload-level mean is computed explicitly with
+    For `APE`, the workload-level mean is computed explicitly with
     `mean_absolute_percentage_error(...)`.
     The remaining descriptive statistics still summarize the sample-level
     percentage-error distribution that underlies this mean.
@@ -245,7 +201,7 @@ def _aggregate_metric(df: pd.DataFrame, *, workload_col: str, metric: str) -> pd
         .rename(columns={workload_col: "workload_id"})
     )
 
-    if metric == "MAPE":
+    if metric == "APE":
         mape_exact = (
             df.groupby(workload_col)[["y_true", "y_pred"]]
             .apply(
@@ -268,28 +224,27 @@ def analyze_run_dir(
     run_dir: Path,
     spec: AnalysisSpec = AnalysisSpec(),
 ) -> dict[str, Any]:
-    """Analyze one pipeline run directory produced by `pipeline.run_pipeline`.
+    """Analyze one pipeline run directory produced by the workflow.
 
-    This function reads `<run_dir>/predictions_test.csv` and writes analysis artefacts under
+    This function reads `<run_dir>/metrics_per_sample.csv` and writes analysis artefacts under
     `<run_dir>/analysis/`. It also writes an `analysis_summary.json` that enumerates the
     produced artefacts and basic context (workloads, value column).
 
     Args:
-        run_dir: Directory containing `predictions_test.csv` from a single pipeline run.
+        run_dir: Directory containing `metrics_per_sample.csv` from a single pipeline run.
         spec: Analysis configuration (columns and plot guards).
 
     Returns:
         A dictionary with paths to generated artefacts (CSV/PNG/JSON) and basic metadata.
 
     Raises:
-        FileNotFoundError: If `<run_dir>/predictions_test.csv` does not exist.
+        FileNotFoundError: If `<run_dir>/metrics_per_sample.csv` does not exist.
     """
-    preds_path = run_dir / "predictions_test.csv"
-    if not preds_path.exists():
-        raise FileNotFoundError(f"Missing {preds_path}")
+    metrics_path = run_dir / "metrics_per_sample.csv"
+    if not metrics_path.exists():
+        raise FileNotFoundError(f"Missing {metrics_path}")
 
-    df = load_predictions(preds_path)
-    df = _ensure_derived_metrics(df)
+    df = load_metrics_per_sample(metrics_path)
     workloads = sorted(df[spec.workload_col].unique())
 
     metrics = _metrics_to_analyze(spec)
@@ -307,7 +262,7 @@ def analyze_run_dir(
     for metric in metrics:
         if metric not in df.columns:
             raise KeyError(
-                f"Metric '{metric}' not found in predictions dataframe. "
+                f"Metric '{metric}' not found in metrics dataframe. "
                 f"Available columns: {sorted(df.columns)}"
             )
 
@@ -356,26 +311,6 @@ def analyze_run_dir(
                             filename_suffix="_99",
                         )
                     )
-
-                if "Inter_y_true" in df.columns:
-                    spec_inter_y_true = AnalysisSpec(
-                        value_col="Inter_y_true",
-                        value_cols=None,
-                        workload_col=spec.workload_col,
-                        plot_chunk_size=spec.plot_chunk_size,
-                    )
-                    df_inter_y_true = df[[spec.workload_col, "Inter_y_true"]].dropna()
-                    if not df_inter_y_true.empty:
-                        violinplot_paths.extend(
-                            _plot_workload_violinplots_chunked(
-                                df_inter_y_true,
-                                spec=spec_inter_y_true,
-                                out_dir=run_dir / "figures",
-                                title_prefix="Violin plot per workload (normalized by y_true)",
-                                filename_stem="Inter",
-                                filename_suffix="_y_true",
-                            )
-                        )
 
             metric_result["violinplot_pngs"] = violinplot_paths
 

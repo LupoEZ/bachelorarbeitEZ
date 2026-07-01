@@ -4,9 +4,9 @@ Dieses Dokument beschreibt den aktuellen **Analyse-Teil** der Pipeline in
 `BachelorarbeitEZ/pipeline/`.
 
 Gemeint ist hier der Teil **nach** dem eigentlichen Modelltraining und nach der
-Erzeugung von Prediction Intervals. Der Fokus liegt auf:
+zentralen Metrikberechnung. Der Fokus liegt auf:
 
-- Schritt 5 im Notebook `orchestration.ipynb`
+- Schritt 6 im Notebook `orchestration.ipynb`
 - dem Modul `analysis.py`
 - den aktuell erzeugten Analyse-Artefakten in `BachelorarbeitEZ/pipeline/results/`
 - und der Frage, was die Pipeline derzeit überhaupt als "Analyse" macht
@@ -15,9 +15,9 @@ Erzeugung von Prediction Intervals. Der Fokus liegt auf:
 
 Die aktuelle Analyse ist eine **Post-Run-Analyse pro Run-Ordner**.
 
-Sie nimmt die bereits erzeugte Datei `predictions_test.csv` und leitet daraus
-weitere Metriken auf **Sample-Ebene** ab. Danach werden diese Metriken
-**pro Workload aggregiert** und als CSV-Dateien gespeichert. Zusätzlich werden
+Sie nimmt die bereits erzeugte Datei `metrics_per_sample.csv` und analysiert
+bereits berechnete Sample-Metriken weiter. Diese Metriken werden **pro Workload
+deskriptiv aggregiert** und als CSV-Dateien gespeichert. Zusätzlich werden
 diagnostische Violin-Plots erzeugt.
 
 Die Analyse macht aktuell:
@@ -29,20 +29,20 @@ Die Analyse macht aktuell:
 
 Sie macht aktuell:
 
-- Ableitung zusätzlicher Fehler-/Coverage-Spalten
-- Aggregation pro Workload
+- keine eigene Berechnung neuer Metriken
+- deskriptive Aggregation pro Workload
 - Violin-Plots pro Workload
 - Zusammenfassung der erzeugten Artefakte
 
 ## 1. Wo startet die Analyse?
 
-Im Notebook `orchestration.ipynb` in Schritt 5:
+Im Notebook `orchestration.ipynb` in Schritt 6:
 
 ```python
 from analysis import AnalysisSpec, analyze_run_dir
 
 analysis_spec = AnalysisSpec(
-    value_cols=["Inter", "MAPE", "covered"],
+    value_cols=["Inter", "APE", "covered"],
     workload_col="workload_id",
     plot_chunk_size=20,
 )
@@ -79,11 +79,12 @@ Ein typischer Run-Ordner ist z. B.:
 
 Der eigentliche Input ist:
 
-- `<run_dir>/predictions_test.csv`
+- `<run_dir>/metrics_per_sample.csv`
 
-Diese Datei stammt aus `pipeline.run_pipeline(...)`.
+Diese Datei stammt aus `metrics.py`.
 
-Sie enthält Test-Sample-Level-Daten wie:
+Sie enthält sowohl Test-Sample-Level-Rohdaten als auch bereits berechnete
+Sample-Metriken wie:
 
 - `workload_id`
 - `config_id`
@@ -91,45 +92,40 @@ Sie enthält Test-Sample-Level-Daten wie:
 - `y_pred`
 - `pi_lower`
 - `pi_upper`
+- `APE`
 - `interval_width`
+- `Inter`
+- `covered`
 
-Damit ist `predictions_test.csv` die einzige Pflichtbasis für die aktuelle
+Damit ist `metrics_per_sample.csv` die einzige Pflichtbasis für die aktuelle
 Analyse.
 
 ## 3. Was macht `analysis.py` genau?
 
-### 3.1 Laden der Predictions
+### 3.1 Laden der Metrikdatei
 
-`analyze_run_dir(...)` liest zuerst die Datei `predictions_test.csv`.
+`analyze_run_dir(...)` liest zuerst die Datei `metrics_per_sample.csv`.
 
 Wenn sie nicht existiert, bricht die Analyse für diesen Run mit einem Fehler ab.
 
-### 3.2 Ableitung zusätzlicher Metriken
+### 3.2 Nutzung bereits berechneter Metriken
 
-Danach ergänzt `analysis.py` zusätzliche Spalten, sofern die nötigen
-Prediction-Spalten vorhanden sind:
-
-- `MAPE`: basiert workload-weise auf `mean_absolute_percentage_error(y_true, y_pred)`
-- sample-level wird dafür der prozentuale Fehler `|y_true - y_pred| / max(|y_true|, eps)` genutzt
-- `Inter = |pi_upper - pi_lower| / max(|y_pred|, eps)`
-- `covered = 1`, wenn `y_true` im Prediction Interval liegt, sonst `0`
-
-Damit arbeitet die Analyse nicht nur mit der bereits vorhandenen
-`interval_width`, sondern auch mit einer **mittleren prozentualen Intervallbreite**
-(`Inter`) sowie Fehler- und Coverage-Sicht auf Sample-Ebene.
+`analysis.py` berechnet keine eigenen Metriken mehr, sondern verwendet die in
+Schritt 5 zentral erzeugten Spalten direkt weiter.
 
 ### 3.3 Auswahl der zu analysierenden Metriken
 
 Aktuell übergibt das Notebook diese drei Metriken:
 
 - `Inter`
-- `MAPE`
+- `APE`
 - `covered`
 
 Das heißt:
 
 - Unsicherheit wird über `Inter` als **mittlere prozentuale Intervallbreite** betrachtet
-- Punktvorhersagefehler werden über `MAPE` betrachtet
+- Punktvorhersagefehler werden über `APE` auf Sample-Ebene betrachtet; der
+  Workload-Mittelwert entspricht dabei `MAPE`
 - Intervalltreffer werden über `covered` betrachtet
 
 ### 3.4 Aggregation pro Workload
@@ -181,14 +177,14 @@ Diese Datei listet auf:
 Pro Run entstehen aktuell:
 
 - `analysis/workload_aggregate_Inter.csv`
-- `analysis/workload_aggregate_MAPE.csv`
+- `analysis/workload_aggregate_APE.csv`
 - `analysis/workload_aggregate_covered.csv`
 - `analysis/analysis_summary.json`
 
 Zusätzlich in `figures/`:
 
 - `Inter_violinplot*.png`
-- `MAPE_violinplot*.png`
+- `APE_violinplot*.png`
 
 ## 5. Was ist das Ergebnisformat der Analyse?
 
@@ -250,11 +246,11 @@ Die zugehörige `analysis_summary.json` zeigt:
 
 - analysierte Metriken:
   - `Inter`
-  - `MAPE`
+  - `APE`
   - `covered`
 - 6 Workloads
 - je eine CSV pro Metrik
-- je ein Violin-Plot für `Inter` und `MAPE`
+- je ein Violin-Plot für `Inter` und `APE`
 
 Für `Inter` ergeben sich z. B.:
 
@@ -367,13 +363,13 @@ Sie ist daher aktuell vor allem:
 Wenn du die Analyse verstehen oder erweitern willst, ist die aktuelle Logik:
 
 1. `pipeline.py` erzeugt `predictions_test.csv`
-2. `analysis.py` macht daraus zusätzliche sample-level Metriken
-3. `analysis.py` aggregiert diese Metriken pro Workload
+2. `metrics.py` ergänzt daraus zentrale sample-level Metriken
+3. `analysis.py` aggregiert diese vorhandenen Metriken pro Workload
 4. die daraus entstehenden CSVs und Violin-Plots sind die aktuellen Analyse-Ergebnisse
 
 Der fachlich wichtigste Übergang ist also:
 
-- **`predictions_test.csv` -> workload_aggregate_*.csv**
+- **`metrics_per_sample.csv` -> workload_aggregate_*.csv**
 
 Wenn du künftig stärkere wissenschaftliche Auswertungen ergänzen willst, ist
 `analysis.py` genau die Stelle, an der diese nächste Ebene beginnen würde.
