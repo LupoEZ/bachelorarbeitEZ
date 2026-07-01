@@ -90,9 +90,9 @@ Die Pipeline schreibt zwei zentrale Tabellen:
 
 - `metrics_per_workload.csv`
   eine Zeile pro Workload mit zusammengefassten Qualitäts- und
-  Unsicherheitsmetriken
+  Unsicherheitsmetriken, inklusive `mean_inter` und `median_inter`
 - `predictions_test.csv`
-  eine Zeile pro Test-Sample mit Vorhersage, wahrem Wert und
+  eine Zeile pro Test-Sample mit Vorhersage, wahrem Wert,
   Prediction Interval
 
 Zusätzlich dokumentiert `run_metadata.json` den ausgeführten Run

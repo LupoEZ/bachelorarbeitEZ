@@ -85,12 +85,10 @@ class WorkloadMetricsRow:
     coverage: float
     mean_interval_width: float
     median_interval_width: float
+    mean_inter: float
+    median_inter: float
     mae: float
     mape: float
-    n_non_finite_intervals: int
-    frac_non_finite_intervals: float
-    skipped: bool
-    skip_reason: str | None
 
     @classmethod
     def make_skipped(
@@ -124,12 +122,10 @@ class WorkloadMetricsRow:
             coverage=float(np.nan),
             mean_interval_width=float(np.nan),
             median_interval_width=float(np.nan),
+            mean_inter=float(np.nan),
+            median_inter=float(np.nan),
             mae=float(np.nan),
             mape=float(np.nan),
-            n_non_finite_intervals=0,
-            frac_non_finite_intervals=float(np.nan),
-            skipped=True,
-            skip_reason=skip_reason,
         )
 
     @classmethod
@@ -149,10 +145,10 @@ class WorkloadMetricsRow:
         coverage: float,
         mean_interval_width: float,
         median_interval_width: float,
+        mean_inter: float,
+        median_inter: float,
         mae: float,
         mape: float,
-        n_non_finite_intervals: int,
-        frac_non_finite_intervals: float,
     ) -> "WorkloadMetricsRow":
         """Create a successful workload row."""
 
@@ -170,12 +166,10 @@ class WorkloadMetricsRow:
             coverage=float(coverage),
             mean_interval_width=float(mean_interval_width),
             median_interval_width=float(median_interval_width),
+            mean_inter=float(mean_inter),
+            median_inter=float(median_inter),
             mae=float(mae),
             mape=float(mape),
-            n_non_finite_intervals=int(n_non_finite_intervals),
-            frac_non_finite_intervals=float(frac_non_finite_intervals),
-            skipped=False,
-            skip_reason=None,
         )
 
 
@@ -380,9 +374,7 @@ def run_pipeline(
         test_ids = test_df[[COL_CONFIG_ID]].reset_index(drop=True)
 
         interval_width_raw = np.asarray(y_upper, dtype=float) - np.asarray(y_lower, dtype=float)
-        non_finite_mask = ~np.isfinite(interval_width_raw)
-        n_non_finite = int(np.sum(non_finite_mask))
-        frac_non_finite = float(n_non_finite / len(interval_width_raw)) if len(interval_width_raw) else float(np.nan)
+        inter_raw = np.abs(interval_width_raw) / np.abs(np.asarray(y_test, dtype=float))
 
         # Compute metrics on the held-out test set for this workload.
         m = regression_metrics(y_true=y_test, y_pred=y_pred, y_lower=y_lower, y_upper=y_upper)
@@ -402,15 +394,12 @@ def run_pipeline(
                 coverage=m.coverage,
                 mean_interval_width=m.mean_interval_width,
                 median_interval_width=m.median_interval_width,
+                mean_inter=float(np.mean(inter_raw)),
+                median_inter=float(np.median(inter_raw)),
                 mae=m.mae,
                 mape=m.mape,
-                n_non_finite_intervals=n_non_finite,
-                frac_non_finite_intervals=frac_non_finite,
             )
         )
-
-        interval_width_clean = interval_width_raw.copy()
-        interval_width_clean[non_finite_mask] = np.nan
 
         pred_df = pd.DataFrame(
             {
@@ -427,9 +416,8 @@ def run_pipeline(
                 "y_pred": y_pred,
                 "pi_lower": y_lower,
                 "pi_upper": y_upper,
-                # Keep bounds as-is (may include +/-inf), but sanitize width for downstream
-                # analysis pipelines that assume finite numeric values.
-                "interval_width": interval_width_clean,
+                "interval_width": interval_width_raw,
+                "Inter": inter_raw,
             }
         )
         pred_rows.append(pred_df)

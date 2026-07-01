@@ -386,12 +386,10 @@ Typische Spalten:
 - `coverage`
 - `mean_interval_width`
 - `median_interval_width`
+- `mean_inter`
+- `median_inter`
 - `mae`
 - `mape`
-- `n_non_finite_intervals`
-- `frac_non_finite_intervals`
-- `skipped`
-- `skip_reason`
 
 ### 7.2 `predictions_df`
 
@@ -416,6 +414,7 @@ Typische Spalten:
 - `pi_lower`
 - `pi_upper`
 - `interval_width`
+- `Inter`
 
 Dieses DataFrame ist der detaillierteste Datenträger der Pipeline.
 
@@ -437,7 +436,7 @@ Bedeutung:
 
 - kompakte Workload-Level-Zusammenfassung
 - gut für Vergleiche auf Workload-Ebene
-- direkt geeignet für Tabellen wie Coverage oder mittlere Intervallbreite pro Workload
+- direkt geeignet für Tabellen wie Coverage, MAPE oder mittlere prozentuale Intervallbreite pro Workload
 
 ### 8.2 `predictions_test.csv`
 
@@ -447,6 +446,7 @@ Bedeutung:
 
 - enthält alle Testvorhersagen
 - enthält die Prediction Intervals pro Testpunkt
+- enthält `Inter` als sample-level mittlere prozentuale Intervallbreite
 - enthält `config_id`, sodass gleiche Konfigurationen über Workloads hinweg
   ausgerichtet werden können
 
@@ -454,6 +454,7 @@ Diese Datei ist der **wichtigste Datenträger für spätere Analysen**, weil sie
 feinste Auflösung enthält. Aus ihr kann man:
 
 - Intervallbreiten ableiten
+- mittlere prozentuale Intervallbreiten aggregieren
 - Fehlermaße auf Sample-Ebene ableiten
 - Coverage auf Sample-Ebene ableiten
 - spätere Workload-Aggregationen berechnen
@@ -528,33 +529,28 @@ Typische Spalten sind:
   - `coverage`
   - `mean_interval_width`
   - `median_interval_width`
+  - `mean_inter`
+  - `median_inter`
   - `mae`
   - `mape`
-- Robustheits-/Statusspalten:
-  - `n_non_finite_intervals`
-  - `frac_non_finite_intervals`
-  - `skipped`
-  - `skip_reason`
 
 ### 9.2 Beispiel-Format von `metrics_all`
 
 Ein Ausschnitt kann z. B. so aussehen:
 
 ```text
-system,source,workload_id,model,cp_method,target_col,alpha,n_total,n_total_before_dropna,n_test,coverage,mean_interval_width,median_interval_width,mae,mape,n_non_finite_intervals,frac_non_finite_intervals,skipped,skip_reason
-jump3r,muehlbauer,beethoven.wav,linear_regression,cv_plus,time,0.1,4196,4196,840,0.8988095238095238,9.907944554948651,9.913099006467132,2.218551618884096,0.25778849226912354,0,0.0,False,
-jump3r,muehlbauer,dual-channel.wav,linear_regression,cv_plus,time,0.1,4196,4196,840,0.905952380952381,2.711897686291482,2.711880799755476,0.5967294738616797,0.23170646149795823,0,0.0,False,
-jump3r,muehlbauer,helix.wav,linear_regression,cv_plus,time,0.1,4196,4196,840,0.9154761904761904,5.077431147355174,5.077464108842699,1.060763254703884,0.2445917368156141,0,0.0,False,
+system,source,workload_id,model,cp_method,target_col,alpha,n_total,n_total_before_dropna,n_test,coverage,mean_interval_width,median_interval_width,mean_inter,median_inter,mae,mape
+jump3r,muehlbauer,beethoven.wav,linear_regression,cv_plus,time,0.1,4196,4196,840,0.8988095238095238,9.907944554948651,9.913099006467132,<mean_inter>,<median_inter>,2.218551618884096,0.25778849226912354
+jump3r,muehlbauer,dual-channel.wav,linear_regression,cv_plus,time,0.1,4196,4196,840,0.905952380952381,2.711897686291482,2.711880799755476,<mean_inter>,<median_inter>,0.5967294738616797,0.23170646149795823
+jump3r,muehlbauer,helix.wav,linear_regression,cv_plus,time,0.1,4196,4196,840,0.9154761904761904,5.077431147355174,5.077464108842699,<mean_inter>,<median_inter>,1.060763254703884,0.2445917368156141
 ```
 
 So liest man diese Tabelle:
 
 - jede Zeile steht für **einen Workload**
 - alle Kennzahlen beziehen sich auf das **Testset dieses Workloads**
-- `coverage` und `mean_interval_width` beschreiben die Unsicherheitsqualität
+- `coverage`, `mean_interval_width` und `mean_inter` beschreiben die Unsicherheitsqualität
 - `mae` und `mape` beschreiben die Punktvorhersagequalität
-- `skipped=True` würde bedeuten, dass dieser Workload zwar Teil des Runs war,
-  aber keine regulären Metriken berechnet werden konnten
 
 ### 9.3 Warum ist `metrics_all` praktisch nützlich?
 
