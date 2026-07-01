@@ -679,6 +679,8 @@ willst und keine Sample-Level-Daten mehr brauchst.
 - `analysis/workload_aggregate_<metric>.csv`
 - `figures/<metric>_violinplot*.png`
 - `figures/Inter_y_true_heatmap.png`
+- `figures/Inter_y_true_clustermap_euclidean_ward.png`
+- `figures/Inter_y_true_clustermap_cityblock_average.png`
 - `analysis/analysis_summary.json`
 
 Diese Artefakte sind nachgelagert. Die eigentliche fachliche Primärbasis bleibt

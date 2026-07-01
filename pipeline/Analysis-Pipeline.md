@@ -18,7 +18,7 @@ Die aktuelle Analyse ist eine **Post-Run-Analyse pro Run-Ordner**.
 Sie nimmt die bereits erzeugte Datei `metrics_per_sample.csv` und analysiert
 bereits berechnete Sample-Metriken weiter. Diese Metriken werden **pro Workload
 deskriptiv aggregiert** und als CSV-Dateien gespeichert. Zusätzlich werden
-diagnostische Violin-Plots und eine erste Heatmap erzeugt.
+diagnostische Violin-Plots, eine erste Heatmap und mehrere Cluster-Heatmaps erzeugt.
 
 Die Analyse macht aktuell:
 
@@ -175,7 +175,19 @@ Zusätzlich erzeugt `analysis.py` eine erste Heatmap für RQ1:
 Die Heatmap wird aus `metrics_per_sample.csv` per Pivot-Tabelle aufgebaut und mit
 `seaborn.heatmap(...)` gezeichnet.
 
-### 3.7 Schreiben einer Zusammenfassung
+### 3.7 Erzeugung zusätzlicher Cluster-Heatmaps
+
+Zusätzlich erzeugt `analysis.py` zwei Cluster-Heatmaps auf derselben
+`workload_id × config_id`-Matrix mit `Inter_y_true` als Zellwert:
+
+- `metric=euclidean`, `method=ward`
+- `metric=cityblock`, `method=average`
+
+Dabei werden zunächst **nur die Konfigurationen** geclustert (`col_cluster=True`,
+`row_cluster=False`), sodass die Workloads in ihrer ursprünglichen Reihenfolge
+sichtbar bleiben.
+
+### 3.8 Schreiben einer Zusammenfassung
 
 Zum Schluss entsteht:
 
@@ -203,6 +215,8 @@ Zusätzlich in `figures/`:
 - `Inter_violinplot_y_true.png`
 - `APE_violinplot*.png`
 - `Inter_y_true_heatmap.png`
+- `Inter_y_true_clustermap_euclidean_ward.png`
+- `Inter_y_true_clustermap_cityblock_average.png`
 
 ## 5. Was ist das Ergebnisformat der Analyse?
 
@@ -271,6 +285,7 @@ Die zugehörige `analysis_summary.json` zeigt:
 - je ein Violin-Plot für `Inter` und `APE`
 - zusätzliche `Inter`-Varianten für `99th percentile` und `y_true`
 - eine Heatmap über `workload_id × config_id` auf Basis von `Inter_y_true`
+- zwei zusätzliche Cluster-Heatmaps mit verschiedenen Distanz-/Linkage-Kombinationen
 
 Für `Inter` ergeben sich z. B.:
 
@@ -353,7 +368,7 @@ präziseste Antwort:
 
 > Die Analyse erzeugt pro Run workload-aggregierte CSV-Dateien für
 > Unsicherheits-, Fehler- und Coverage-Metriken sowie dazu passende Violin-Plots,
-> eine erste Heatmap und eine JSON-Zusammenfassung der Artefakte.
+> eine erste Heatmap, mehrere Cluster-Heatmaps und eine JSON-Zusammenfassung der Artefakte.
 
 Das wichtigste aktuelle Ergebnisformat ist also:
 

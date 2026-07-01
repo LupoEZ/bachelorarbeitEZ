@@ -15,6 +15,7 @@ Outputs (written under the same run directory):
 - `<run_dir>/analysis/workload_aggregate_<value_col>.csv`
 - `<run_dir>/figures/<value_col>_violinplot.png` (optional)
 - `<run_dir>/figures/Inter_y_true_heatmap.png` (optional)
+- `<run_dir>/figures/Inter_y_true_clustermap_*.png` (optional)
 - `<run_dir>/analysis/analysis_summary.json`
 
 This module is designed for non-interactive, headless runs (matplotlib backend "Agg").
@@ -238,6 +239,67 @@ def _plot_inter_y_true_heatmap(df: pd.DataFrame, *, out_path: Path) -> str | Non
     return str(out_path)
 
 
+def _plot_inter_y_true_clustermap(
+    df: pd.DataFrame,
+    *,
+    out_path: Path,
+    metric: str,
+    method: str,
+) -> str | None:
+    """Plot a workload-by-configuration clustermap for `Inter_y_true`.
+
+    Only configuration columns are clustered. Workloads remain in their existing
+    order because there are only a few of them and we want to compare them directly.
+    """
+
+    required = {"workload_id", "config_id", "Inter_y_true"}
+    if not required.issubset(df.columns):
+        return None
+
+    df_heat = df[["workload_id", "config_id", "Inter_y_true"]].dropna()
+    if df_heat.empty:
+        return None
+
+    heatmap_df = (
+        df_heat.pivot_table(
+            index="workload_id",
+            columns="config_id",
+            values="Inter_y_true",
+            aggfunc="mean",
+        )
+        .sort_index(axis=0)
+        .sort_index(axis=1)
+    )
+    if heatmap_df.empty:
+        return None
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    n_workloads, n_configs = heatmap_df.shape
+    fig_width = max(16.0, 0.03 * n_configs)
+    fig_height = max(4.0, 0.6 * n_workloads)
+
+    cg = sns.clustermap(
+        heatmap_df,
+        cmap="viridis",
+        cbar=True,
+        robust=True,
+        xticklabels=False,
+        yticklabels=True,
+        row_cluster=False,
+        col_cluster=True,
+        metric=metric,
+        method=method,
+        linewidths=0.0,
+        figsize=(fig_width, fig_height),
+    )
+    cg.ax_heatmap.set_title(f"Clustermap: workload x config_id (Inter_y_true)\nmetric={metric}, method={method}")
+    cg.ax_heatmap.set_xlabel("config_id")
+    cg.ax_heatmap.set_ylabel("workload_id")
+    cg.savefig(_path_for_savefig(out_path), dpi=200)
+    plt.close(cg.fig)
+    return str(out_path)
+
+
 def _aggregate_metric(df: pd.DataFrame, *, workload_col: str, metric: str) -> pd.DataFrame:
     """Aggregate one analysis metric to workload level.
 
@@ -321,6 +383,29 @@ def analyze_run_dir(
         result["artifacts"]["Inter_y_true_heatmap"] = {
             "heatmap_png": heatmap_path,
         }
+
+    clustermap_specs = [
+        ("euclidean", "ward", "Inter_y_true_clustermap_euclidean_ward.png"),
+        ("cityblock", "average", "Inter_y_true_clustermap_cityblock_average.png"),
+    ]
+    clustermap_paths: list[dict[str, str]] = []
+    for metric_name, method_name, filename in clustermap_specs:
+        clustermap_path = _plot_inter_y_true_clustermap(
+            df,
+            out_path=run_dir / "figures" / filename,
+            metric=metric_name,
+            method=method_name,
+        )
+        if clustermap_path is not None:
+            clustermap_paths.append(
+                {
+                    "metric": metric_name,
+                    "method": method_name,
+                    "heatmap_png": clustermap_path,
+                }
+            )
+    if clustermap_paths:
+        result["artifacts"]["Inter_y_true_clustermaps"] = clustermap_paths
 
     for metric in metrics:
         if metric not in df.columns:

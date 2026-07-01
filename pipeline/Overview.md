@@ -53,6 +53,8 @@ Der Schwerpunkt liegt aktuell auf RQ1:
    - `analysis/workload_aggregate_<metric>.csv`
    - `figures/<metric>_violinplot*.png`
    - `figures/Inter_y_true_heatmap.png`
+   - `figures/Inter_y_true_clustermap_euclidean_ward.png`
+   - `figures/Inter_y_true_clustermap_cityblock_average.png`
    - `analysis/analysis_summary.json`
 
 ## Zentrale Datenübergaben
