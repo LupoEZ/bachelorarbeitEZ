@@ -243,13 +243,16 @@ def _plot_inter_y_true_clustermap(
     df: pd.DataFrame,
     *,
     out_path: Path,
+    cluster_mode: str,
     metric: str,
     method: str,
 ) -> str | None:
     """Plot a workload-by-configuration clustermap for `Inter_y_true`.
 
-    Only configuration columns are clustered. Workloads remain in their existing
-    order because there are only a few of them and we want to compare them directly.
+    The clustering mode controls which axes are clustered:
+    - `c`: only configuration columns
+    - `w`: only workloads
+    - `cw`: both workloads and configuration columns
     """
 
     required = {"workload_id", "config_id", "Inter_y_true"}
@@ -277,6 +280,17 @@ def _plot_inter_y_true_clustermap(
     n_workloads, n_configs = heatmap_df.shape
     fig_width = max(16.0, 0.03 * n_configs)
     fig_height = max(4.0, 0.6 * n_workloads)
+    if cluster_mode == "c":
+        row_cluster = False
+        col_cluster = True
+    elif cluster_mode == "w":
+        row_cluster = True
+        col_cluster = False
+    elif cluster_mode == "cw":
+        row_cluster = True
+        col_cluster = True
+    else:
+        raise ValueError(f"Unsupported cluster_mode: {cluster_mode}")
 
     cg = sns.clustermap(
         heatmap_df,
@@ -285,14 +299,16 @@ def _plot_inter_y_true_clustermap(
         robust=True,
         xticklabels=False,
         yticklabels=True,
-        row_cluster=False,
-        col_cluster=True,
+        row_cluster=row_cluster,
+        col_cluster=col_cluster,
         metric=metric,
         method=method,
         linewidths=0.0,
         figsize=(fig_width, fig_height),
     )
-    cg.ax_heatmap.set_title(f"Clustermap: workload x config_id (Inter_y_true)\nmetric={metric}, method={method}")
+    cg.ax_heatmap.set_title(
+        f"Clustermap: workload x config_id (Inter_y_true)\ncluster={cluster_mode}, metric={metric}, method={method}"
+    )
     cg.ax_heatmap.set_xlabel("config_id")
     cg.ax_heatmap.set_ylabel("workload_id")
     cg.savefig(_path_for_savefig(out_path), dpi=200)
@@ -385,20 +401,26 @@ def analyze_run_dir(
         }
 
     clustermap_specs = [
-        ("euclidean", "ward", "Inter_y_true_clustermap_euclidean_ward.png"),
-        ("cityblock", "average", "Inter_y_true_clustermap_cityblock_average.png"),
+        ("c", "euclidean", "ward", "Inter_y_true_clustermap_c_e_w.png"),
+        ("c", "cityblock", "average", "Inter_y_true_clustermap_c_cb_a.png"),
+        ("w", "euclidean", "ward", "Inter_y_true_clustermap_w_e_w.png"),
+        ("w", "cityblock", "average", "Inter_y_true_clustermap_w_cb_a.png"),
+        ("cw", "euclidean", "ward", "Inter_y_true_clustermap_cw_e_w.png"),
+        ("cw", "cityblock", "average", "Inter_y_true_clustermap_cw_cb_a.png"),
     ]
     clustermap_paths: list[dict[str, str]] = []
-    for metric_name, method_name, filename in clustermap_specs:
+    for cluster_mode, metric_name, method_name, filename in clustermap_specs:
         clustermap_path = _plot_inter_y_true_clustermap(
             df,
             out_path=run_dir / "figures" / filename,
+            cluster_mode=cluster_mode,
             metric=metric_name,
             method=method_name,
         )
         if clustermap_path is not None:
             clustermap_paths.append(
                 {
+                    "cluster_mode": cluster_mode,
                     "metric": metric_name,
                     "method": method_name,
                     "heatmap_png": clustermap_path,

@@ -177,15 +177,28 @@ Die Heatmap wird aus `metrics_per_sample.csv` per Pivot-Tabelle aufgebaut und mi
 
 ### 3.7 Erzeugung zusätzlicher Cluster-Heatmaps
 
-Zusätzlich erzeugt `analysis.py` zwei Cluster-Heatmaps auf derselben
-`workload_id × config_id`-Matrix mit `Inter_y_true` als Zellwert:
+Zusätzlich erzeugt `analysis.py` mehrere Cluster-Heatmaps auf derselben
+`workload_id × config_id`-Matrix mit `Inter_y_true` als Zellwert.
 
-- `metric=euclidean`, `method=ward`
-- `metric=cityblock`, `method=average`
+Varianten:
 
-Dabei werden zunächst **nur die Konfigurationen** geclustert (`col_cluster=True`,
-`row_cluster=False`), sodass die Workloads in ihrer ursprünglichen Reihenfolge
-sichtbar bleiben.
+- nur Konfigurationen geclustert:
+  - `Inter_y_true_clustermap_c_e_w.png`
+  - `Inter_y_true_clustermap_c_cb_a.png`
+- nur Workloads geclustert:
+  - `Inter_y_true_clustermap_w_e_w.png`
+  - `Inter_y_true_clustermap_w_cb_a.png`
+- Konfigurationen und Workloads geclustert:
+  - `Inter_y_true_clustermap_cw_e_w.png`
+  - `Inter_y_true_clustermap_cw_cb_a.png`
+
+Namensschema:
+
+- `c` = nur Konfigurationen
+- `w` = nur Workloads
+- `cw` = beide Achsen
+- `e_w` = `euclidean` + `ward`
+- `cb_a` = `cityblock` + `average`
 
 ### 3.8 Schreiben einer Zusammenfassung
 
@@ -215,8 +228,12 @@ Zusätzlich in `figures/`:
 - `Inter_violinplot_y_true.png`
 - `APE_violinplot*.png`
 - `Inter_y_true_heatmap.png`
-- `Inter_y_true_clustermap_euclidean_ward.png`
-- `Inter_y_true_clustermap_cityblock_average.png`
+- `Inter_y_true_clustermap_c_e_w.png`
+- `Inter_y_true_clustermap_c_cb_a.png`
+- `Inter_y_true_clustermap_w_e_w.png`
+- `Inter_y_true_clustermap_w_cb_a.png`
+- `Inter_y_true_clustermap_cw_e_w.png`
+- `Inter_y_true_clustermap_cw_cb_a.png`
 
 ## 5. Was ist das Ergebnisformat der Analyse?
 
@@ -285,7 +302,7 @@ Die zugehörige `analysis_summary.json` zeigt:
 - je ein Violin-Plot für `Inter` und `APE`
 - zusätzliche `Inter`-Varianten für `99th percentile` und `y_true`
 - eine Heatmap über `workload_id × config_id` auf Basis von `Inter_y_true`
-- zwei zusätzliche Cluster-Heatmaps mit verschiedenen Distanz-/Linkage-Kombinationen
+- mehrere zusätzliche Cluster-Heatmaps für Konfigurationen, Workloads oder beide Achsen
 
 Für `Inter` ergeben sich z. B.:
 
