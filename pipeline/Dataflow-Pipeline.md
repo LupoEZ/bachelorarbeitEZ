@@ -433,6 +433,7 @@ Typische zusätzliche Spalten:
 - `APE`
 - `interval_width`
 - `Inter`
+- `Inter_y_true`
 - `covered`
 
 ### 7.4 `metrics_per_workload_df`
@@ -461,6 +462,8 @@ Typische Spalten:
 - `median_interval_width`
 - `mean_inter`
 - `median_inter`
+- `mean_inter_y_true`
+- `median_inter_y_true`
 - `mae`
 - `mape`
 
@@ -510,7 +513,8 @@ Das ist die Datei-Version von `metrics_per_sample_df`.
 Bedeutung:
 
 - enthält alle Rohspalten aus `predictions_test.csv`
-- ergänzt Sample-Metriken wie `APE`, `interval_width`, `Inter` und `covered`
+- ergänzt Sample-Metriken wie `APE`, `interval_width`, `Inter`, `Inter_y_true`
+  und `covered`
 - ist die zentrale Eingabedatei für Schritt 6
 
 Aus ihr kann man:
@@ -527,7 +531,8 @@ Bedeutung:
 
 - kompakte Workload-Level-Zusammenfassung
 - gut für Vergleiche auf Workload-Ebene
-- direkt geeignet für Tabellen wie Coverage, MAPE oder mittlere prozentuale Intervallbreite pro Workload
+- direkt geeignet für Tabellen wie Coverage, MAPE sowie mittlere prozentuale
+  Intervallbreite relativ zu `y_pred` oder `y_true`
 
 ### 8.5 `run_metadata.json`
 
@@ -596,6 +601,8 @@ Typische Spalten sind:
   - `median_interval_width`
   - `mean_inter`
   - `median_inter`
+  - `mean_inter_y_true`
+  - `median_inter_y_true`
   - `mae`
   - `mape`
 
@@ -604,17 +611,18 @@ Typische Spalten sind:
 Ein Ausschnitt kann z. B. so aussehen:
 
 ```text
-system,source,workload_id,model,cp_method,target_col,alpha,n_total_before_dropna,n_total_after_dropna,n_train,n_test,coverage,mean_interval_width,median_interval_width,mean_inter,median_inter,mae,mape
-jump3r,muehlbauer,beethoven.wav,linear_regression,cv_plus,time,0.1,4196,4196,3356,840,0.8988095238095238,9.907944554948651,9.913099006467132,<mean_inter>,<median_inter>,2.218551618884096,0.25778849226912354
-jump3r,muehlbauer,dual-channel.wav,linear_regression,cv_plus,time,0.1,4196,4196,3356,840,0.905952380952381,2.711897686291482,2.711880799755476,<mean_inter>,<median_inter>,0.5967294738616797,0.23170646149795823
-jump3r,muehlbauer,helix.wav,linear_regression,cv_plus,time,0.1,4196,4196,3356,840,0.9154761904761904,5.077431147355174,5.077464108842699,<mean_inter>,<median_inter>,1.060763254703884,0.2445917368156141
+system,source,workload_id,model,cp_method,target_col,alpha,n_total_before_dropna,n_total_after_dropna,n_train,n_test,coverage,mean_interval_width,median_interval_width,mean_inter,median_inter,mean_inter_y_true,median_inter_y_true,mae,mape
+jump3r,muehlbauer,beethoven.wav,linear_regression,cv_plus,time,0.1,4196,4196,3356,840,0.8988095238095238,9.907944554948651,9.913099006467132,<mean_inter>,<median_inter>,<mean_inter_y_true>,<median_inter_y_true>,2.218551618884096,0.25778849226912354
+jump3r,muehlbauer,dual-channel.wav,linear_regression,cv_plus,time,0.1,4196,4196,3356,840,0.905952380952381,2.711897686291482,2.711880799755476,<mean_inter>,<median_inter>,<mean_inter_y_true>,<median_inter_y_true>,0.5967294738616797,0.23170646149795823
+jump3r,muehlbauer,helix.wav,linear_regression,cv_plus,time,0.1,4196,4196,3356,840,0.9154761904761904,5.077431147355174,5.077464108842699,<mean_inter>,<median_inter>,<mean_inter_y_true>,<median_inter_y_true>,1.060763254703884,0.2445917368156141
 ```
 
 So liest man diese Tabelle:
 
 - jede Zeile steht für **einen Workload**
 - alle Kennzahlen beziehen sich auf das **Testset dieses Workloads**
-- `coverage`, `mean_interval_width` und `mean_inter` beschreiben die Unsicherheitsqualität
+- `coverage`, `mean_interval_width`, `mean_inter` und `mean_inter_y_true`
+  beschreiben die Unsicherheitsqualität
 - `mae` und `mape` beschreiben die Punktvorhersagequalität
 
 ### 9.3 Warum ist `metrics_all` praktisch nützlich?
@@ -670,6 +678,7 @@ willst und keine Sample-Level-Daten mehr brauchst.
 
 - `analysis/workload_aggregate_<metric>.csv`
 - `figures/<metric>_violinplot*.png`
+- `figures/Inter_y_true_heatmap.png`
 - `analysis/analysis_summary.json`
 
 Diese Artefakte sind nachgelagert. Die eigentliche fachliche Primärbasis bleibt

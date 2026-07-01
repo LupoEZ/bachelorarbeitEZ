@@ -18,7 +18,7 @@ Die aktuelle Analyse ist eine **Post-Run-Analyse pro Run-Ordner**.
 Sie nimmt die bereits erzeugte Datei `metrics_per_sample.csv` und analysiert
 bereits berechnete Sample-Metriken weiter. Diese Metriken werden **pro Workload
 deskriptiv aggregiert** und als CSV-Dateien gespeichert. Zusätzlich werden
-diagnostische Violin-Plots erzeugt.
+diagnostische Violin-Plots und eine erste Heatmap erzeugt.
 
 Die Analyse macht aktuell:
 
@@ -95,6 +95,7 @@ Sample-Metriken wie:
 - `APE`
 - `interval_width`
 - `Inter`
+- `Inter_y_true`
 - `covered`
 
 Damit ist `metrics_per_sample.csv` die einzige Pflichtbasis für die aktuelle
@@ -159,7 +160,22 @@ Dateien auf.
 Das ist besonders bei `lingeling` wichtig, weil dort sehr viele Workloads
 analysiert werden.
 
-### 3.6 Schreiben einer Zusammenfassung
+Für `Inter` entstehen zusätzlich:
+
+- eine auf das 99. Perzentil begrenzte Variante
+- eine Variante auf Basis von `Inter_y_true`
+
+### 3.6 Erzeugung einer ersten Heatmap
+
+Zusätzlich erzeugt `analysis.py` eine erste Heatmap für RQ1:
+
+- Dimensionen: `workload_id × config_id`
+- Werte: `Inter_y_true`
+
+Die Heatmap wird aus `metrics_per_sample.csv` per Pivot-Tabelle aufgebaut und mit
+`seaborn.heatmap(...)` gezeichnet.
+
+### 3.7 Schreiben einer Zusammenfassung
 
 Zum Schluss entsteht:
 
@@ -184,7 +200,9 @@ Pro Run entstehen aktuell:
 Zusätzlich in `figures/`:
 
 - `Inter_violinplot*.png`
+- `Inter_violinplot_y_true.png`
 - `APE_violinplot*.png`
+- `Inter_y_true_heatmap.png`
 
 ## 5. Was ist das Ergebnisformat der Analyse?
 
@@ -251,6 +269,8 @@ Die zugehörige `analysis_summary.json` zeigt:
 - 6 Workloads
 - je eine CSV pro Metrik
 - je ein Violin-Plot für `Inter` und `APE`
+- zusätzliche `Inter`-Varianten für `99th percentile` und `y_true`
+- eine Heatmap über `workload_id × config_id` auf Basis von `Inter_y_true`
 
 Für `Inter` ergeben sich z. B.:
 
@@ -332,8 +352,8 @@ Wenn man fragt "Was kommt aktuell aus der Analyse-Pipeline heraus?", dann ist di
 präziseste Antwort:
 
 > Die Analyse erzeugt pro Run workload-aggregierte CSV-Dateien für
-> Unsicherheits-, Fehler- und Coverage-Metriken sowie dazu passende Violin-Plots und
-> eine JSON-Zusammenfassung der Artefakte.
+> Unsicherheits-, Fehler- und Coverage-Metriken sowie dazu passende Violin-Plots,
+> eine erste Heatmap und eine JSON-Zusammenfassung der Artefakte.
 
 Das wichtigste aktuelle Ergebnisformat ist also:
 

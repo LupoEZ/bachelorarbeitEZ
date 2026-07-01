@@ -52,6 +52,7 @@ Der Schwerpunkt liegt aktuell auf RQ1:
 7. In **Schritt 6** liest `analysis.py` die Metrik-Artefakte aus Schritt 5 und schreibt:
    - `analysis/workload_aggregate_<metric>.csv`
    - `figures/<metric>_violinplot*.png`
+   - `figures/Inter_y_true_heatmap.png`
    - `analysis/analysis_summary.json`
 
 ## Zentrale Datenübergaben
@@ -110,10 +111,11 @@ Schritt 5 ergänzt diese Daten um zentrale Metrikartefakte:
 - `metrics_per_sample.csv`
   eine kumulative Datei mit allen Rohspalten aus `predictions_test.csv` plus
   berechneten Sample-Metriken wie `abs_error`, `APE`, `interval_width`,
-  `Inter` und `covered`
+  `Inter`, `Inter_y_true` und `covered`
 - `metrics_per_workload.csv`
   eine Zeile pro Workload mit zusammengefassten Qualitäts- und
-  Unsicherheitsmetriken, inklusive `mean_inter` und `median_inter`
+  Unsicherheitsmetriken, inklusive `mean_inter`, `median_inter`,
+  `mean_inter_y_true` und `median_inter_y_true`
 
 ## Wichtigste Dateien
 

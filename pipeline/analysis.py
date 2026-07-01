@@ -9,11 +9,12 @@ It reads `metrics_per_sample.csv` and derives:
 Inputs:
 - `<run_dir>/metrics_per_sample.csv` with at least:
   - `workload_id` (workload identifier)
-  - one or more numeric metric columns already computed in step 5 (e.g. `APE`, `Inter`)
+  - one or more numeric metric columns already computed in step 5 (e.g. `APE`, `Inter`, `Inter_y_true`)
 
 Outputs (written under the same run directory):
 - `<run_dir>/analysis/workload_aggregate_<value_col>.csv`
 - `<run_dir>/figures/<value_col>_violinplot.png` (optional)
+- `<run_dir>/figures/Inter_y_true_heatmap.png` (optional)
 - `<run_dir>/analysis/analysis_summary.json`
 
 This module is designed for non-interactive, headless runs (matplotlib backend "Agg").
@@ -184,6 +185,59 @@ def _plot_workload_violinplots_chunked(
     return out_paths
 
 
+def _plot_inter_y_true_heatmap(df: pd.DataFrame, *, out_path: Path) -> str | None:
+    """Plot a workload-by-configuration heatmap for `Inter_y_true`.
+
+    Rows represent workloads and columns represent configuration ids. Cell values
+    are the sample-level `Inter_y_true` metric.
+    """
+
+    required = {"workload_id", "config_id", "Inter_y_true"}
+    if not required.issubset(df.columns):
+        return None
+
+    df_heat = df[["workload_id", "config_id", "Inter_y_true"]].dropna()
+    if df_heat.empty:
+        return None
+
+    heatmap_df = (
+        df_heat.pivot_table(
+            index="workload_id",
+            columns="config_id",
+            values="Inter_y_true",
+            aggfunc="mean",
+        )
+        .sort_index(axis=0)
+        .sort_index(axis=1)
+    )
+    if heatmap_df.empty:
+        return None
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    n_workloads, n_configs = heatmap_df.shape
+    fig_width = max(16.0, 0.03 * n_configs)
+    fig_height = max(4.0, 0.6 * n_workloads)
+
+    plt.figure(figsize=(fig_width, fig_height))
+    sns.heatmap(
+        heatmap_df,
+        cmap="viridis",
+        cbar=True,
+        robust=True,
+        xticklabels=False,
+        yticklabels=True,
+        square=False,
+        linewidths=0.0,
+    )
+    plt.title("Heatmap: workload x config_id (Inter_y_true)")
+    plt.xlabel("config_id")
+    plt.ylabel("workload_id")
+    plt.tight_layout()
+    plt.savefig(_path_for_savefig(out_path), dpi=200)
+    plt.close()
+    return str(out_path)
+
+
 def _aggregate_metric(df: pd.DataFrame, *, workload_col: str, metric: str) -> pd.DataFrame:
     """Aggregate one analysis metric to workload level.
 
@@ -259,6 +313,15 @@ def analyze_run_dir(
         "artifacts": {},
     }
 
+    heatmap_path = _plot_inter_y_true_heatmap(
+        df,
+        out_path=run_dir / "figures" / "Inter_y_true_heatmap.png",
+    )
+    if heatmap_path is not None:
+        result["artifacts"]["Inter_y_true_heatmap"] = {
+            "heatmap_png": heatmap_path,
+        }
+
     for metric in metrics:
         if metric not in df.columns:
             raise KeyError(
@@ -311,6 +374,26 @@ def analyze_run_dir(
                             filename_suffix="_99",
                         )
                     )
+
+                if "Inter_y_true" in df.columns:
+                    spec_inter_y_true = AnalysisSpec(
+                        value_col="Inter_y_true",
+                        value_cols=None,
+                        workload_col=spec.workload_col,
+                        plot_chunk_size=spec.plot_chunk_size,
+                    )
+                    df_inter_y_true = df[[spec.workload_col, "Inter_y_true"]].dropna()
+                    if not df_inter_y_true.empty:
+                        violinplot_paths.extend(
+                            _plot_workload_violinplots_chunked(
+                                df_inter_y_true,
+                                spec=spec_inter_y_true,
+                                out_dir=run_dir / "figures",
+                                title_prefix="Violin plot per workload (normalized by y_true)",
+                                filename_stem="Inter",
+                                filename_suffix="_y_true",
+                            )
+                        )
 
             metric_result["violinplot_pngs"] = violinplot_paths
 

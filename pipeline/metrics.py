@@ -79,6 +79,7 @@ def compute_metrics_per_sample(
     ape = abs_error / np.maximum(np.abs(y_true), spec.eps)
     interval_width = np.abs(pi_upper - pi_lower)
     inter = interval_width / np.maximum(np.abs(y_pred), spec.eps)
+    inter_y_true = interval_width / np.maximum(np.abs(y_true), spec.eps)
     covered = ((y_true >= pi_lower) & (y_true <= pi_upper)).astype(float)
 
     return df.assign(
@@ -86,6 +87,7 @@ def compute_metrics_per_sample(
         APE=ape,
         interval_width=interval_width,
         Inter=inter,
+        Inter_y_true=inter_y_true,
         covered=covered,
     )
 
@@ -113,6 +115,8 @@ def _aggregate_workload(
         "median_interval_width": float(df_workload["interval_width"].median()),
         "mean_inter": float(df_workload["Inter"].mean()),
         "median_inter": float(df_workload["Inter"].median()),
+        "mean_inter_y_true": float(df_workload["Inter_y_true"].mean()),
+        "median_inter_y_true": float(df_workload["Inter_y_true"].median()),
         "mae": float(mae_score(y_true=y_true, y_pred=y_pred)),
         "mape": float(mape_score(y_true=y_true, y_pred=y_pred)),
         "mean_abs_error": float(df_workload["abs_error"].mean()),
@@ -226,7 +230,7 @@ def compute_metrics_for_run_dir(
             "sample_rows": int(len(metrics_per_sample_df)),
             "workload_rows": int(len(metrics_per_workload_df)),
         },
-        "sample_metric_columns": ["abs_error", "APE", "interval_width", "Inter", "covered"],
+        "sample_metric_columns": ["abs_error", "APE", "interval_width", "Inter", "Inter_y_true", "covered"],
     }
     write_json(summary_path, summary)
 
