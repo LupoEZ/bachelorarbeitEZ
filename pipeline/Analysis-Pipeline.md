@@ -87,6 +87,7 @@ Sie enthält sowohl Test-Sample-Level-Rohdaten als auch bereits berechnete
 Sample-Metriken wie:
 
 - `workload_id`
+- optional `workload_ladder`
 - `config_id`
 - `y_true`
 - `y_pred`

@@ -12,6 +12,7 @@ Der Schwerpunkt liegt aktuell auf RQ1:
 - Import bereits vorhandener Messdaten
 - Vereinheitlichung in ein gemeinsames Datenschema
 - workload-separates Training von ML-Modellen
+- global ausgerichtete `config_id`-Train/Test-Splits für workload-übergreifend vergleichbare Konfigurationen
 - Unsicherheitsquantifizierung mit CV+
 - Schreiben reproduzierbarer Run-Artefakte
 
@@ -33,7 +34,9 @@ Der Schwerpunkt liegt aktuell auf RQ1:
 
 ## End-to-End-Workflow
 
-1. Rohdaten eines Systems liegen unter `BachelorarbeitEZ/pipeline/data/raw/<system>/`.
+1. Rohdaten eines Systems liegen je nach Herkunft entweder unter
+   `BachelorarbeitEZ/pipeline/data/raw/<system>/` oder in einem system-spezifischen
+   Messordner (z. B. `BachelorarbeitEZ/postgresql-messungen/.../aggregated_measurements.csv`).
 2. Ein Importer liest diese Daten und schreibt:
    - `BachelorarbeitEZ/pipeline/data/processed/<system>.csv`
    - `BachelorarbeitEZ/pipeline/data/processed/<system>_metadata.json`
@@ -74,14 +77,18 @@ Wichtige gemeinsame Spalten sind:
 - `config_id`
 - eine oder mehrere Target-Spalten
 - die Feature-Spalten für das ML-Modell
+- optionale Kontextspalten für spätere Analysen (z. B. `workload_ladder`)
 
 Zusätzlich schreiben die Importer Metadaten. Besonders wichtig ist:
 
 - `columns.feature_columns`
+- optional `columns.context_columns`
 
 Diese Liste definiert verbindlich, welche Spalten später als Modell-Features
 verwendet werden. Die Pipeline verlässt sich auf diese Metadaten und versucht
-die Features nicht selbst zu erraten.
+die Features nicht selbst zu erraten. Optionale `context_columns` werden nicht
+für das Modelltraining genutzt, aber in Schritt 4/5 an die Artefakte
+weitergegeben.
 
 ### 2. Processed Dataset -> Pipeline
 
@@ -94,6 +101,7 @@ die Features nicht selbst zu erraten.
 
 - den verarbeiteten Datensatz
 - die Metadaten mit `feature_columns`
+- optional `context_columns`, die durch die Artefakte propagiert werden
 - ein Modell (`linear_regression` oder `random_forest`)
 - eine CP-Methode (`cv_plus`)
 - eine `RunSpec`
@@ -105,6 +113,7 @@ Die Pipeline schreibt in Schritt 4 die Rohartefakte des Experiments:
 
 - `predictions_test.csv`
   eine Zeile pro Test-Sample mit Vorhersage, wahrem Wert und Prediction Interval
+  sowie optionalen Kontextspalten wie `workload_ladder`
 - `experiment_per_workload.csv`
   eine Zeile pro Workload mit experimentellem Kontext wie Datenmengen,
   Trainings-/Testgröße und Status des Runs
@@ -141,6 +150,8 @@ Schritt 5 ergänzt diese Daten um zentrale Metrikartefakte:
   Importer für jump3r.
 - `data_import/import_lingeling.py`
   Importer für lingeling.
+- `data_import/import_postgresql.py`
+  Importer für PostgreSQL-Leiter-Messungen.
 
 ## Empfohlene Lesereihenfolge
 

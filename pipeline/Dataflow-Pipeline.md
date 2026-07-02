@@ -34,10 +34,11 @@ Der Datenfluss ist aktuell:
 
 ## 1. Rohdaten der Softwaresysteme
 
-Aktuell unterstützt die Pipeline zwei Systeme:
+Aktuell unterstützt die Pipeline drei Systeme:
 
 - `jump3r`
 - `lingeling`
+- `postgresql`
 
 Beide Systeme haben unterschiedliche Rohformate. Die Importer bringen sie auf
 ein gemeinsames internes Schema.
@@ -121,6 +122,7 @@ Die Vereinheitlichung passiert in:
 
 - `data_import/import_jump3r.py`
 - `data_import/import_lingeling.py`
+- `data_import/import_postgresql.py`
 
 Ziel ist ein **kanonisches Processed Dataset** pro System.
 
@@ -134,6 +136,7 @@ Ein verarbeiteter Datensatz enthält mindestens:
 - `config_id`
 - eine oder mehrere `metric_columns` als Targets
 - `feature_columns` für das Modell
+- optional `context_columns` für spätere Analysen
 
 Die eigentliche Schema-Basis liegt in `utils/schema.py`.
 
@@ -189,6 +192,23 @@ lingeling,lesoil,g2-ACG-15-10p1,1,,,,1,3,...
 
 Die leeren Felder bei den Targets bedeuten hier: im Import als fehlend markiert.
 
+### 2.4 Verarbeitung `postgresql`
+
+Importer:
+
+- liest eine aggregierte Mess-CSV aus `BachelorarbeitEZ/postgresql-messungen/.../aggregated_measurements.csv`
+- übernimmt `workload_id` und `config_id` direkt aus der Aggregation
+- bildet die Targets auf `throughput` und `energy_total` ab
+- normalisiert die `pg_*`-Konfigurationsspalten auf numerische Werte
+- leitet `workload_ladder` als `<benchmark>_<ladder_id>` ab
+
+Ergebnis:
+
+- eine lange Tabelle über alle PostgreSQL-Workloads
+- Targets: `throughput`, `energy_total`
+- Features: `pg_fsync`, ..., `pg_work_mem`
+- optionale Kontextspalte: `workload_ladder`
+
 ## 3. Externe Artefakte nach dem Import
 
 Nach dem Import gibt es pro System genau zwei zentrale Dateien:
@@ -202,8 +222,10 @@ Für die aktuellen Systeme:
 - `BachelorarbeitEZ/pipeline/data/processed/jump3r_metadata.json`
 - `BachelorarbeitEZ/pipeline/data/processed/lingeling.csv`
 - `BachelorarbeitEZ/pipeline/data/processed/lingeling_metadata.json`
+- `BachelorarbeitEZ/pipeline/data/processed/postgresql.csv`
+- `BachelorarbeitEZ/pipeline/data/processed/postgresql_metadata.json`
 
-### 3.1 Was ist `jump3r.csv` / `lingeling.csv`?
+### 3.1 Was ist `jump3r.csv` / `lingeling.csv` / `postgresql.csv`?
 
 Diese Dateien sind die **kanonischen System-Datensätze**, mit denen die
 eigentliche Pipeline arbeitet.
@@ -213,7 +235,7 @@ Sie sind:
 - bereits vereinheitlicht,
 - bereits typisiert,
 - bereits mit festen ID-Spalten versehen,
-- und enthalten alle Modell-Features sowie die möglichen Targets.
+- und enthalten alle Modell-Features, die möglichen Targets und optionalen Analyse-Kontext.
 
 Man kann sie als den **offiziellen Input der Analysepipeline** verstehen.
 
@@ -226,6 +248,7 @@ Wichtige Bereiche:
 - `columns.id_columns`
 - `columns.metric_columns`
 - `columns.feature_columns`
+- optional `columns.context_columns`
 - `quality_checks`
 - `raw_paths`
 - `output_paths`
@@ -234,8 +257,11 @@ Wichtige Bereiche:
 Besonders wichtig für die Pipeline ist:
 
 - `columns.feature_columns`
+- optional `columns.context_columns`
 
 Nur diese Liste definiert, welche Spalten als Modell-Features verwendet werden.
+`context_columns` wie `workload_ladder` werden nicht trainiert, aber in Schritt 4/5
+an die Artefakte weitergegeben.
 
 Beispiel `jump3r_metadata.json`:
 
@@ -293,6 +319,7 @@ Ergebnis ist ein Dictionary:
 datasets = {
     "jump3r": {"df": df_sys, "meta": meta_sys},
     "lingeling": {"df": df_sys, "meta": meta_sys},
+    "postgresql": {"df": df_sys, "meta": meta_sys},
 }
 ```
 
@@ -328,6 +355,8 @@ Wichtig:
 
 - `linear_regression` wird in `ml.py` als `Lasso` umgesetzt
 - `random_forest` wird als `RandomForestRegressor` umgesetzt
+- der Standard-Split im Notebook verwendet einen globalen `config_id`-Split, damit
+  Test-Konfigurationen möglichst workload-übergreifend vergleichbar bleiben
 
 ## 6. Was passiert in `run_pipeline(...)`?
 
@@ -360,6 +389,13 @@ Verarbeitungsschritte pro Workload:
 6. CV+-Prediction-Intervals
 7. Sammlung der **Rohvorhersagen** für CSV-Artefakte
 
+Der Split kann dabei in zwei Modi laufen:
+
+- `row_random`: bisheriges Verhalten, jeder Workload wird zeilenbasiert separat gesplittet
+- `config_id_global`: einmalige globale Aufteilung der `config_id` pro Run; jeder
+  Workload verwendet dann möglichst dieselben Train-/Test-Konfigurationen, soweit
+  sie für diesen Workload vorhanden sind
+
 ## 7. Welche internen Datenformate entstehen dabei?
 
 ### 7.1 `predictions_df`
@@ -375,6 +411,7 @@ Typische Spalten:
 - `system`
 - `source`
 - `workload_id`
+- optional `workload_ladder`
 - `config_id`
 - `model`
 - `cp_method`
@@ -400,6 +437,7 @@ Typische Spalten:
 - `system`
 - `source`
 - `workload_id`
+- optional `workload_ladder`
 - `model`
 - `cp_method`
 - `target_col`
@@ -426,6 +464,7 @@ Wichtig:
 
 - es übernimmt die Sample-Level-Rohspalten aus `predictions_df`
 - es ergänzt zentral berechnete Sample-Metriken
+- optionale Kontextspalten wie `workload_ladder` bleiben erhalten
 
 Typische zusätzliche Spalten:
 
@@ -449,6 +488,7 @@ Typische Spalten:
 - `system`
 - `source`
 - `workload_id`
+- optional `workload_ladder`
 - `model`
 - `cp_method`
 - `target_col`
@@ -492,6 +532,7 @@ Bedeutung:
 - enthält die Prediction Intervals pro Testpunkt
 - enthält `config_id`, sodass gleiche Konfigurationen über Workloads hinweg
   ausgerichtet werden können
+- enthält optionale Kontextspalten wie `workload_ladder`
 
 Diese Datei ist der **wichtigste Rohdatenträger für spätere Metrikberechnungen**,
 weil sie die feinste experimentelle Auflösung enthält.
@@ -516,6 +557,7 @@ Bedeutung:
 - ergänzt Sample-Metriken wie `APE`, `interval_width`, `Inter`, `Inter_y_true`
   und `covered`
 - ist die zentrale Eingabedatei für Schritt 6
+- macht damit auch Leiter-Zuordnungen direkt auf Sample-Ebene verfügbar
 
 Aus ihr kann man:
 

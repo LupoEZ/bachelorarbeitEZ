@@ -21,6 +21,7 @@ SCHEMA_VERSION = "2026-01-23"
 COL_SYSTEM = "system"
 COL_SOURCE = "source"
 COL_WORKLOAD_ID = "workload_id"
+COL_WORKLOAD_LADDER = "workload_ladder"
 COL_CONFIG_ID = "config_id"
 COL_CONFIG_SIGNATURE = "config_signature"  # fallback if no stable numeric/explicit ID exists
 
@@ -37,12 +38,15 @@ ALLOWED_TARGETS: Mapping[str, Sequence[str]] = {
     "jump3r": ("time",),
     # Lesoil input_sensitivity/data/lingeling/*.csv
     "lingeling": ("conflicts", "cps", "reductions"),
+    # Eigene PostgreSQL-Messungen
+    "postgresql": ("throughput", "energy_total"),
 }
 
 DEFAULT_TARGET: Mapping[str, str] = {
     "jump3r": "time",
     # pragmatic default; can be overridden per run via target_col
     "lingeling": "cps",
+    "postgresql": "throughput",
 }
 
 def get_allowed_targets(system: str) -> Sequence[str]:
@@ -101,6 +105,22 @@ def get_feature_columns_from_metadata(meta: Mapping[str, Any]) -> list[str] | No
     if isinstance(feats, list) and all(isinstance(x, str) for x in feats):
         return feats
     return None
+
+
+def get_context_columns_from_metadata(meta: Mapping[str, Any]) -> list[str]:
+    """Return optional context columns that should be forwarded to artefacts.
+
+    These columns are *not* used as ML features. They are carried through step 4/5 so
+    later analyses can group or filter samples without reparsing workload ids.
+    """
+
+    cols = meta.get("columns", {})
+    if not isinstance(cols, Mapping):
+        return []
+    context_cols = cols.get("context_columns")
+    if isinstance(context_cols, list) and all(isinstance(x, str) for x in context_cols):
+        return context_cols
+    return []
 
 
 @dataclass(frozen=True)

@@ -20,6 +20,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 ModelName = Literal["linear_regression", "random_forest"]
+SplitMode = Literal["row_random", "config_id_global"]
 
 
 @dataclass(frozen=True)
@@ -29,10 +30,14 @@ class SplitSpec:
     Attributes:
         test_size: Fraction of samples used for the test set.
         random_state: Seed used for shuffling/splitting and (where applicable) models.
+        mode: Split strategy. `row_random` reproduces the previous per-workload row split.
+            `config_id_global` defines one global train/test partition over config ids and
+            reuses it for all workloads of the same run.
     """
 
     test_size: float = 0.2
     random_state: int = 42
+    mode: SplitMode = "row_random"
 
 
 def make_model(model: ModelName, *, random_state: int) -> Any:
@@ -83,6 +88,44 @@ def split_train_test(df: pd.DataFrame, *, split: SplitSpec) -> tuple[pd.DataFram
         random_state=split.random_state,
         shuffle=True,
     )
+    return train_df.reset_index(drop=True), test_df.reset_index(drop=True)
+
+
+def build_global_config_split(
+    df: pd.DataFrame,
+    *,
+    config_col: str,
+    split: SplitSpec,
+) -> tuple[set[int], set[int]]:
+    """Split unique config ids once for a full run and reuse them across workloads."""
+
+    if split.mode != "config_id_global":
+        raise ValueError(f"build_global_config_split requires mode='config_id_global', got {split.mode!r}")
+
+    config_ids = [int(x) for x in sorted(pd.unique(df[config_col]))]
+    if len(config_ids) < 2:
+        raise ValueError("Need at least two distinct config ids for a global config split.")
+
+    train_ids, test_ids = train_test_split(
+        config_ids,
+        test_size=split.test_size,
+        random_state=split.random_state,
+        shuffle=True,
+    )
+    return {int(x) for x in train_ids}, {int(x) for x in test_ids}
+
+
+def split_train_test_by_config(
+    df: pd.DataFrame,
+    *,
+    config_col: str,
+    train_config_ids: set[int],
+    test_config_ids: set[int],
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Apply a precomputed global config-id split to one workload dataframe."""
+
+    train_df = df[df[config_col].isin(train_config_ids)].copy()
+    test_df = df[df[config_col].isin(test_config_ids)].copy()
     return train_df.reset_index(drop=True), test_df.reset_index(drop=True)
 
 def as_numpy_xy(df: pd.DataFrame, *, feature_cols: list[str], target_col: str) -> tuple[np.ndarray, np.ndarray]:

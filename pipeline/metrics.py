@@ -175,6 +175,14 @@ def aggregate_metrics_per_workload(
         "status",
         "reason",
     ]
+    optional_context_cols = [
+        c for c in experiment_per_workload_df.columns
+        if c not in context_cols
+        and c not in {"coverage", "mean_interval_width", "median_interval_width", "mean_inter", "median_inter",
+                      "mean_inter_y_true", "median_inter_y_true", "mae", "mape", "mean_abs_error",
+                      "median_abs_error", "mean_ape", "median_ape"}
+    ]
+    context_cols = context_cols + optional_context_cols
     metrics_per_workload_df = metrics_per_workload_df.merge(
         experiment_per_workload_df[context_cols],
         on=["system", "source", "workload_id", "model", "cp_method", "target_col", "alpha"],

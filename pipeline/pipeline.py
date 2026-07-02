@@ -34,7 +34,15 @@ from typing import Any, Literal
 
 import pandas as pd
 
-from ml import ModelName, SplitSpec, as_numpy_xy, make_model, split_train_test
+from ml import (
+    ModelName,
+    SplitSpec,
+    as_numpy_xy,
+    build_global_config_split,
+    make_model,
+    split_train_test,
+    split_train_test_by_config,
+)
 from uq.conformal import CvPlusSpec, predict_intervals_cv_plus
 from utils.io_utils import ensure_dirs, now_utc_iso, write_json
 from utils.schema import (
@@ -42,6 +50,7 @@ from utils.schema import (
     COL_SOURCE,
     COL_SYSTEM,
     COL_WORKLOAD_ID,
+    get_context_columns_from_metadata,
     get_feature_columns_from_metadata,
     validate_target_col,
 )
@@ -118,6 +127,23 @@ def load_processed(*, processed_csv: Path, metadata_json: Path) -> tuple[pd.Data
     return df, meta
 
 
+def _workload_context_row(
+    *,
+    df_workload: pd.DataFrame,
+    context_cols: list[str],
+) -> dict[str, Any]:
+    """Extract optional per-workload context columns from the first available row."""
+
+    context: dict[str, Any] = {}
+    if df_workload.empty:
+        return context
+    first = df_workload.iloc[0]
+    for col in context_cols:
+        if col in df_workload.columns:
+            context[col] = first[col]
+    return context
+
+
 def run_pipeline(
     *,
     df: pd.DataFrame,
@@ -173,11 +199,22 @@ def run_pipeline(
     feature_cols = get_feature_columns_from_metadata(meta)
     if feature_cols is None:
         raise ValueError("Metadata missing columns.feature_columns; importers should populate this.")
+    context_cols = [c for c in get_context_columns_from_metadata(meta) if c in df.columns]
 
     ensure_dirs(out_dir, create_figures_dir=True)
 
     # Each workload gets its own model fit + prediction interval computation.
     workloads = sorted(df[COL_WORKLOAD_ID].unique())
+    global_train_config_ids: set[int] | None = None
+    global_test_config_ids: set[int] | None = None
+
+    if spec.split.mode == "config_id_global":
+        valid_df = df.dropna(subset=[spec.target_col] + feature_cols + [COL_CONFIG_ID]).copy()  # type: ignore
+        global_train_config_ids, global_test_config_ids = build_global_config_split(
+            valid_df,
+            config_col=COL_CONFIG_ID,
+            split=spec.split,
+        )
 
     pred_rows: list[pd.DataFrame] = []
     experiment_rows: list[dict[str, Any]] = []
@@ -190,6 +227,7 @@ def run_pipeline(
         # Basic cleaning: enforce that target/features/config id exist for every sample.
         df_workload = df_workload.dropna(subset=[spec.target_col] + feature_cols + [COL_CONFIG_ID]) # type: ignore
         n_after_dropna = int(len(df_workload))
+        workload_context = _workload_context_row(df_workload=df_workload, context_cols=context_cols)
 
         # Guard: skip workloads with too few usable samples
         if n_after_dropna < 20:
@@ -208,6 +246,7 @@ def run_pipeline(
                     "n_test": 0,
                     "status": "skipped",
                     "reason": "too_few_samples_after_dropna",
+                    **workload_context,
                 }
             )
             continue
@@ -217,7 +256,17 @@ def run_pipeline(
 
         if cp_method == "cv_plus":
             # CV+ uses only a train/test split; calibration happens via cross-validation on train.
-            train_df, test_df = split_train_test(df_workload, split=spec.split)
+            if spec.split.mode == "config_id_global":
+                if global_train_config_ids is None or global_test_config_ids is None:
+                    raise ValueError("Global config split requested, but no config-id partition was prepared.")
+                train_df, test_df = split_train_test_by_config(
+                    df_workload,
+                    config_col=COL_CONFIG_ID,
+                    train_config_ids=global_train_config_ids,
+                    test_config_ids=global_test_config_ids,
+                )
+            else:
+                train_df, test_df = split_train_test(df_workload, split=spec.split)
             if len(train_df) < 2 or len(test_df) < 2:
                 experiment_rows.append(
                     {
@@ -234,6 +283,7 @@ def run_pipeline(
                         "n_test": int(len(test_df)),
                         "status": "skipped",
                         "reason": "too_few_samples_after_split",
+                        **workload_context,
                     }
                 )
                 continue
@@ -258,6 +308,7 @@ def run_pipeline(
                     "n_test": int(len(test_df)),
                     "status": "skipped",
                     "reason": "cv_n_splits_too_large_for_train",
+                    **workload_context,
                 }
             )
             continue
@@ -290,6 +341,7 @@ def run_pipeline(
                 "n_test": int(len(test_df)),
                 "status": "success",
                 "reason": "",
+                **workload_context,
             }
         )
 
@@ -310,6 +362,9 @@ def run_pipeline(
                 "pi_upper": y_upper,
             }
         )
+        for col in context_cols:
+            if col in test_df.columns:
+                pred_df[col] = test_df[col].reset_index(drop=True)
         pred_rows.append(pred_df)
 
     predictions_df = pd.concat(pred_rows, ignore_index=True) if pred_rows else pd.DataFrame()
@@ -328,6 +383,14 @@ def run_pipeline(
         "model": model,
         "cp_method": cp_method,
         "feature_columns": feature_cols,
+        "context_columns": context_cols,
+        "split_assignment": {
+            "mode": spec.split.mode,
+            "n_train_config_ids": len(global_train_config_ids) if global_train_config_ids is not None else None,
+            "n_test_config_ids": len(global_test_config_ids) if global_test_config_ids is not None else None,
+            "train_config_ids": sorted(global_train_config_ids) if global_train_config_ids is not None else None,
+            "test_config_ids": sorted(global_test_config_ids) if global_test_config_ids is not None else None,
+        },
         "paths": {
             "predictions_test": str(preds_path),
             "experiment_per_workload": str(experiment_path),
