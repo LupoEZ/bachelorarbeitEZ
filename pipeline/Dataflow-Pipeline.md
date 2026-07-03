@@ -30,7 +30,8 @@ Der Datenfluss ist aktuell:
    - `metrics_per_workload.csv`
    - `metrics/metrics_summary.json`
 7. Im Notebook Aggregation aller `metrics_per_workload.csv` zu `metrics_all`
-8. Schritt 6 führt optionale Post-Run-Analyse auf Basis von `metrics_per_sample.csv` aus
+8. Ein separates Plot-Notebook nutzt `metrics_per_sample.csv` und
+   `metrics_per_workload.csv` fuer interaktive Visualisierung und spaetere Tabellen
 
 ## 1. Rohdaten der Softwaresysteme
 
@@ -556,7 +557,7 @@ Bedeutung:
 - enthält alle Rohspalten aus `predictions_test.csv`
 - ergänzt Sample-Metriken wie `APE`, `interval_width`, `Inter`, `Inter_y_true`
   und `covered`
-- ist die zentrale Eingabedatei für Schritt 6
+- ist die zentrale Eingabedatei fuer das nachgelagerte Plotting-Notebook
 - macht damit auch Leiter-Zuordnungen direkt auf Sample-Ebene verfügbar
 
 Aus ihr kann man:
@@ -714,23 +715,18 @@ und notebook-übergreifend:
 Diese sind die richtige Basis, wenn du bereits auf Workload-Level vergleichen
 willst und keine Sample-Level-Daten mehr brauchst.
 
-### 10.3 Für die bereits implementierte Nachanalyse
+### 10.3 Fuer die nachgelagerte Plot-Erstellung
 
-`analysis.py` liest `metrics_per_sample.csv` und erzeugt weitere Artefakte:
+Das separate Notebook `Plotting.ipynb` liest `metrics_per_sample.csv` und
+`metrics_per_workload.csv` direkt ein.
 
-- `analysis/workload_aggregate_<metric>.csv`
-- `figures/<metric>_violinplot*.png`
-- `figures/Inter_y_true_heatmap.png`
-- `figures/Inter_y_true_clustermap_c_e_w.png`
-- `figures/Inter_y_true_clustermap_c_cb_a.png`
-- `figures/Inter_y_true_clustermap_w_e_w.png`
-- `figures/Inter_y_true_clustermap_w_cb_a.png`
-- `figures/Inter_y_true_clustermap_cw_e_w.png`
-- `figures/Inter_y_true_clustermap_cw_cb_a.png`
-- `analysis/analysis_summary.json`
+Dadurch gilt:
 
-Diese Artefakte sind nachgelagert. Die eigentliche fachliche Primärbasis bleibt
-aber `metrics_per_sample.csv`.
+- Plots entstehen interaktiv und zellweise
+- der Plot-Code liegt direkt bei der jeweiligen Visualisierung
+- einzelne Plots koennen schnell systemspezifisch angepasst werden
+
+Die eigentliche fachliche Primaerbasis bleibt aber `metrics_per_sample.csv`.
 
 ## 11. Praktische Orientierung: Welche Datei lese ich wofür?
 

@@ -52,17 +52,8 @@ Der Schwerpunkt liegt aktuell auf RQ1:
    - `metrics_per_sample.csv`
    - `metrics_per_workload.csv`
    - `metrics/metrics_summary.json`
-7. In **Schritt 6** liest `analysis.py` die Metrik-Artefakte aus Schritt 5 und schreibt:
-   - `analysis/workload_aggregate_<metric>.csv`
-   - `figures/<metric>_violinplot*.png`
-   - `figures/Inter_y_true_heatmap.png`
-   - `figures/Inter_y_true_clustermap_c_e_w.png`
-   - `figures/Inter_y_true_clustermap_c_cb_a.png`
-   - `figures/Inter_y_true_clustermap_w_e_w.png`
-   - `figures/Inter_y_true_clustermap_w_cb_a.png`
-   - `figures/Inter_y_true_clustermap_cw_e_w.png`
-   - `figures/Inter_y_true_clustermap_cw_cb_a.png`
-   - `analysis/analysis_summary.json`
+7. Die eigentliche **Plot-Erstellung** erfolgt danach interaktiv in `Plotting.ipynb`.
+   Dort wird pro Zelle genau ein Plot direkt aus den Metrik-Artefakten erzeugt.
 
 ## Zentrale Datenübergaben
 
@@ -135,7 +126,10 @@ Schritt 5 ergänzt diese Daten um zentrale Metrikartefakte:
 ## Wichtigste Dateien
 
 - `orchestration.ipynb`
-  Steuert den typischen Workflow.
+  Steuert den typischen Workflow bis inklusive Schritt 5.
+- `Plotting.ipynb`
+  Interaktives Notebook fuer Plotting und spaetere Tabellen/Exploration auf Basis
+  von `metrics_per_sample.csv` und `metrics_per_workload.csv`.
 - `pipeline.py`
   Führt Schritt 4 aus: Daten, Modelltraining und Unsicherheitsquantifizierung.
 - `metrics.py`
@@ -145,7 +139,8 @@ Schritt 5 ergänzt diese Daten um zentrale Metrikartefakte:
 - `evaluation.py`
   Enthält elementare Bewertungsfunktionen für Coverage, MAE und MAPE.
 - `analysis.py`
-  Führt Schritt 6 aus: nachgelagerte Analyse bereits erzeugter Metrik-Artefakte.
+  Enthaelt weiterhin eine headless Alternative fuer automatisierte Post-Run-Analysen,
+  ist aber nicht mehr Teil des Standard-Workflows im Orchestrierungs-Notebook.
 - `data_import/import_jump3r.py`
   Importer für jump3r.
 - `data_import/import_lingeling.py`
