@@ -12,12 +12,13 @@ zentralen Metrikberechnung. Der Fokus liegt auf:
 
 ## Kurzfassung
 
-Die aktuelle Analyse ist eine **interaktive Nachanalyse pro Run-Ordner**.
+Die aktuelle Analyse ist eine **interaktive Nachanalyse pro Softwaresystem**.
 
 Sie nimmt die bereits erzeugten Dateien `metrics_per_sample.csv` und optional
 `metrics_per_workload.csv` und erzeugt Plots direkt im Notebook. Dabei steht
-nicht mehr eine allgemeine Plot-Funktion im Vordergrund, sondern die schnelle
-Anpassbarkeit einzelner Visualisierungen.
+nicht mehr eine allgemeine Plot-Funktion im Vordergrund, sondern eine
+Kombination aus systemspezifischen Plot-Helfern und schnell anpassbaren
+Plot-Zellen.
 
 Die Analyse macht aktuell:
 
@@ -40,12 +41,14 @@ Die aktuelle Analyse startet im separaten Notebook `Plotting.ipynb`.
 Dort wird zunaechst:
 
 - `run_manifest.csv` geladen
-- eine aktive Run-Konfiguration gesetzt
-- genau ein Run-Ordner als Basis fuer die nachfolgenden Plot-Zellen ausgewaehlt
+- pro Softwaresystem ein eigener Abschnitt aufgebaut
+- pro System werden alle im `run_manifest.csv` vorhandenen Runs geladen
 
 Wichtige Konsequenz:
 
-- die Analyse laeuft weiterhin **pro Run-Ordner separat**
+- die Analyse ist im Notebook **nach Systemen gegliedert**
+- innerhalb eines Systems werden dann weiterhin einzelne Run-Kombinationen über
+  eigene Plot-Zellen betrachtet
 - ein Run-Ordner ist bereits eindeutig durch
   - `system`
   - `model`
@@ -92,11 +95,12 @@ Analyse.
 
 Das Notebook laedt zuerst:
 
-- `metrics_per_sample.csv`
-- `metrics_per_workload.csv`
+- `run_manifest.csv`
+- pro System die zugehoerigen `metrics_per_sample.csv`
+- optional die zugehoerigen `metrics_per_workload.csv`
 
-Wenn die benoetigten Dateien nicht existieren, bricht die Analyse fuer den
-aktiven Run mit einem Fehler ab.
+Wenn benoetigte Dateien nicht existieren, bricht die Analyse fuer den
+betroffenen Run ab.
 
 ### 3.2 Nutzung bereits berechneter Metriken
 
@@ -105,27 +109,30 @@ Schritt 5 zentral erzeugten Spalten direkt weiter.
 
 ### 3.3 Aktuelle Plot-Zellen
 
-Aktuell enthaelt das Notebook bewusst **eine Plot-Zelle pro Visualisierung**:
+Aktuell enthaelt das Notebook bewusst **eine Plot-Zelle pro Visualisierung und
+pro Run-Kombination**:
 
 - `APE` Violinplot
 - `Inter` Violinplot
 - `Inter` Violinplot bis zum 99. Perzentil
 - `Inter_y_true` Violinplot
-- `Inter_y_true` Heatmap
-- sechs `Inter_y_true` Cluster-Heatmaps
+- `Inter` Heatmap
+- sechs `Inter` Cluster-Heatmaps
 
 Das heisst:
 
 - Unsicherheit wird ueber `Inter` und `Inter_y_true` betrachtet
 - Punktvorhersagefehler werden ueber `APE` auf Sample-Ebene betrachtet
 - jede Plot-Zelle kann spaeter unabhaengig fuer ein bestimmtes System angepasst werden
+- bei `postgresql` erzeugt eine Plot-Zelle intern mehrere Figuren, naemlich je
+  eine pro `workload_ladder`
 
 ### 3.4 Erzeugung einer ersten Heatmap
 
 Zusaetzlich erzeugt das Notebook eine erste Heatmap fuer RQ1:
 
 - Dimensionen: `workload_id × config_id`
-- Werte: `Inter_y_true`
+- Werte: aktuell `Inter`
 
 Die Heatmap wird aus `metrics_per_sample.csv` per Pivot-Tabelle aufgebaut und mit
 `seaborn.heatmap(...)` gezeichnet.
@@ -133,7 +140,7 @@ Die Heatmap wird aus `metrics_per_sample.csv` per Pivot-Tabelle aufgebaut und mi
 ### 3.5 Erzeugung zusaetzlicher Cluster-Heatmaps
 
 Zusaetzlich erzeugt das Notebook mehrere Cluster-Heatmaps auf derselben
-`workload_id × config_id`-Matrix mit `Inter_y_true` als Zellwert.
+`workload_id × config_id`-Matrix mit `Inter` als Zellwert.
 
 Varianten:
 
@@ -155,7 +162,18 @@ Namensschema:
 - `e_w` = `euclidean` + `ward`
 - `cb_a` = `cityblock` + `average`
 
-### 3.6 Interaktive Arbeitsweise statt Analyse-Summary
+### 3.6 Systemspezifische Sonderlogik fuer PostgreSQL
+
+Im PostgreSQL-Abschnitt gibt es zusaetzliche Logik, die ueber den einfachen
+`jump3r`-Fall hinausgeht:
+
+- die Daten werden vor dem Plotting nach Vollstaendigkeit innerhalb einer
+  `workload_ladder` gefiltert
+- Workloads mit fehlenden `config_id` innerhalb ihrer Ladder werden entfernt
+- die entfernten Workloads werden im Notebook transparent ausgegeben
+- alle PostgreSQL-Plots werden anschliessend ladderweise erzeugt
+
+### 3.7 Interaktive Arbeitsweise statt Analyse-Summary
 
 Anders als die vorherige automatische Schritt-6-Logik schreibt das Notebook
 aktuell **keine** zentrale `analysis_summary.json`.
@@ -168,10 +186,15 @@ Stattdessen ist die Arbeitsweise bewusst interaktiv:
 
 ## 4. Welche Dateien entstehen durch die Analyse?
 
-Im Standardfall entstehen die Plots aktuell zunaechst als **Notebook-Outputs**.
+Die Plots erscheinen als **Notebook-Outputs** und werden zusaetzlich direkt in
+die jeweiligen `figures/`-Ordner der Run-Verzeichnisse gespeichert.
 
-Optional kann eine Plot-Zelle ihre Abbildung auch unter `figures/` speichern.
-Im Notebook ist dafuer die Variable `SAVE_FIGURES` vorgesehen.
+Typische Dateimuster sind:
+
+- `APE_violinplot_jump3r_notebook.png`
+- `Inter_heatmap_postgresql_notebook_<workload_ladder>.png`
+- `Inter_clustermap_c_euclidean_ward_postgresql_notebook_<workload_ladder>.png`
+- `Inter_y_true_clustermap_cw_cityblock_average_jump3r_notebook.png`
 
 ## 5. Was ist das Ergebnisformat der Analyse?
 
@@ -222,8 +245,8 @@ Fuer diesen Run koennen aktuell direkt im Notebook erzeugt werden:
 - ein `Inter`-Violinplot
 - ein `Inter`-Violinplot bis zum 99. Perzentil
 - ein `Inter_y_true`-Violinplot
-- eine Heatmap ueber `workload_id × config_id`
-- sechs Cluster-Heatmaps
+- eine Heatmap ueber `workload_id × config_id` auf Basis von `Inter`
+- sechs Cluster-Heatmaps auf Basis von `Inter`
 
 Für `Inter` ergeben sich z. B.:
 
@@ -241,11 +264,24 @@ Für `covered` ergeben sich z. B.:
 
 Das liegt grob im erwarteten Bereich für `alpha = 0.1`.
 
-### 6.2 Ausblick auf weitere Systeme
+### 6.2 Beispiel: `postgresql / energy_total / linear_regression / cv_plus`
 
-Fuer `lingeling` oder `postgresql` kann das gleiche Notebook spaeter genutzt
-werden, indem oben nur die aktive Run-Konfiguration angepasst wird. Die
-einzelnen Plot-Zellen koennen danach systemspezifisch erweitert werden.
+Fuer diesen Run werden aktuell:
+
+- Workloads zunaechst auf Vollstaendigkeit innerhalb ihrer `workload_ladder`
+  geprueft
+- unvollstaendige Workloads entfernt
+- danach pro Plottyp mehrere Figuren erzeugt, aktuell eine pro
+  `workload_ladder`
+
+Das fuehrt dazu, dass ein einzelner PostgreSQL-Plot-Aufruf derzeit mehrere
+Dateien unter `figures/` schreibt.
+
+### 6.3 Ausblick auf weitere Systeme
+
+Fuer `lingeling` ist bereits ein eigener Abschnitt im Notebook reserviert. Er
+kann spaeter mit derselben Grundstruktur erweitert werden: Lade-/Preview-Zelle,
+systemspezifische Plot-Helfer und Plot-Zellen fuer alle vorhandenen Runs.
 
 ## 7. Was ist aktuell das eigentliche "Analyse-Ergebnis"?
 
@@ -285,8 +321,8 @@ Wenn du die Analyse verstehen oder erweitern willst, ist die aktuelle Logik:
 
 1. `pipeline.py` erzeugt `predictions_test.csv`
 2. `metrics.py` ergaenzt daraus zentrale sample-level Metriken
-3. `Plotting.ipynb` laedt diese vorhandenen Metriken
-4. die Plot-Zellen erzeugen daraus die aktuellen Visualisierungen
+3. `Plotting.ipynb` laedt pro System die vorhandenen Run-Artefakte
+4. systemspezifische Plot-Helfer und Plot-Zellen erzeugen daraus die aktuellen Visualisierungen
 
 Der fachlich wichtigste Übergang ist also:
 

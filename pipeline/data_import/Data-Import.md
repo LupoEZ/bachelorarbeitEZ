@@ -110,6 +110,27 @@ Artefakte:
 - `pipeline/data/processed/postgresql.csv`
 - `pipeline/data/processed/postgresql_metadata.json`
 
+### `import_xz.py`
+
+Importiert aggregierte XZ-Messungen mit Leiter-Struktur.
+
+Erwartete Rohdaten:
+
+- `BachelorarbeitEZ/xz-messungen/.../aggregated_measurements.csv`
+
+Konzept:
+
+- nutzt `corpus_variant` als `workload_id`
+- übernimmt `config_id` und `workload_ladder` direkt aus der Aggregation
+- bildet Targets auf `time` und `energy_total` ab
+- übernimmt die XZ-Konfigurationsoptionen als numerische Feature-Spalten
+- schreibt `workload_ladder` als optionale Kontextspalte in die Processed-Daten
+
+Artefakte:
+
+- `pipeline/data/processed/xz.csv`
+- `pipeline/data/processed/xz_metadata.json`
+
 ## Datenfluss in die Pipeline
 
 Nach dem Import arbeitet die weitere Verarbeitung nur noch mit:

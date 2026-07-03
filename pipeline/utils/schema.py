@@ -40,6 +40,8 @@ ALLOWED_TARGETS: Mapping[str, Sequence[str]] = {
     "lingeling": ("conflicts", "cps", "reductions"),
     # Eigene PostgreSQL-Messungen
     "postgresql": ("throughput", "energy_total"),
+    # Eigene XZ-Messungen
+    "xz": ("time", "energy_total"),
 }
 
 DEFAULT_TARGET: Mapping[str, str] = {
@@ -47,6 +49,7 @@ DEFAULT_TARGET: Mapping[str, str] = {
     # pragmatic default; can be overridden per run via target_col
     "lingeling": "cps",
     "postgresql": "throughput",
+    "xz": "time",
 }
 
 def get_allowed_targets(system: str) -> Sequence[str]:

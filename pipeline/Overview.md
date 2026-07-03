@@ -36,7 +36,8 @@ Der Schwerpunkt liegt aktuell auf RQ1:
 
 1. Rohdaten eines Systems liegen je nach Herkunft entweder unter
    `BachelorarbeitEZ/pipeline/data/raw/<system>/` oder in einem system-spezifischen
-   Messordner (z. B. `BachelorarbeitEZ/postgresql-messungen/.../aggregated_measurements.csv`).
+   Messordner (z. B. `BachelorarbeitEZ/postgresql-messungen/.../aggregated_measurements.csv`
+   oder `BachelorarbeitEZ/xz-messungen/.../aggregated_measurements.csv`).
 2. Ein Importer liest diese Daten und schreibt:
    - `BachelorarbeitEZ/pipeline/data/processed/<system>.csv`
    - `BachelorarbeitEZ/pipeline/data/processed/<system>_metadata.json`
@@ -53,7 +54,9 @@ Der Schwerpunkt liegt aktuell auf RQ1:
    - `metrics_per_workload.csv`
    - `metrics/metrics_summary.json`
 7. Die eigentliche **Plot-Erstellung** erfolgt danach interaktiv in `Plotting.ipynb`.
-   Dort wird pro Zelle genau ein Plot direkt aus den Metrik-Artefakten erzeugt.
+   Das Notebook ist nach Softwaresystemen gegliedert, lädt pro System alle
+   verfügbaren Runs und erzeugt daraus interaktive sowie gespeicherte Figuren
+   unter `results/<system>/<target_col>/<model>/<cp_method>/figures/`.
 
 ## Zentrale Datenübergaben
 
@@ -129,7 +132,8 @@ Schritt 5 ergänzt diese Daten um zentrale Metrikartefakte:
   Steuert den typischen Workflow bis inklusive Schritt 5.
 - `Plotting.ipynb`
   Interaktives Notebook fuer Plotting und spaetere Tabellen/Exploration auf Basis
-  von `metrics_per_sample.csv` und `metrics_per_workload.csv`.
+  von `metrics_per_sample.csv` und `metrics_per_workload.csv`, gegliedert nach
+  Softwaresystemen mit systemspezifischen Plot-Helfern.
 - `pipeline.py`
   Führt Schritt 4 aus: Daten, Modelltraining und Unsicherheitsquantifizierung.
 - `metrics.py`
@@ -147,6 +151,8 @@ Schritt 5 ergänzt diese Daten um zentrale Metrikartefakte:
   Importer für lingeling.
 - `data_import/import_postgresql.py`
   Importer für PostgreSQL-Leiter-Messungen.
+- `data_import/import_xz.py`
+  Importer für XZ-Leiter-Messungen.
 
 ## Empfohlene Lesereihenfolge
 

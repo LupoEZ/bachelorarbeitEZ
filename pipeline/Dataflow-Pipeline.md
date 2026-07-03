@@ -32,16 +32,18 @@ Der Datenfluss ist aktuell:
 7. Im Notebook Aggregation aller `metrics_per_workload.csv` zu `metrics_all`
 8. Ein separates Plot-Notebook nutzt `metrics_per_sample.csv` und
    `metrics_per_workload.csv` fuer interaktive Visualisierung und spaetere Tabellen
+   und speichert die erzeugten Figuren wieder in die jeweiligen `figures/`-Ordner
 
 ## 1. Rohdaten der Softwaresysteme
 
-Aktuell unterstützt die Pipeline drei Systeme:
+Aktuell unterstützt die Pipeline vier Systeme:
 
 - `jump3r`
 - `lingeling`
 - `postgresql`
+- `xz`
 
-Beide Systeme haben unterschiedliche Rohformate. Die Importer bringen sie auf
+Diese Systeme haben unterschiedliche Rohformate. Die Importer bringen sie auf
 ein gemeinsames internes Schema.
 
 ### 1.1 Rohdaten `jump3r`
@@ -124,6 +126,7 @@ Die Vereinheitlichung passiert in:
 - `data_import/import_jump3r.py`
 - `data_import/import_lingeling.py`
 - `data_import/import_postgresql.py`
+- `data_import/import_xz.py`
 
 Ziel ist ein **kanonisches Processed Dataset** pro System.
 
@@ -210,6 +213,23 @@ Ergebnis:
 - Features: `pg_fsync`, ..., `pg_work_mem`
 - optionale Kontextspalte: `workload_ladder`
 
+### 2.5 Verarbeitung `xz`
+
+Importer:
+
+- liest eine aggregierte Mess-CSV aus `BachelorarbeitEZ/xz-messungen/.../aggregated_measurements.csv`
+- verwendet `corpus_variant` als `workload_id`
+- übernimmt `config_id` und `workload_ladder` direkt aus der Aggregation
+- bildet die Targets auf `time` und `energy_total` ab
+- übernimmt die XZ-Konfigurationsoptionen als numerische Features
+
+Ergebnis:
+
+- eine lange Tabelle über alle XZ-Workloads
+- Targets: `time`, `energy_total`
+- Features: `root`, `checkCrc32`, ..., `flushTimeout1500`
+- optionale Kontextspalte: `workload_ladder`
+
 ## 3. Externe Artefakte nach dem Import
 
 Nach dem Import gibt es pro System genau zwei zentrale Dateien:
@@ -225,8 +245,10 @@ Für die aktuellen Systeme:
 - `BachelorarbeitEZ/pipeline/data/processed/lingeling_metadata.json`
 - `BachelorarbeitEZ/pipeline/data/processed/postgresql.csv`
 - `BachelorarbeitEZ/pipeline/data/processed/postgresql_metadata.json`
+- `BachelorarbeitEZ/pipeline/data/processed/xz.csv`
+- `BachelorarbeitEZ/pipeline/data/processed/xz_metadata.json`
 
-### 3.1 Was ist `jump3r.csv` / `lingeling.csv` / `postgresql.csv`?
+### 3.1 Was ist `jump3r.csv` / `lingeling.csv` / `postgresql.csv` / `xz.csv`?
 
 Diese Dateien sind die **kanonischen System-Datensätze**, mit denen die
 eigentliche Pipeline arbeitet.
@@ -722,9 +744,21 @@ Das separate Notebook `Plotting.ipynb` liest `metrics_per_sample.csv` und
 
 Dadurch gilt:
 
-- Plots entstehen interaktiv und zellweise
-- der Plot-Code liegt direkt bei der jeweiligen Visualisierung
-- einzelne Plots koennen schnell systemspezifisch angepasst werden
+- das Notebook ist nach Softwaresystemen gegliedert
+- pro System werden alle im `run_manifest.csv` vorhandenen Runs geladen
+- der Plot-Code liegt direkt bei der jeweiligen Visualisierung oder in
+  systemspezifischen Hilfsfunktionen
+- erzeugte Figuren werden direkt in
+  `results/<system>/<target_col>/<model>/<cp_method>/figures/` gespeichert
+
+Fuer PostgreSQL kommt zusaetzlich hinzu:
+
+- die Plot-Erstellung erfolgt pro `workload_ladder`
+- einzelne Plot-Zellen erzeugen dadurch mehrere Figuren, aktuell je eine pro
+  Ladder
+- vor dem Plotting werden Workloads entfernt, denen innerhalb ihrer
+  `workload_ladder` eine oder mehrere `config_id` fehlen, damit Heatmaps und
+  Clustermaps nur auf vollstaendigen Matrizen basieren
 
 Die eigentliche fachliche Primaerbasis bleibt aber `metrics_per_sample.csv`.
 
