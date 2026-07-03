@@ -126,6 +126,8 @@ Das heisst:
 - jede Plot-Zelle kann spaeter unabhaengig fuer ein bestimmtes System angepasst werden
 - bei `postgresql` erzeugt eine Plot-Zelle intern mehrere Figuren, naemlich je
   eine pro `workload_ladder`
+- bei `xz` erzeugt eine Plot-Zelle ebenfalls mehrere Figuren, allerdings auf
+  Basis von `analysis_workload_ladder`
 
 ### 3.4 Erzeugung einer ersten Heatmap
 
@@ -173,7 +175,20 @@ Im PostgreSQL-Abschnitt gibt es zusaetzliche Logik, die ueber den einfachen
 - die entfernten Workloads werden im Notebook transparent ausgegeben
 - alle PostgreSQL-Plots werden anschliessend ladderweise erzeugt
 
-### 3.7 Interaktive Arbeitsweise statt Analyse-Summary
+### 3.7 Systemspezifische Sonderlogik fuer XZ
+
+Im XZ-Abschnitt gibt es ebenfalls eine auswertungsspezifische Leiter-Logik:
+
+- Schritt 5 erzeugt dort eine eigene Spalte `analysis_workload_ladder`
+- `can_base` geht fuer die Auswertung in `can_lodo` auf
+- `sil_base` geht fuer die Auswertung in `sil_loco` und `sil_lofo` auf
+- damit verschwinden `can_base` und `sil_base` als eigene Analyse-Leitern
+- das Notebook nutzt fuer XZ diese Analyse-Leiter statt der originalen
+  `workload_ladder`
+- analog zu PostgreSQL werden unvollstaendige Workloads innerhalb einer
+  Analyse-Leiter vor dem Plotting entfernt
+
+### 3.8 Interaktive Arbeitsweise statt Analyse-Summary
 
 Anders als die vorherige automatische Schritt-6-Logik schreibt das Notebook
 aktuell **keine** zentrale `analysis_summary.json`.
@@ -279,7 +294,11 @@ Dateien unter `figures/` schreibt.
 
 ### 6.3 Ausblick auf weitere Systeme
 
-Fuer `lingeling` ist bereits ein eigener Abschnitt im Notebook reserviert. Er
+Fuer `xz` ist mittlerweile ebenfalls ein eigener Abschnitt mit ladderweiser
+Violinplot-Erzeugung vorhanden, allerdings aktuell bewusst noch ohne Heatmaps
+und Clustermaps.
+
+Fuer `lingeling` ist ein eigener Abschnitt im Notebook reserviert. Er
 kann spaeter mit derselben Grundstruktur erweitert werden: Lade-/Preview-Zelle,
 systemspezifische Plot-Helfer und Plot-Zellen fuer alle vorhandenen Runs.
 

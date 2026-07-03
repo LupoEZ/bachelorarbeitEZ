@@ -497,6 +497,7 @@ Typische zusätzliche Spalten:
 - `Inter`
 - `Inter_y_true`
 - `covered`
+- optional `analysis_workload_ladder` für auswertungsspezifische Gruppierungen
 
 ### 7.4 `metrics_per_workload_df`
 
@@ -579,6 +580,8 @@ Bedeutung:
 - enthält alle Rohspalten aus `predictions_test.csv`
 - ergänzt Sample-Metriken wie `APE`, `interval_width`, `Inter`, `Inter_y_true`
   und `covered`
+- kann zusätzlich auswertungsspezifische Kontextspalten wie
+  `analysis_workload_ladder` enthalten
 - ist die zentrale Eingabedatei fuer das nachgelagerte Plotting-Notebook
 - macht damit auch Leiter-Zuordnungen direkt auf Sample-Ebene verfügbar
 
@@ -759,6 +762,17 @@ Fuer PostgreSQL kommt zusaetzlich hinzu:
 - vor dem Plotting werden Workloads entfernt, denen innerhalb ihrer
   `workload_ladder` eine oder mehrere `config_id` fehlen, damit Heatmaps und
   Clustermaps nur auf vollstaendigen Matrizen basieren
+
+Fuer XZ kommt zusaetzlich hinzu:
+
+- in Schritt 5 wird fuer die Auswertung eine eigene Spalte
+  `analysis_workload_ladder` erzeugt
+- `can_base` wird dort zu `can_lodo`
+- `sil_base` wird dort zu `sil_loco` und `sil_lofo` expandiert
+- dadurch kann eine Sample-Zeile in den Metrikartefakten mehrfach auftreten,
+  wenn sie fuer mehrere Vergleichsleitern relevant ist
+- das Plotting fuer XZ verwendet diese Analyse-Leiter statt der urspruenglichen
+  `workload_ladder`
 
 Die eigentliche fachliche Primaerbasis bleibt aber `metrics_per_sample.csv`.
 

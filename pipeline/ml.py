@@ -52,7 +52,7 @@ def make_model(model: ModelName, *, random_state: int) -> Any:
         #
         # TODO(ml/hyperparams): tune `alpha` (and potentially polynomial features) similar to
         # `Coding/Masterthesis-Pipeline/conf_pred.py` ("lin_lasso").
-        lasso = Lasso(alpha=0.001, max_iter=10_000)
+        lasso = Lasso(alpha=0.001, max_iter=100_000)
         return Pipeline(
             steps=[
                 ("scaler", StandardScaler()),

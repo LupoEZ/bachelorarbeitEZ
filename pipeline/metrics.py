@@ -53,6 +53,48 @@ def load_experiment_per_workload(path: Path) -> pd.DataFrame:
     return pd.read_csv(path)
 
 
+def _expand_analysis_workload_ladders(df: pd.DataFrame) -> pd.DataFrame:
+    """Return a dataframe with analysis-specific workload ladder assignments.
+
+    For most systems, the original `workload_ladder` is reused unchanged as
+    `analysis_workload_ladder`.
+
+    For `xz`, the basis corpora are folded into the comparison ladders used for
+    downstream analysis:
+    - `can_base` -> `can_lodo`
+    - `sil_base` -> `sil_loco`, `sil_lofo`
+
+    This means one input row can expand to multiple analysis rows. The original
+    `workload_ladder` column is preserved for provenance.
+    """
+
+    df = df.copy()
+    if "analysis_workload_ladder" in df.columns:
+        return df
+
+    if "workload_ladder" not in df.columns:
+        return df.assign(analysis_workload_ladder=pd.Series([pd.NA] * len(df), index=df.index, dtype="object"))
+
+    if "system" not in df.columns or not (df["system"] == "xz").any():
+        return df.assign(analysis_workload_ladder=df["workload_ladder"])
+
+    expansion_map = {
+        "can_base": ["can_lodo"],
+        "sil_base": ["sil_loco", "sil_lofo"],
+    }
+
+    expanded_parts: list[pd.DataFrame] = []
+    for ladder, ladder_df in df.groupby("workload_ladder", dropna=False, sort=False):
+        ladder_targets = expansion_map.get(ladder, [ladder])
+        for analysis_ladder in ladder_targets:
+            expanded_parts.append(ladder_df.assign(analysis_workload_ladder=analysis_ladder))
+
+    if not expanded_parts:
+        return df.assign(analysis_workload_ladder=df["workload_ladder"])
+
+    return pd.concat(expanded_parts, ignore_index=True)
+
+
 def compute_metrics_per_sample(
     predictions_df: pd.DataFrame,
     *,
@@ -69,7 +111,7 @@ def compute_metrics_per_sample(
     if missing:
         raise KeyError(f"Missing required columns for metric computation: {missing}")
 
-    df = predictions_df.copy()
+    df = _expand_analysis_workload_ladders(predictions_df)
     y_true = df["y_true"].to_numpy(dtype=float, copy=False)
     y_pred = df["y_pred"].to_numpy(dtype=float, copy=False)
     pi_lower = df["pi_lower"].to_numpy(dtype=float, copy=False)
@@ -106,6 +148,7 @@ def _aggregate_workload(
         "system": first["system"],
         "source": first["source"],
         "workload_id": first[workload_col],
+        "analysis_workload_ladder": first.get("analysis_workload_ladder"),
         "model": first["model"],
         "cp_method": first["cp_method"],
         "target_col": first["target_col"],
@@ -135,7 +178,10 @@ def aggregate_metrics_per_workload(
 ) -> pd.DataFrame:
     """Aggregate sample-level metrics to one row per workload."""
 
-    grouped = metrics_per_sample_df.groupby(spec.workload_col, sort=True, dropna=False)
+    group_cols = [spec.workload_col]
+    if "analysis_workload_ladder" in metrics_per_sample_df.columns:
+        group_cols.append("analysis_workload_ladder")
+    grouped = metrics_per_sample_df.groupby(group_cols, sort=True, dropna=False)
     rows = [_aggregate_workload(df_workload, workload_col=spec.workload_col) for _, df_workload in grouped]
     metrics_per_workload_df = pd.DataFrame(rows)
 
@@ -189,7 +235,10 @@ def aggregate_metrics_per_workload(
         how="left",
     )
 
-    sort_cols = ["system", "target_col", "model", "cp_method", "workload_id"]
+    sort_cols = ["system", "target_col", "model", "cp_method"]
+    if "analysis_workload_ladder" in metrics_per_workload_df.columns:
+        sort_cols.append("analysis_workload_ladder")
+    sort_cols.append("workload_id")
     return metrics_per_workload_df.sort_values(sort_cols).reset_index(drop=True)
 
 
