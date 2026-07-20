@@ -3,153 +3,132 @@
 Dieser Ordner enthält Importer, die Rohdaten einzelner Softwaresysteme in das
 gemeinsame Format von `BachelorarbeitEZ` überführen.
 
+Ausführung (jeweils aus `pipeline/`):
+
+```bash
+python -m data_import.import_<system> --help
+```
+
+Details zu Flags, Normalisierung und Validierung stehen in den jeweiligen
+`import_*.py`-Modulen.
+
 ## Ziel
 
 Die Rohdaten verschiedener Systeme sehen unterschiedlich aus. Die Importer
 normalisieren diese Formate so, dass die spätere Pipeline systemunabhängig
 arbeiten kann.
 
-Jeder Importer schreibt:
+Jeder Importer schreibt unter `pipeline/data/processed/`:
 
-- ein verarbeitetes CSV unter `BachelorarbeitEZ/pipeline/data/processed/`
-- eine Metadaten-Datei als JSON unter `BachelorarbeitEZ/pipeline/data/processed/`
+- `<system>.csv` — verarbeitete Tabelle
+- `<system>_metadata.json` — Spaltenrollen plus Provenance/Quality-Checks
 
 ## Gemeinsames Ziel-Format
 
-Das Ergebnis eines Imports ist eine lange Tabelle mit mindestens diesen
-Informationen:
+Das Ergebnis eines Imports ist eine lange Tabelle mit mindestens:
 
-- `system`
-- `source`
-- `workload_id`
-- `config_id`
-- eine oder mehrere Target-Spalten
-- alle Feature-Spalten, die das Modell später nutzen soll
-- optional zusätzliche Kontextspalten, die nur für spätere Analysen mitgeführt werden
+- `system`, `source`, `workload_id`, `config_id`
+- eine oder mehrere Target-/Metrik-Spalten
+- Feature-Spalten fürs Modelltraining
+- optional Kontextspalten nur für spätere Analysen (nicht als Features)
 
-Die genaue Schema-Definition liegt in `../utils/schema.py`.
+Die Schema-Definition liegt in `../utils/schema.py` (`ALLOWED_TARGETS`,
+Validierung, Feature-/Context-Hilfen).
 
 ## Warum die Metadaten wichtig sind
 
-Neben dem CSV wird immer auch eine Metadaten-Datei geschrieben.
-Für die Pipeline ist besonders wichtig:
+Für die Pipeline entscheidend sind die Spaltenrollen:
 
 - `columns.id_columns`
 - `columns.metric_columns`
 - `columns.feature_columns`
 - optional `columns.context_columns`
 
-Die Pipeline übernimmt `feature_columns` direkt aus diesen Metadaten.
-Wenn diese Information fehlt oder falsch ist, kann das Training nicht sauber
-starten.
-Optionale `context_columns` werden dagegen nicht für das Modelltraining genutzt,
-aber in Schritt 4/5 an die Artefakte weitergereicht.
+`feature_columns` werden direkt aus den Metadaten übernommen. Fehlen sie oder
+stimmen sie nicht, startet das Training nicht sauber.
+
+`context_columns` (z. B. `workload_ladder`) werden nicht trainiert, aber in den
+Experiment-Artefakten (Schritt 4) weitergereicht.
+
+Zusätzlich enthalten die Metadaten Provenance (`raw_paths`, `schema_version`)
+und `quality_checks` — relevant für Nachvollziehbarkeit, nicht fürs Training.
 
 ## Enthaltene Importer
 
 ### `import_jump3r.py`
 
-Importiert die Mühlbauer-Daten für `jump3r`.
+Mühlbauer-Daten für `jump3r` (`source`: `muehlbauer`). Target: `time`.
 
-Erwartete Rohdaten:
+Rohdaten:
 
 - `pipeline/data/raw/jump3r/measurements.csv`
 - `pipeline/data/raw/jump3r/sample.csv`
 
-Konzept:
+Konzept: Messungen und Konfigurationsoptionen werden über `config_id` gejoint;
+boolesche Optionen werden auf `0/1` normalisiert.
 
-- `measurements.csv` enthält Messungen pro `(workload, config_id)`
-- `sample.csv` enthält die Konfigurationsoptionen pro `config_id`
-- der Importer joint beides auf `config_id`
-- boolesche Optionen werden auf `0/1` normalisiert
-
-Artefakte:
-
-- `pipeline/data/processed/jump3r.csv`
-- `pipeline/data/processed/jump3r_metadata.json`
+Artefakte: `jump3r.csv`, `jump3r_metadata.json`
 
 ### `import_lingeling.py`
 
-Importiert die Lesoil-Daten für `lingeling`.
+Lesoil-Daten für `lingeling` (`source`: `lesoil`).
+Targets: `conflicts`, `cps`, `reductions`.
 
-Erwartete Rohdaten:
+Rohdaten: `pipeline/data/raw/lingeling/*.csv`
 
-- `pipeline/data/raw/lingeling/*.csv`
+Konzept: eine CSV pro Workload (Dateiname → `workload_id`);
+`configurationID` → `config_id`. All-zero-Metrikvektoren werden standardmäßig
+als fehlend behandelt (abschaltbar per CLI).
 
-Konzept:
-
-- jede CSV-Datei repräsentiert einen Workload
-- der Dateiname wird zu `workload_id`
-- `configurationID` wird zu `config_id`
-- Metriken wie `conflicts`, `cps` und `reductions` werden numerisch normalisiert
-- optional werden Nullvektoren der Metriken als fehlende Werte behandelt
-
-Artefakte:
-
-- `pipeline/data/processed/lingeling.csv`
-- `pipeline/data/processed/lingeling_metadata.json`
+Artefakte: `lingeling.csv`, `lingeling_metadata.json`
 
 ### `import_postgresql.py`
 
-Importiert aggregierte PostgreSQL-Messungen mit Leiter-Struktur.
+Aggregierte PostgreSQL-Messungen mit Leiter-Struktur (`source`: `measurement`).
+Targets: `throughput`, `energy_total`.
 
-Erwartete Rohdaten:
+Rohdaten: `BachelorarbeitEZ/postgresql-messungen/.../aggregated_measurements.csv`
+(Default-Pfad im Importer; per `--raw-csv` überschreibbar).
 
-- `BachelorarbeitEZ/postgresql-messungen/.../aggregated_measurements.csv`
+Konzept: übernimmt `workload_id`/`config_id`, mappt die Messspalten auf die
+Targets, normalisiert die genutzten `pg_*`-Features numerisch (Bool/On-Off und
+Memory-Angaben) und leitet `workload_ladder = <benchmark>_<ladder_id>` als
+Kontextspalte ab.
 
-Konzept:
-
-- übernimmt `workload_id` und `config_id` direkt aus der Aggregation
-- bildet Targets auf `throughput` und `energy_total` ab
-- normalisiert die PostgreSQL-Features `pg_*` auf numerische Werte
-- leitet `workload_ladder` als `<benchmark>_<ladder_id>` ab
-- schreibt `workload_ladder` als optionale Kontextspalte in die Processed-Daten
-
-Artefakte:
-
-- `pipeline/data/processed/postgresql.csv`
-- `pipeline/data/processed/postgresql_metadata.json`
+Artefakte: `postgresql.csv`, `postgresql_metadata.json`
 
 ### `import_xz.py`
 
-Importiert aggregierte XZ-Messungen mit Leiter-Struktur.
+Aggregierte XZ-Messungen mit Leiter-Struktur (`source`: `measurement`).
+Targets: `time`, `energy_total`.
 
-Erwartete Rohdaten:
+Rohdaten: `BachelorarbeitEZ/xz-messungen/.../aggregated_measurements.csv`
+(Default-Pfad im Importer; per `--raw-csv` überschreibbar).
 
-- `BachelorarbeitEZ/xz-messungen/.../aggregated_measurements.csv`
+Konzept: `corpus_variant` → `workload_id`; `config_id` und `workload_ladder`
+kommen aus der Aggregation; Konfigurationsoptionen werden zu numerischen
+Features, `workload_ladder` bleibt Kontextspalte.
 
-Konzept:
-
-- nutzt `corpus_variant` als `workload_id`
-- übernimmt `config_id` und `workload_ladder` direkt aus der Aggregation
-- bildet Targets auf `time` und `energy_total` ab
-- übernimmt die XZ-Konfigurationsoptionen als numerische Feature-Spalten
-- schreibt `workload_ladder` als optionale Kontextspalte in die Processed-Daten
-
-Artefakte:
-
-- `pipeline/data/processed/xz.csv`
-- `pipeline/data/processed/xz_metadata.json`
+Artefakte: `xz.csv`, `xz_metadata.json`
 
 ## Datenfluss in die Pipeline
 
 Nach dem Import arbeitet die weitere Verarbeitung nur noch mit:
 
-- `<system>.csv`
-- `<system>_metadata.json`
+- `pipeline/data/processed/<system>.csv`
+- `pipeline/data/processed/<system>_metadata.json`
 
-Diese beiden Dateien sind die offizielle Schnittstelle zwischen
-Datenerhebung/Import und der eigentlichen Analysepipeline.
+Das ist die offizielle Schnittstelle zwischen Datenerhebung/Import und der
+Analysepipeline.
 
 ## Für neue Systeme
 
-Ein neuer Importer sollte dieselben Aufgaben erfüllen:
+Ein neuer Importer sollte:
 
-- Rohformat lesen
-- IDs und Targets auf das gemeinsame Schema abbilden
-- Feature-Spalten sauber festlegen
-- optionale Analyse-Kontextspalten explizit markieren
-- CSV und Metadaten schreiben
+1. Rohformat lesen
+2. IDs und Targets auf das gemeinsame Schema abbilden
+3. `feature_columns` (und ggf. `context_columns`) explizit in den Metadaten setzen
+4. CSV + Metadaten unter `pipeline/data/processed/` schreiben
 
 Wichtig ist nicht, dass jedes System gleich aussieht, sondern dass das
 verarbeitete Ergebnis für `pipeline.py` gleich aussieht.
