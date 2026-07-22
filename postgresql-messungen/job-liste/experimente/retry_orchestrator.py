@@ -1,17 +1,19 @@
-"""Ladder experiment orchestrator: PostgreSQL config/workload cross-product runner.
+"""Retry orchestrator for explicitly failed PostgreSQL benchmark runs.
 
 This script is intended to run on the VM (where `sbatch` is available).
-It reads a PostgreSQL config CSV and a workload-configuration JSON,
-expands workload ladders into concrete workload variants, builds the full
-cross-product between PostgreSQL configurations and workload variants,
-materializes the per-run `postgresql.conf` and `oltpbench.xml` files under
-`results/<run_id>/util-generated/`, writes `run_ids.txt`, and can submit a
+It reads:
+- one aggregated measurement metadata JSON containing failed run IDs
+- the original PostgreSQL config CSV for the corresponding results root
+- the original workload-configuration JSON
+
+From these inputs it reconstructs only the concrete failed runs, materializes
+their per-run `postgresql.conf` and `oltpbench.xml` files under
+`retry_results/<run_id>/util-generated/`, writes `run_ids.txt`, and can submit a
 single Slurm job array.
 
 Important:
-- Each workload variation is executed once for every PostgreSQL configuration.
-- The PostgreSQL config CSV defines which configuration subset participates in
-  the experiment.
+- Only the run IDs listed in the aggregation metadata are scheduled.
+- No PostgreSQL-config/workload cross-product is generated.
 
 Python compatibility: 3.10+
 """
@@ -27,7 +29,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,11 @@ _XML_PLACEHOLDERS: Dict[str, str] = {
     "__TERMINALS__": "terminals",
     "__WEIGHTS__": "weights",
 }
+
+FAILED_RUN_LIST_KEYS: Tuple[str, ...] = (
+    "failed_run_ids_missing_summary",
+    "failed_run_ids_empty_measurement",
+)
 
 
 def _utc_now_iso() -> str:
@@ -268,36 +275,101 @@ def _expand_workload_specs(config: Dict[str, Any]) -> List[WorkloadSpec]:
     return workload_specs
 
 
-def _build_run_specs(
-    workload_specs: Sequence[WorkloadSpec],
-    pg_configs: Sequence[PgConfigSpec],
+def _load_json(path: Path) -> Dict[str, Any]:
+    with path.open("r", encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected top-level JSON object in {path}")
+    return data
+
+
+def _split_run_id(run_id: str) -> Tuple[str, str]:
+    if "__" not in run_id:
+        raise ValueError(f"Invalid run ID without '__' separator: {run_id}")
+
+    config_id, workload_id = run_id.split("__", 1)
+    if not config_id or not workload_id:
+        raise ValueError(f"Invalid run ID with empty config/workload part: {run_id}")
+    return config_id, workload_id
+
+
+def _load_failed_run_ids_from_meta(meta_path: Path) -> List[str]:
+    meta = _load_json(meta_path)
+    combined: List[str] = []
+    seen: Set[str] = set()
+
+    for key in FAILED_RUN_LIST_KEYS:
+        value = meta.get(key, [])
+        if not isinstance(value, list):
+            raise TypeError(f"Metadata field {key!r} must be a list")
+        for item in value:
+            if not isinstance(item, str) or not item:
+                raise ValueError(f"Metadata field {key!r} contains an invalid run ID: {item!r}")
+            if item not in seen:
+                seen.add(item)
+                combined.append(item)
+
+    if not combined:
+        raise ValueError("No failed run IDs found in metadata")
+    return combined
+
+
+def _index_pg_configs_by_id(pg_configs: Sequence[PgConfigSpec]) -> Dict[str, PgConfigSpec]:
+    return {cfg.config_id: cfg for cfg in pg_configs}
+
+
+def _index_workloads_by_id(workload_specs: Sequence[WorkloadSpec]) -> Dict[str, WorkloadSpec]:
+    return {spec.workload_id: spec for spec in workload_specs}
+
+
+def _build_retry_run_specs(
+    failed_run_ids: Sequence[str],
+    pg_configs_by_id: Dict[str, PgConfigSpec],
+    workloads_by_id: Dict[str, WorkloadSpec],
 ) -> List[RunSpec]:
-    """Build the full experiment cross-product of workloads and PG configs."""
+    """Build exactly one run spec per failed run ID."""
 
     run_specs: List[RunSpec] = []
-    for pg_config in pg_configs:
-        for workload_spec in workload_specs:
-            run_specs.append(
-                RunSpec(
-                    run_id=f"{pg_config.config_id}__{workload_spec.workload_id}",
-                    config_id=pg_config.config_id,
-                    workload_id=workload_spec.workload_id,
-                    benchmark=workload_spec.benchmark,
-                    ladder_id=workload_spec.ladder_id,
-                    step_id=workload_spec.step_id,
-                    template_file=workload_spec.template_file,
-                    scalefactor=workload_spec.scalefactor,
-                    terminals=workload_spec.terminals,
-                    weights=workload_spec.weights,
-                    pg_conf_lines=pg_config.pg_conf_lines,
-                )
+    for run_id in failed_run_ids:
+        config_id, workload_id = _split_run_id(run_id)
+
+        pg_config = pg_configs_by_id.get(config_id)
+        if pg_config is None:
+            raise ValueError(
+                f"Run ID references an unknown config_id {config_id!r}: {run_id}"
             )
+
+        workload_spec = workloads_by_id.get(workload_id)
+        if workload_spec is None:
+            raise ValueError(
+                f"Run ID references an unknown workload_id {workload_id!r}: {run_id}"
+            )
+
+        run_specs.append(
+            RunSpec(
+                run_id=run_id,
+                config_id=config_id,
+                workload_id=workload_id,
+                benchmark=workload_spec.benchmark,
+                ladder_id=workload_spec.ladder_id,
+                step_id=workload_spec.step_id,
+                template_file=workload_spec.template_file,
+                scalefactor=workload_spec.scalefactor,
+                terminals=workload_spec.terminals,
+                weights=workload_spec.weights,
+                pg_conf_lines=pg_config.pg_conf_lines,
+            )
+        )
 
     return run_specs
 
 
-def _ensure_run_layout(root: Path, run_id: str) -> Tuple[Path, Path, Path]:
-    run_dir = root / "results" / run_id
+def _get_results_root(root: Path, results_dir_name: str) -> Path:
+    return root / results_dir_name
+
+
+def _ensure_run_layout(root: Path, results_dir_name: str, run_id: str) -> Tuple[Path, Path, Path]:
+    run_dir = _get_results_root(root, results_dir_name) / run_id
     util_generated_dir = run_dir / "util-generated"
     results_dir = run_dir / "results"
     logs_dir = run_dir / "logs"
@@ -314,8 +386,8 @@ def _write_text_file(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
-def _materialize_pg_conf(root: Path, spec: RunSpec) -> Path:
-    _, util_dir, _ = _ensure_run_layout(root, spec.run_id)
+def _materialize_pg_conf(root: Path, results_dir_name: str, spec: RunSpec) -> Path:
+    _, util_dir, _ = _ensure_run_layout(root, results_dir_name, spec.run_id)
     conf_path = util_dir / "postgresql.conf"
     content = "\n".join(spec.pg_conf_lines) + "\n"
     _write_text_file(conf_path, content)
@@ -341,8 +413,8 @@ def _render_workload_xml(template_content: str, spec: RunSpec) -> str:
     return rendered
 
 
-def _materialize_workload_xml(root: Path, template_dir: Path, spec: RunSpec) -> Path:
-    _, util_dir, _ = _ensure_run_layout(root, spec.run_id)
+def _materialize_workload_xml(root: Path, results_dir_name: str, template_dir: Path, spec: RunSpec) -> Path:
+    _, util_dir, _ = _ensure_run_layout(root, results_dir_name, spec.run_id)
     xml_path = util_dir / "oltpbench.xml"
     template_path = template_dir / spec.template_file
     if not template_path.is_file():
@@ -354,8 +426,8 @@ def _materialize_workload_xml(root: Path, template_dir: Path, spec: RunSpec) -> 
     return xml_path
 
 
-def _materialize_workload_metadata(root: Path, spec: RunSpec) -> Path:
-    _, util_dir, _ = _ensure_run_layout(root, spec.run_id)
+def _materialize_workload_metadata(root: Path, results_dir_name: str, spec: RunSpec) -> Path:
+    _, util_dir, _ = _ensure_run_layout(root, results_dir_name, spec.run_id)
     metadata_path = util_dir / "workload-spec.json"
     metadata = {
         "run_id": spec.run_id,
@@ -373,18 +445,23 @@ def _materialize_workload_metadata(root: Path, spec: RunSpec) -> Path:
     return metadata_path
 
 
-def _write_run_ids(root: Path, run_specs: Sequence[RunSpec]) -> Path:
-    run_ids_path = root / "results" / "run_ids.txt"
+def _write_run_ids(root: Path, results_dir_name: str, run_specs: Sequence[RunSpec]) -> Path:
+    run_ids_path = _get_results_root(root, results_dir_name) / "run_ids.txt"
     content = "\n".join(rs.run_id for rs in run_specs) + "\n"
     _write_text_file(run_ids_path, content)
     return run_ids_path
 
 
-def _write_run_plan(root: Path, run_specs: Sequence[RunSpec]) -> Path:
-    plan_path = root / "results" / "run_plan.json"
+def _write_run_plan(
+    root: Path,
+    results_dir_name: str,
+    run_specs: Sequence[RunSpec],
+    run_generation_mode: str,
+) -> Path:
+    plan_path = _get_results_root(root, results_dir_name) / "run_plan.json"
     plan = {
         "created_utc": _utc_now_iso(),
-        "run_generation_mode": "full_cross_product",
+        "run_generation_mode": run_generation_mode,
         "n_runs": len(run_specs),
         "runs": [
             {
@@ -406,13 +483,14 @@ def _write_run_plan(root: Path, run_specs: Sequence[RunSpec]) -> Path:
     return plan_path
 
 
-def _write_array_wrapper(root: Path) -> Path:
-    wrapper_path = root / "results" / "array_wrapper.sh"
-    wrapper = """#!/bin/bash
+def _write_array_wrapper(root: Path, results_dir_name: str) -> Path:
+    wrapper_path = _get_results_root(root, results_dir_name) / "array_wrapper.sh"
+    wrapper = f"""#!/bin/bash
 set -euo pipefail
 
 RUN_IDS_FILE="$1"
 RUNNER_SCRIPT="$2"
+RESULTS_DIR_NAME="{results_dir_name}"
 
 if [[ ! -f "$RUN_IDS_FILE" ]]; then
   echo "ERROR: run_ids file not found: $RUN_IDS_FILE" >&2
@@ -424,14 +502,14 @@ if [[ ! -f "$RUNNER_SCRIPT" ]]; then
 fi
 
 RUN_ID=$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" "$RUN_IDS_FILE")
-if [[ -z "${RUN_ID:-}" ]]; then
+if [[ -z "${{RUN_ID:-}}" ]]; then
   echo "ERROR: Could not map SLURM_ARRAY_TASK_ID=$SLURM_ARRAY_TASK_ID to a run_id" >&2
   exit 2
 fi
 
 echo "=== RUN_ID: $RUN_ID ==="
 
-bash "$RUNNER_SCRIPT" "$RUN_ID"
+bash "$RUNNER_SCRIPT" "$RUN_ID" "$RESULTS_DIR_NAME"
 """
     _write_text_file(wrapper_path, wrapper)
     wrapper_path.chmod(0o755)
@@ -448,6 +526,7 @@ def _parse_sbatch_job_id(stdout: str) -> Optional[int]:
 def _submit_array(
     *,
     root: Path,
+    results_dir_name: str,
     run_ids_path: Path,
     wrapper_path: Path,
     runner_script: Path,
@@ -460,7 +539,7 @@ def _submit_array(
     if n <= 0:
         raise ValueError("run_ids.txt is empty; nothing to submit")
 
-    array_logs_dir = root / "results" / "array-logs"
+    array_logs_dir = _get_results_root(root, results_dir_name) / "array-logs"
     array_logs_dir.mkdir(parents=True, exist_ok=True)
 
     array_range = f"0-{n-1}%{concurrency}"
@@ -498,23 +577,31 @@ def _submit_array(
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Generate per-run PostgreSQL configs and workload XMLs for ladder experiments.",
+        description="Generate per-run PostgreSQL configs and workload XMLs for explicitly failed runs.",
     )
+    default_runner_script = Path(__file__).with_name("retry_runner_script.sh")
     default_configs_csv = Path(__file__).with_name("postgresql-configs.csv")
     default_workload_config = Path(__file__).with_name("workload-configuration.json")
     default_template_dir = Path(__file__).with_name("workload-xml-templates")
+    default_meta = Path(__file__).with_name("aggregated_measurements.meta.json")
 
     parser.add_argument(
         "--configs-csv",
         type=Path,
         default=default_configs_csv,
-        help=f"Path to the PostgreSQL config CSV subset for this run batch (default: {default_configs_csv})",
+        help=f"Path to the original PostgreSQL config CSV for this results root (default: {default_configs_csv})",
     )
     parser.add_argument(
         "--workload-config",
         type=Path,
         default=default_workload_config,
-        help=f"Path to the workload ladder JSON (default: {default_workload_config})",
+        help=f"Path to the original workload ladder JSON (default: {default_workload_config})",
+    )
+    parser.add_argument(
+        "--meta",
+        type=Path,
+        default=default_meta,
+        help=f"Path to aggregated_measurements.meta.json with failed run IDs (default: {default_meta})",
     )
     parser.add_argument(
         "--template-dir",
@@ -529,6 +616,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Root directory on the VM where <run_id>/ folders will be created (default: $HOME/postgresql-measurements)",
     )
     parser.add_argument(
+        "--results-dir-name",
+        default="retry_results",
+        help="Name of the directory under --root where retry run folders and array metadata are written (default: retry_results)",
+    )
+    parser.add_argument(
         "--concurrency",
         type=int,
         default=3,
@@ -537,8 +629,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--runner-script",
         type=Path,
-        required=True,
-        help="Path to the runner script on the VM. The array wrapper will call: bash <runner> <run_id>",
+        default=default_runner_script,
+        help=f"Path to the retry runner script on the VM. The array wrapper will call: bash <runner> <run_id> <results_dir_name> (default: {default_runner_script})",
     )
     parser.add_argument(
         "--sbatch-option",
@@ -566,7 +658,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     pg_configs = _read_pg_configs(args.configs_csv)
     workload_config = _load_workload_config(args.workload_config)
     workload_specs = _expand_workload_specs(workload_config)
-    run_specs = _build_run_specs(workload_specs, pg_configs)
+    failed_run_ids = _load_failed_run_ids_from_meta(args.meta)
+    pg_configs_by_id = _index_pg_configs_by_id(pg_configs)
+    workloads_by_id = _index_workloads_by_id(workload_specs)
+    run_specs = _build_retry_run_specs(
+        failed_run_ids=failed_run_ids,
+        pg_configs_by_id=pg_configs_by_id,
+        workloads_by_id=workloads_by_id,
+    )
     sbatch_options = list(args.sbatch_option)
     if args.exclude_node:
         unique_excluded_nodes = sorted({node.strip() for node in args.exclude_node if node.strip()})
@@ -576,16 +675,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args.root.mkdir(parents=True, exist_ok=True)
 
     for spec in run_specs:
-        _materialize_pg_conf(args.root, spec)
-        _materialize_workload_xml(args.root, args.template_dir, spec)
-        _materialize_workload_metadata(args.root, spec)
+        _materialize_pg_conf(args.root, args.results_dir_name, spec)
+        _materialize_workload_xml(args.root, args.results_dir_name, args.template_dir, spec)
+        _materialize_workload_metadata(args.root, args.results_dir_name, spec)
 
-    run_ids_path = _write_run_ids(args.root, run_specs)
-    run_plan_path = _write_run_plan(args.root, run_specs)
-    wrapper_path = _write_array_wrapper(args.root)
+    run_ids_path = _write_run_ids(args.root, args.results_dir_name, run_specs)
+    run_plan_path = _write_run_plan(
+        args.root,
+        args.results_dir_name,
+        run_specs,
+        run_generation_mode="explicit_retry_runs",
+    )
+    wrapper_path = _write_array_wrapper(args.root, args.results_dir_name)
 
     submit_meta = _submit_array(
         root=args.root,
+        results_dir_name=args.results_dir_name,
         run_ids_path=run_ids_path,
         wrapper_path=wrapper_path,
         runner_script=args.runner_script,
@@ -594,11 +699,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         dry_run=args.dry_run,
     )
 
-    submit_meta["run_generation_mode"] = "full_cross_product"
+    submit_meta["run_generation_mode"] = "explicit_retry_runs"
+    submit_meta["meta_path"] = str(args.meta)
+    submit_meta["n_failed_run_ids"] = len(failed_run_ids)
+    submit_meta["results_dir_name"] = args.results_dir_name
     submit_meta["n_pg_configs_available"] = len(pg_configs)
     submit_meta["n_workload_variants"] = len(workload_specs)
 
-    submit_meta_path = args.root / "results" / "submit_meta.json"
+    submit_meta_path = _get_results_root(args.root, args.results_dir_name) / "submit_meta.json"
     submit_meta_path.write_text(json.dumps(submit_meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     print(f"Generated {len(run_specs)} run(s) under: {args.root}")
