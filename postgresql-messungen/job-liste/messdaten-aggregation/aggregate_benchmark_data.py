@@ -150,6 +150,9 @@ def _find_latest_subdir(parent: Path) -> Path:
 
 
 def _find_single_summary_file(results_dir: Path) -> Path:
+    if not results_dir.exists() or not results_dir.is_dir():
+        raise RuntimeError(f"Expected results directory for OLTPBench artifacts, found none: {results_dir}")
+
     summary_files = [p for p in results_dir.iterdir() if p.is_file() and p.suffix == ".summary"]
     if not summary_files:
         raise RuntimeError(f"Expected exactly 1 summary file in {results_dir}, found none")
@@ -464,7 +467,15 @@ def main(argv: Optional[List[str]] = None) -> int:
                 continue
 
             # 3.2) Locate energy session + parse meta_json window
-            energy_session = _find_latest_subdir(run.energy_root)
+            try:
+                energy_session = _find_latest_subdir(run.energy_root)
+            except RuntimeError:
+                failed_runs_missing_summary.append(run.run_id)
+                print(
+                    f"INFO: Run {run.run_id} has no energy session and is treated as unsuccessful benchmark run.",
+                    file=sys.stderr,
+                )
+                continue
             parameter_txt = energy_session / "parameter.txt"
             energy_csv = energy_session / "energy_measurements.csv"
 
