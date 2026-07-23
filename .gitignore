@@ -13,6 +13,7 @@ pipeline/data/**
 pipeline/results/**
 **/vm-results/**
 postgresql-messungen/job-liste/experimente/messungen/**
+postgresql-messungen/job-liste/experimente/aggregationen/**
 
 # PostgreSQL measurement
 postgresql-messungen/testrun/apache-maven-*/

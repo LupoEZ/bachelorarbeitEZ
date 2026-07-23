@@ -1,2 +1,0 @@
-run_id,config_id,workload_id,benchmark,ladder_id,step_id,workload_scalefactor,workload_terminals,workload_weights,throughput_req_s,energy_total_joule,lat_avg_ms
-102__ycsb_terminals_t96,102,ycsb_terminals_t96,ycsb,terminals,t96,400,96,"50,5,15,10,10,10",21269.925840462012,1961.3644000608028,4.509314777174075
