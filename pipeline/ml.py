@@ -13,12 +13,13 @@ from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
+from scipy.stats import randint, uniform
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Lasso
 from sklearn.metrics import make_scorer, mean_absolute_percentage_error
 from sklearn.model_selection import KFold, RandomizedSearchCV, train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import PolynomialFeatures, StandardScaler
 
 ModelName = Literal["linear_regression", "random_forest"]
 SplitMode = Literal["row_random", "config_id_global"]
@@ -53,7 +54,7 @@ class TuningSpec:
     """
 
     enabled: bool = False
-    n_iter: int = 12
+    n_iter: int = 100
     cv_folds: int = 5
     scoring: Literal["mape"] = "mape"
 
@@ -78,23 +79,15 @@ def make_model(model: ModelName, *, random_state: int) -> Any:
     """
 
     if model == "linear_regression":
-        # Use Lasso (L1-regularized linear regression) to allow sparse coefficients.
-        #
-        # TODO(ml/hyperparams): tune `alpha` (and potentially polynomial features) similar to
-        # `Coding/Masterthesis-Pipeline/conf_pred.py` ("lin_lasso").
         lasso = Lasso(alpha=0.001, max_iter=100_000)
         return Pipeline(
             steps=[
                 ("scaler", StandardScaler()),
+                ("poly", PolynomialFeatures(degree=1)),
                 ("model", lasso),
             ]
         )
     if model == "random_forest":
-        # TODO(ml/hyperparams): add optional hyperparameter tuning (RandomizedSearchCV) similar to
-        # `Coding/Masterthesis-Pipeline/conf_pred.py` (e.g. tune n_estimators/max_features).
-        #
-        # TODO(parallelism): make n_jobs configurable (e.g. via CLI/env) so local runs can use more
-        # workers, while Slurm runs can respect cpus-per-task and avoid oversubscription.
         rf = RandomForestRegressor(
             n_estimators=200,
             random_state=random_state,
@@ -117,30 +110,26 @@ def _tuning_scoring(scoring: str) -> Any:
     raise ValueError(f"Unsupported tuning scoring: {scoring}")
 
 
-def _random_forest_max_features_candidates(n_features: int) -> list[int]:
-    """Build a compact, valid search space for Random Forest `max_features`."""
+def _random_forest_max_features_distribution(n_features: int) -> Any:
+    """Mirror the supervisor's RF max_features logic with valid bounds."""
 
-    candidates = {
-        1,
-        max(1, n_features // 3),
-        max(1, n_features // 2),
-        n_features,
-    }
-    return sorted(c for c in candidates if 1 <= c <= n_features)
+    if n_features <= 2:
+        return [1, 2][:n_features]
+    return randint(2, n_features)
 
 
-def _tuning_param_distributions(model: ModelName, *, n_features: int) -> dict[str, list[Any]]:
-    """Create the minimal random-search space for the configured model."""
+def _tuning_param_distributions(model: ModelName, *, n_features: int) -> dict[str, Any]:
+    """Create the tuning search space, aligned with the supervisor where sensible."""
 
     if model == "linear_regression":
         return {
-            # Search on a log-scale because alpha often matters by orders of magnitude.
-            "model__alpha": np.logspace(-4, 1, num=30).tolist(),
+            "poly__degree": [1, 2, 3],
+            "model__alpha": uniform(0.0001, 10),
         }
     if model == "random_forest":
         return {
-            "model__n_estimators": [100, 200, 300, 500],
-            "model__max_features": _random_forest_max_features_candidates(n_features),
+            "model__n_estimators": randint(2, 30),
+            "model__max_features": _random_forest_max_features_distribution(n_features),
         }
     raise ValueError(f"Unknown model: {model}")
 
