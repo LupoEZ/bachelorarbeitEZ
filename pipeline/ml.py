@@ -15,7 +15,8 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Lasso
-from sklearn.model_selection import train_test_split
+from sklearn.metrics import make_scorer, mean_absolute_percentage_error
+from sklearn.model_selection import KFold, RandomizedSearchCV, train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -38,6 +39,35 @@ class SplitSpec:
     test_size: float = 0.2
     random_state: int = 42
     mode: SplitMode = "row_random"
+
+
+@dataclass(frozen=True)
+class TuningSpec:
+    """Optional Hyperparameter-Tuning configuration for sklearn regressors.
+
+    Attributes:
+        enabled: If false, the baseline model is used as-is.
+        n_iter: Number of random hyperparameter samples to evaluate.
+        cv_folds: Number of folds for the *inner* CV used during tuning.
+        scoring: Name of the optimization metric used by RandomizedSearchCV.
+    """
+
+    enabled: bool = False
+    n_iter: int = 12
+    cv_folds: int = 5
+    scoring: Literal["mape"] = "mape"
+
+
+@dataclass(frozen=True)
+class TuningResult:
+    """Return type for optional model tuning."""
+
+    estimator: Any
+    applied: bool
+    cv_folds: int | None = None
+    n_iter: int | None = None
+    best_score: float | None = None
+    best_params: dict[str, Any] | None = None
 
 
 def make_model(model: ModelName, *, random_state: int) -> Any:
@@ -77,6 +107,85 @@ def make_model(model: ModelName, *, random_state: int) -> Any:
             ]
         )
     raise ValueError(f"Unknown model: {model}")
+
+
+def _tuning_scoring(scoring: str) -> Any:
+    """Translate the project-level scoring label into a sklearn scorer."""
+
+    if scoring == "mape":
+        return make_scorer(mean_absolute_percentage_error, greater_is_better=False)
+    raise ValueError(f"Unsupported tuning scoring: {scoring}")
+
+
+def _random_forest_max_features_candidates(n_features: int) -> list[int]:
+    """Build a compact, valid search space for Random Forest `max_features`."""
+
+    candidates = {
+        1,
+        max(1, n_features // 3),
+        max(1, n_features // 2),
+        n_features,
+    }
+    return sorted(c for c in candidates if 1 <= c <= n_features)
+
+
+def _tuning_param_distributions(model: ModelName, *, n_features: int) -> dict[str, list[Any]]:
+    """Create the minimal random-search space for the configured model."""
+
+    if model == "linear_regression":
+        return {
+            # Search on a log-scale because alpha often matters by orders of magnitude.
+            "model__alpha": np.logspace(-4, 1, num=30).tolist(),
+        }
+    if model == "random_forest":
+        return {
+            "model__n_estimators": [100, 200, 300, 500],
+            "model__max_features": _random_forest_max_features_candidates(n_features),
+        }
+    raise ValueError(f"Unknown model: {model}")
+
+
+def tune_model(
+    estimator: Any,
+    *,
+    model: ModelName,
+    X_train: np.ndarray,
+    y_train: np.ndarray,
+    random_state: int,
+    spec: TuningSpec,
+) -> TuningResult:
+    """Optionally tune the baseline estimator on the training data only."""
+
+    if not spec.enabled:
+        return TuningResult(estimator=estimator, applied=False)
+
+    if len(X_train) < 4:
+        # Keep very small workloads runnable even when tuning was requested.
+        return TuningResult(estimator=estimator, applied=False)
+
+    cv_folds = min(spec.cv_folds, len(X_train))
+    if cv_folds < 2:
+        return TuningResult(estimator=estimator, applied=False)
+
+    param_distributions = _tuning_param_distributions(model, n_features=X_train.shape[1])
+    search = RandomizedSearchCV(
+        estimator=estimator,
+        param_distributions=param_distributions,
+        n_iter=spec.n_iter,
+        scoring=_tuning_scoring(spec.scoring),
+        cv=KFold(n_splits=cv_folds, shuffle=True, random_state=random_state),
+        random_state=random_state,
+        n_jobs=1,
+    )
+    search.fit(X_train, y_train)
+    return TuningResult(
+        estimator=search.best_estimator_,
+        applied=True,
+        cv_folds=cv_folds,
+        n_iter=spec.n_iter,
+        best_score=float(search.best_score_),
+        best_params=dict(search.best_params_),
+    )
 
 
 def split_train_test(df: pd.DataFrame, *, split: SplitSpec) -> tuple[pd.DataFrame, pd.DataFrame]:

@@ -37,11 +37,13 @@ import pandas as pd
 from ml import (
     ModelName,
     SplitSpec,
+    TuningSpec,
     as_numpy_xy,
     build_global_config_split,
     make_model,
     split_train_test,
     split_train_test_by_config,
+    tune_model,
 )
 from uq.conformal import CvPlusSpec, predict_intervals_cv_plus
 from utils.io_utils import ensure_dirs, now_utc_iso, write_json
@@ -76,6 +78,7 @@ class RunSpec:
     alpha: float = 0.1
     split: SplitSpec = SplitSpec()
     cv_plus: CvPlusSpec = CvPlusSpec()
+    tuning: TuningSpec = TuningSpec()
 
 
 def _env_versions() -> dict[str, Any]:
@@ -253,6 +256,13 @@ def run_pipeline(
 
         # Base estimator; randomness (if any) is controlled by the split random_state.
         estimator = make_model(model, random_state=spec.split.random_state)
+        tuning_result: dict[str, Any] = {
+            "applied": False,
+            "cv_folds": None,
+            "n_iter": None,
+            "best_score": None,
+            "best_params": None,
+        }
 
         if cp_method == "cv_plus":
             # CV+ uses only a train/test split; calibration happens via cross-validation on train.
@@ -289,6 +299,22 @@ def run_pipeline(
                 continue
             X_train, y_train = as_numpy_xy(train_df, feature_cols=feature_cols, target_col=spec.target_col)
             X_test, y_test = as_numpy_xy(test_df, feature_cols=feature_cols, target_col=spec.target_col)
+            tuned = tune_model(
+                estimator,
+                model=model,
+                X_train=X_train,
+                y_train=y_train,
+                random_state=spec.split.random_state,
+                spec=spec.tuning,
+            )
+            estimator = tuned.estimator
+            tuning_result = {
+                "applied": tuned.applied,
+                "cv_folds": tuned.cv_folds,
+                "n_iter": tuned.n_iter,
+                "best_score": tuned.best_score,
+                "best_params": tuned.best_params,
+            }
 
         # Ensure a valid number of folds given the available training samples.
         n_splits = min(spec.cv_plus.n_splits, len(train_df))
@@ -341,6 +367,13 @@ def run_pipeline(
                 "n_test": int(len(test_df)),
                 "status": "success",
                 "reason": "",
+                "tuning_applied": tuning_result["applied"],
+                "tuning_cv_folds": tuning_result["cv_folds"],
+                "tuning_n_iter": tuning_result["n_iter"],
+                "tuning_best_score": tuning_result["best_score"],
+                "tuning_best_params_json": json.dumps(tuning_result["best_params"], sort_keys=True)
+                if tuning_result["best_params"] is not None
+                else None,
                 **workload_context,
             }
         )
