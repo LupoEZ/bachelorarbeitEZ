@@ -1,0 +1,103 @@
+"""Helpers for coarse-grained parallel execution of pipeline run combinations.
+
+This module isolates the process-safe worker logic used by `orchestration.ipynb`.
+Each worker handles exactly one independent run combination:
+- one system
+- one target column
+- one model
+- one CP method
+
+Inputs:
+- processed dataset CSV path
+- metadata JSON path
+- serialized run parameters
+
+Outputs:
+- the regular step-4 artefacts written by `pipeline.run_pipeline(...)`
+- a compact run record that can be collected into `run_manifest.csv`
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, asdict
+from pathlib import Path
+from typing import Any
+
+from ml import SplitSpec, TuningSpec
+from pipeline import RunSpec, load_processed, run_pipeline
+from uq.conformal import CvPlusSpec
+
+
+@dataclass(frozen=True)
+class ParallelRunTask:
+    """Serializable description of one coarse-grained pipeline run."""
+
+    system: str
+    processed_csv: str
+    metadata_json: str
+    target_col: str
+    model: str
+    cp_method: str
+    out_dir: str
+    alpha: float
+    split_test_size: float
+    split_random_state: int
+    split_mode: str
+    cv_plus_n_splits: int
+    cv_plus_random_state: int
+    tuning_enabled: bool
+    tuning_n_iter: int
+    tuning_cv_folds: int
+    tuning_scoring: str
+
+
+def run_parallel_task(task: ParallelRunTask) -> dict[str, Any]:
+    """Execute one independent run combination and return its manifest record."""
+
+    processed_csv = Path(task.processed_csv)
+    metadata_json = Path(task.metadata_json)
+    out_dir = Path(task.out_dir)
+
+    df, meta = load_processed(processed_csv=processed_csv, metadata_json=metadata_json)
+    spec = RunSpec(
+        system=task.system,
+        target_col=task.target_col,
+        alpha=task.alpha,
+        split=SplitSpec(
+            test_size=task.split_test_size,
+            random_state=task.split_random_state,
+            mode=task.split_mode,
+        ),
+        cv_plus=CvPlusSpec(
+            alpha=task.alpha,
+            n_splits=task.cv_plus_n_splits,
+            random_state=task.cv_plus_random_state,
+        ),
+        tuning=TuningSpec(
+            enabled=task.tuning_enabled,
+            n_iter=task.tuning_n_iter,
+            cv_folds=task.tuning_cv_folds,
+            scoring=task.tuning_scoring,
+        ),
+    )
+
+    predictions_df = run_pipeline(
+        df=df,
+        meta=meta,
+        model=task.model,
+        cp_method=task.cp_method,
+        spec=spec,
+        out_dir=out_dir,
+    )
+
+    return {
+        "system": task.system,
+        "target_col": task.target_col,
+        "model": task.model,
+        "cp_method": task.cp_method,
+        "run_dir": str(out_dir),
+        "processed_csv": str(processed_csv),
+        "metadata_json": str(metadata_json),
+        "n_prediction_rows": int(len(predictions_df)),
+        "task": asdict(task),
+    }
