@@ -1,19 +1,27 @@
 """Extend an existing XZ configuration baseline with new samples.
 
 This module wraps the existing sampling generator under `generator-code/` to
-produce only *new* configurations relative to an existing `configs.csv`
-baseline. It keeps the original offline sampling approach intact and adds an
-iterative refill strategy that aims for an approximately balanced split between
-random and distribution-aware samples.
+produce only *new* configurations relative to an existing baseline. It keeps
+the original offline sampling approach intact and adds an iterative refill
+strategy that aims for an approximately balanced split between random and
+distribution-aware samples.
 
 Inputs:
-- an existing baseline CSV in the same schema as `Sampling/samplings/configs.csv`
+- either one baseline CSV (`--baseline-csv`) or a directory of baseline CSVs
+  (`--baseline-dir`), each in the same schema as `Sampling/samplings/configs.csv`
 - the existing `Sampling/sampling-config.json`
 - the requested extension size `n`
 
 Outputs:
 - a CSV containing only the newly added configurations
 - a metadata JSON describing seeds, rounds, duplicate filtering and stop reasons
+
+Example:
+    python extend_xz_configs.py \\
+      --baseline-dir ../../experimente/xz-configs \\
+      --extend-by 500 \\
+      --output-csv ../../experimente/xz-configs/xz-extended-configs2.csv \\
+      --output-meta ../../experimente/xz-configs/xz-extended-configs2.meta.json
 """
 
 from __future__ import annotations
@@ -75,20 +83,50 @@ class StrategyCollectionResult:
     reached_target: bool
 
 
+@dataclass(frozen=True)
+class BaselineSourceSummary:
+    """Describe one CSV that contributed to the merged baseline."""
+
+    path: Path
+    row_count: int
+    max_config_id: int
+
+
+@dataclass(frozen=True)
+class MergedBaseline:
+    """Merged baseline rows plus provenance for metadata and ID assignment."""
+
+    table: CanonicalSampleTable
+    max_config_id: int
+    sources: list[BaselineSourceSummary]
+    unique_row_count: int
+
+
 def parse_args() -> argparse.Namespace:
     """Parse CLI arguments for the baseline-aware extension run."""
 
     parser = argparse.ArgumentParser(
         description=(
-            "Extend an existing XZ configs.csv baseline with new random and "
-            "distribution-aware samples."
+            "Extend an existing XZ configs baseline with new random and "
+            "distribution-aware samples. Pass either --baseline-csv or "
+            "--baseline-dir."
         )
     )
-    parser.add_argument(
+    baseline_group = parser.add_mutually_exclusive_group(required=True)
+    baseline_group.add_argument(
         "--baseline-csv",
         type=Path,
-        required=True,
-        help="Path to the existing baseline configs.csv file.",
+        default=None,
+        help="Path to a single existing baseline configs.csv file.",
+    )
+    baseline_group.add_argument(
+        "--baseline-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Directory whose top-level *.csv files are merged as the baseline "
+            "(e.g. experimente/xz-configs)."
+        ),
     )
     parser.add_argument(
         "--extend-by",
@@ -127,19 +165,36 @@ def main() -> None:
     config = Preprocessor.load_config(args.sampling_config)
     feature_model_context = Preprocessor.load_feature_model_context(config)
 
-    baseline_table, baseline_max_config_id = load_existing_configs_csv(
-        args.baseline_csv,
-        feature_model_context,
-    )
-    ordered_columns = list(baseline_table.columns)
-    seen_keys = {_row_key(row, ordered_columns) for row in baseline_table.rows}
+    if args.baseline_dir is not None:
+        baseline = load_baseline_from_directory(
+            args.baseline_dir,
+            feature_model_context,
+            exclude_csv_path=args.output_csv,
+        )
+    else:
+        baseline = load_baseline_from_csv_files(
+            [args.baseline_csv],
+            feature_model_context,
+        )
+
+    ordered_columns = list(baseline.table.columns)
+    seen_keys = {_row_key(row, ordered_columns) for row in baseline.table.rows}
 
     target_random = args.extend_by // 2
     target_distance = args.extend_by - target_random
 
     print("Extension run summary:")
-    print(f"  baseline_csv: {args.baseline_csv}")
-    print(f"  baseline_row_count: {len(baseline_table.rows)}")
+    if args.baseline_dir is not None:
+        print(f"  baseline_dir: {args.baseline_dir}")
+    print(f"  baseline_sources: {len(baseline.sources)}")
+    for source in baseline.sources:
+        print(
+            f"    - {source.path} "
+            f"(rows={source.row_count}, max_config_id={source.max_config_id})"
+        )
+    print(f"  baseline_row_count_loaded: {sum(s.row_count for s in baseline.sources)}")
+    print(f"  baseline_unique_row_count: {baseline.unique_row_count}")
+    print(f"  baseline_max_config_id: {baseline.max_config_id}")
     print(f"  extend_by: {args.extend_by}")
     print(f"  random_target: {target_random}")
     print(f"  distribution_aware_target: {target_distance}")
@@ -171,13 +226,12 @@ def main() -> None:
         output_csv_path=args.output_csv,
         ordered_columns=ordered_columns,
         rows=sorted_new_rows,
-        starting_config_id=baseline_max_config_id + 1,
+        starting_config_id=baseline.max_config_id + 1,
     )
     export_extension_metadata(
         output_meta_path=args.output_meta,
-        baseline_csv_path=args.baseline_csv,
-        baseline_row_count=len(baseline_table.rows),
-        baseline_max_config_id=baseline_max_config_id,
+        baseline=baseline,
+        baseline_dir=args.baseline_dir,
         base_sampling_config_path=args.sampling_config,
         full_configs_csv_path=config.full_configs_csv_path,
         output_csv_path=args.output_csv,
@@ -197,11 +251,135 @@ def main() -> None:
     print(f"Wrote extension metadata: {args.output_meta}")
 
 
+def discover_baseline_csv_paths(
+    baseline_dir: Path,
+    exclude_csv_path: Path | None = None,
+) -> list[Path]:
+    """Return sorted top-level *.csv paths in a baseline directory."""
+
+    if not baseline_dir.exists():
+        raise FileNotFoundError(f"Baseline directory does not exist: {baseline_dir}")
+    if not baseline_dir.is_dir():
+        raise NotADirectoryError(f"--baseline-dir is not a directory: {baseline_dir}")
+
+    csv_paths = sorted(
+        path for path in baseline_dir.iterdir() if path.is_file() and path.suffix.lower() == ".csv"
+    )
+    if exclude_csv_path is not None:
+        exclude_resolved = exclude_csv_path.resolve()
+        csv_paths = [path for path in csv_paths if path.resolve() != exclude_resolved]
+
+    if not csv_paths:
+        raise FileNotFoundError(
+            f"No baseline *.csv files found in directory: {baseline_dir}"
+        )
+    return csv_paths
+
+
+def load_baseline_from_directory(
+    baseline_dir: Path,
+    feature_model_context: FeatureModelContext,
+    exclude_csv_path: Path | None = None,
+) -> MergedBaseline:
+    """Load and merge all top-level CSV baselines from a directory."""
+
+    csv_paths = discover_baseline_csv_paths(baseline_dir, exclude_csv_path=exclude_csv_path)
+    return load_baseline_from_csv_files(csv_paths, feature_model_context)
+
+
+def load_baseline_from_csv_files(
+    csv_paths: list[Path],
+    feature_model_context: FeatureModelContext,
+) -> MergedBaseline:
+    """Load one or more baseline CSVs and merge rows after integrity checks.
+
+    Raises if any feature vector or config_id appears more than once within or
+    across the provided baseline CSVs.
+    """
+
+    if not csv_paths:
+        raise ValueError("At least one baseline CSV path is required.")
+
+    expected_columns = list(feature_model_context.binary_options) + list(
+        feature_model_context.numeric_options
+    )
+    merged_rows: list[dict[str, int | float]] = []
+    seen_feature_keys: dict[tuple[int | float, ...], tuple[Path, int]] = {}
+    seen_config_ids: dict[int, tuple[Path, int]] = {}
+    sources: list[BaselineSourceSummary] = []
+    max_config_id = 0
+
+    for csv_path in csv_paths:
+        table, file_max_config_id, config_ids = load_existing_configs_csv(
+            csv_path,
+            feature_model_context,
+        )
+        if list(table.columns) != expected_columns:
+            raise ValueError(
+                f"Baseline CSV column order/schema mismatch in {csv_path}. "
+                f"Expected {expected_columns}, got {list(table.columns)}."
+            )
+        if len(config_ids) != len(table.rows):
+            raise ValueError(
+                f"Internal error while loading {csv_path}: "
+                "config_id list length does not match row count."
+            )
+
+        for row_index, (row, config_id) in enumerate(
+            zip(table.rows, config_ids, strict=True),
+            start=2,
+        ):
+            row_key = _row_key(row, expected_columns)
+
+            previous_feature = seen_feature_keys.get(row_key)
+            if previous_feature is not None:
+                previous_path, previous_config_id = previous_feature
+                raise ValueError(
+                    "Duplicate configuration feature vector in baseline CSVs.\n"
+                    f"  first:  {previous_path} (config_id={previous_config_id})\n"
+                    f"  second: {csv_path.resolve()} (config_id={config_id}, csv_row={row_index})"
+                )
+
+            previous_id = seen_config_ids.get(config_id)
+            if previous_id is not None:
+                previous_path, previous_row_index = previous_id
+                raise ValueError(
+                    "Duplicate config_id in baseline CSVs.\n"
+                    f"  config_id={config_id}\n"
+                    f"  first:  {previous_path} (csv_row={previous_row_index})\n"
+                    f"  second: {csv_path.resolve()} (csv_row={row_index})"
+                )
+
+            seen_feature_keys[row_key] = (csv_path.resolve(), config_id)
+            seen_config_ids[config_id] = (csv_path.resolve(), row_index)
+            merged_rows.append(dict(row))
+
+        sources.append(
+            BaselineSourceSummary(
+                path=csv_path.resolve(),
+                row_count=len(table.rows),
+                max_config_id=file_max_config_id,
+            )
+        )
+        max_config_id = max(max_config_id, file_max_config_id)
+
+    return MergedBaseline(
+        table=CanonicalSampleTable(columns=expected_columns, rows=merged_rows),
+        max_config_id=max_config_id,
+        sources=sources,
+        unique_row_count=len(merged_rows),
+    )
+
+
 def load_existing_configs_csv(
     baseline_csv_path: Path,
     feature_model_context: FeatureModelContext,
-) -> tuple[CanonicalSampleTable, int]:
-    """Load an existing baseline CSV into the canonical row format."""
+) -> tuple[CanonicalSampleTable, int, list[int]]:
+    """Load an existing baseline CSV into the canonical row format.
+
+    Returns:
+        Canonical table, maximum config_id, and one config_id per row (aligned).
+    """
 
     if not baseline_csv_path.exists():
         raise FileNotFoundError(f"Baseline CSV does not exist: {baseline_csv_path}")
@@ -210,6 +388,7 @@ def load_existing_configs_csv(
         feature_model_context.numeric_options
     )
     rows: list[dict[str, int | float]] = []
+    config_ids: list[int] = []
     max_config_id = 0
 
     with baseline_csv_path.open("r", encoding="utf-8", newline="") as csv_file:
@@ -222,6 +401,8 @@ def load_existing_configs_csv(
         if missing_columns:
             missing = ", ".join(missing_columns)
             raise ValueError(f"Baseline CSV is missing required option columns: {missing}")
+        if "config_id" not in fieldnames:
+            raise ValueError(f"Baseline CSV is missing required column 'config_id': {baseline_csv_path}")
 
         for row_index, input_row in enumerate(reader, start=2):
             canonical_row: dict[str, int | float] = {}
@@ -240,10 +421,26 @@ def load_existing_configs_csv(
             rows.append(canonical_row)
 
             config_id_text = input_row.get("config_id")
-            if config_id_text is not None and config_id_text.strip():
-                max_config_id = max(max_config_id, int(config_id_text))
+            if config_id_text is None or not str(config_id_text).strip():
+                raise ValueError(
+                    f"Missing config_id in {baseline_csv_path} at CSV row {row_index}."
+                )
+            try:
+                config_id = int(str(config_id_text).strip())
+            except ValueError as error:
+                raise ValueError(
+                    f"Invalid config_id in {baseline_csv_path} at CSV row {row_index}: "
+                    f"{config_id_text!r}"
+                ) from error
+            if config_id <= 0:
+                raise ValueError(
+                    f"config_id must be a positive integer in {baseline_csv_path} "
+                    f"at CSV row {row_index}, got {config_id}."
+                )
+            config_ids.append(config_id)
+            max_config_id = max(max_config_id, config_id)
 
-    return CanonicalSampleTable(columns=expected_columns, rows=rows), max_config_id
+    return CanonicalSampleTable(columns=expected_columns, rows=rows), max_config_id, config_ids
 
 
 def parse_binary_csv_value(value: str | None, option_name: str, row_index: int) -> int:
@@ -512,9 +709,8 @@ def export_extension_csv(
 
 def export_extension_metadata(
     output_meta_path: Path,
-    baseline_csv_path: Path,
-    baseline_row_count: int,
-    baseline_max_config_id: int,
+    baseline: MergedBaseline,
+    baseline_dir: Path | None,
     base_sampling_config_path: Path,
     full_configs_csv_path: Path,
     output_csv_path: Path,
@@ -530,9 +726,23 @@ def export_extension_metadata(
         "created_utc": utc_now_iso(),
         "run_type": "baseline-aware-extension",
         "system": "xz",
-        "baseline_csv_path": path_for_metadata(baseline_csv_path),
-        "baseline_row_count": baseline_row_count,
-        "baseline_max_config_id": baseline_max_config_id,
+        "baseline_dir": path_for_metadata(baseline_dir) if baseline_dir is not None else None,
+        "baseline_sources": [
+            {
+                "path": path_for_metadata(source.path),
+                "row_count": source.row_count,
+                "max_config_id": source.max_config_id,
+            }
+            for source in baseline.sources
+        ],
+        "baseline_row_count_loaded": sum(source.row_count for source in baseline.sources),
+        "baseline_unique_row_count": baseline.unique_row_count,
+        "baseline_max_config_id": baseline.max_config_id,
+        # Kept for compatibility with earlier single-CSV metadata readers.
+        "baseline_csv_path": path_for_metadata(baseline.sources[0].path)
+        if len(baseline.sources) == 1
+        else None,
+        "baseline_row_count": baseline.unique_row_count,
         "base_sampling_config_path": path_for_metadata(base_sampling_config_path),
         "input_full_configs_csv_path": path_for_metadata(full_configs_csv_path),
         "output_csv_path": path_for_metadata(output_csv_path),

@@ -11,12 +11,22 @@
 set -euo pipefail
 
 RUN_ID="${1:-}"
+RESULTS_DIRNAME="${2:-results}"
+
 if [[ -z "$RUN_ID" ]]; then
-    echo "Usage: $0 <run_id>" >&2
+    echo "Usage: $0 <run_id> [results_dirname]" >&2
     exit 2
 fi
 if [[ "$RUN_ID" != *"__"* ]]; then
     echo "ERROR: Invalid run_id (expected <config_id>__<workload_id>): $RUN_ID" >&2
+    exit 2
+fi
+if [[ -z "$RESULTS_DIRNAME" ]]; then
+    echo "ERROR: results_dirname must not be empty" >&2
+    exit 2
+fi
+if [[ "$RESULTS_DIRNAME" == *"/"* || "$RESULTS_DIRNAME" == *"\\"* ]]; then
+    echo "ERROR: results_dirname must be a single directory name without path separators: $RESULTS_DIRNAME" >&2
     exit 2
 fi
 
@@ -25,9 +35,10 @@ WORKLOAD_ID="${RUN_ID#*__}"
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Fixed root layout on VM (intentionally hardcoded)
+# Campaign folder under ROOT is selected via results_dirname (2nd CLI arg).
 # ──────────────────────────────────────────────────────────────────────────────
 ROOT="/home/ez12kyso/testing/xz-measurements"
-RUN_DIR="$ROOT/results/$RUN_ID"
+RUN_DIR="$ROOT/$RESULTS_DIRNAME/$RUN_ID"
 UTIL_DIR="$RUN_DIR/util-generated"
 RESULTS_HOME="$RUN_DIR/results"
 LOGS_HOME="$RUN_DIR/logs"
@@ -219,6 +230,7 @@ trap cleanup EXIT
 # ──────────────────────────────────────────────────────────────────────────────
 echo "=== job start:  $(date) ==="
 echo "=== run_id:     $RUN_ID ==="
+echo "=== results_dir:$RESULTS_DIRNAME ==="
 echo "=== config_id:  $CONFIG_ID ==="
 echo "=== workload_id:$WORKLOAD_ID ==="
 echo "=== node:       $(hostname) ==="

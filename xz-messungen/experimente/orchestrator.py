@@ -3,8 +3,12 @@
 This script is intended to run on the VM (where `sbatch` is available).
 It reads an XZ config CSV and a `workloads/` directory, builds the full
 cross-product between configurations and corpus files, materializes per-run
-artifacts under `results/<run_id>/util-generated/`, writes `run_ids.txt`, and
-can submit a single Slurm job array.
+artifacts under `<results-dirname>/<run_id>/util-generated/`, writes
+`run_ids.txt`, and can submit a single Slurm job array.
+
+`--results-dirname` (default: `results`) selects the campaign folder under
+`--root`, so multiple partitions/batches can run in parallel without
+overwriting shared control files.
 
 For the current first iteration:
 - every direct `.tar` file below `workloads/` is treated as one workload
@@ -307,8 +311,28 @@ def _build_run_specs(
     return run_specs
 
 
-def _ensure_run_layout(root: Path, run_id: str) -> Tuple[Path, Path, Path]:
-    run_dir = root / "results" / run_id
+def _validate_results_dirname(results_dirname: str) -> str:
+    """Accept only a single path segment for the campaign results folder."""
+
+    name = results_dirname.strip()
+    if not name:
+        raise ValueError("--results-dirname must not be empty")
+    if name in {".", ".."}:
+        raise ValueError(f"--results-dirname must not be {name!r}")
+    if "/" in name or "\\" in name:
+        raise ValueError(
+            "--results-dirname must be a single directory name without path separators, "
+            f"got: {results_dirname!r}"
+        )
+    return name
+
+
+def _campaign_results_root(root: Path, results_dirname: str) -> Path:
+    return root / results_dirname
+
+
+def _ensure_run_layout(results_root: Path, run_id: str) -> Tuple[Path, Path, Path]:
+    run_dir = results_root / run_id
     util_generated_dir = run_dir / "util-generated"
     results_dir = run_dir / "results"
     logs_dir = run_dir / "logs"
@@ -325,8 +349,8 @@ def _write_text_file(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
-def _materialize_run_spec(root: Path, spec: RunSpec) -> Path:
-    _, util_dir, _ = _ensure_run_layout(root, spec.run_id)
+def _materialize_run_spec(results_root: Path, spec: RunSpec) -> Path:
+    _, util_dir, _ = _ensure_run_layout(results_root, spec.run_id)
     run_spec_path = util_dir / "run-spec.json"
     payload = {
         "run_id": spec.run_id,
@@ -341,8 +365,8 @@ def _materialize_run_spec(root: Path, spec: RunSpec) -> Path:
     return run_spec_path
 
 
-def _materialize_workload_metadata(root: Path, spec: RunSpec) -> Path:
-    _, util_dir, _ = _ensure_run_layout(root, spec.run_id)
+def _materialize_workload_metadata(results_root: Path, spec: RunSpec) -> Path:
+    _, util_dir, _ = _ensure_run_layout(results_root, spec.run_id)
     metadata_path = util_dir / "workload-spec.json"
     metadata = {
         "run_id": spec.run_id,
@@ -355,23 +379,23 @@ def _materialize_workload_metadata(root: Path, spec: RunSpec) -> Path:
     return metadata_path
 
 
-def _materialize_xz_command_preview(root: Path, spec: RunSpec) -> Path:
-    _, util_dir, _ = _ensure_run_layout(root, spec.run_id)
+def _materialize_xz_command_preview(results_root: Path, spec: RunSpec) -> Path:
+    _, util_dir, _ = _ensure_run_layout(results_root, spec.run_id)
     command_path = util_dir / "xz-command.txt"
     command = "xz " + " ".join(spec.xz_args) + f" workloads/{spec.relative_workload_path}"
     _write_text_file(command_path, command + "\n")
     return command_path
 
 
-def _write_run_ids(root: Path, run_specs: Sequence[RunSpec]) -> Path:
-    run_ids_path = root / "results" / "run_ids.txt"
+def _write_run_ids(results_root: Path, run_specs: Sequence[RunSpec]) -> Path:
+    run_ids_path = results_root / "run_ids.txt"
     content = "\n".join(rs.run_id for rs in run_specs) + "\n"
     _write_text_file(run_ids_path, content)
     return run_ids_path
 
 
-def _write_run_plan(root: Path, run_specs: Sequence[RunSpec]) -> Path:
-    plan_path = root / "results" / "run_plan.json"
+def _write_run_plan(results_root: Path, run_specs: Sequence[RunSpec]) -> Path:
+    plan_path = results_root / "run_plan.json"
     plan = {
         "created_utc": _utc_now_iso(),
         "run_generation_mode": "full_cross_product",
@@ -392,13 +416,14 @@ def _write_run_plan(root: Path, run_specs: Sequence[RunSpec]) -> Path:
     return plan_path
 
 
-def _write_array_wrapper(root: Path) -> Path:
-    wrapper_path = root / "results" / "array_wrapper.sh"
+def _write_array_wrapper(results_root: Path) -> Path:
+    wrapper_path = results_root / "array_wrapper.sh"
     wrapper = """#!/bin/bash
 set -euo pipefail
 
 RUN_IDS_FILE="$1"
 RUNNER_SCRIPT="$2"
+RESULTS_DIRNAME="$3"
 
 if [[ ! -f "$RUN_IDS_FILE" ]]; then
   echo "ERROR: run_ids file not found: $RUN_IDS_FILE" >&2
@@ -406,6 +431,10 @@ if [[ ! -f "$RUN_IDS_FILE" ]]; then
 fi
 if [[ ! -f "$RUNNER_SCRIPT" ]]; then
   echo "ERROR: runner script not found: $RUNNER_SCRIPT" >&2
+  exit 2
+fi
+if [[ -z "${RESULTS_DIRNAME:-}" ]]; then
+  echo "ERROR: results dirname argument is empty" >&2
   exit 2
 fi
 
@@ -416,8 +445,9 @@ if [[ -z "${RUN_ID:-}" ]]; then
 fi
 
 echo "=== RUN_ID: $RUN_ID ==="
+echo "=== RESULTS_DIRNAME: $RESULTS_DIRNAME ==="
 
-bash "$RUNNER_SCRIPT" "$RUN_ID"
+bash "$RUNNER_SCRIPT" "$RUN_ID" "$RESULTS_DIRNAME"
 """
     _write_text_file(wrapper_path, wrapper)
     wrapper_path.chmod(0o755)
@@ -434,6 +464,8 @@ def _parse_sbatch_job_id(stdout: str) -> Optional[int]:
 def _submit_array(
     *,
     root: Path,
+    results_root: Path,
+    results_dirname: str,
     run_ids_path: Path,
     wrapper_path: Path,
     runner_script: Path,
@@ -446,7 +478,7 @@ def _submit_array(
     if n <= 0:
         raise ValueError("run_ids.txt is empty; nothing to submit")
 
-    array_logs_dir = root / "results" / "array-logs"
+    array_logs_dir = results_root / "array-logs"
     array_logs_dir.mkdir(parents=True, exist_ok=True)
 
     array_range = f"0-{n-1}%{concurrency}"
@@ -458,11 +490,20 @@ def _submit_array(
         f"--error={array_logs_dir}/%A_%a.err",
     ]
     cmd.extend(sbatch_options)
-    cmd.extend([str(wrapper_path), str(run_ids_path), str(runner_script)])
+    cmd.extend(
+        [
+            str(wrapper_path),
+            str(run_ids_path),
+            str(runner_script),
+            results_dirname,
+        ]
+    )
 
     meta: Dict[str, Any] = {
         "created_utc": _utc_now_iso(),
         "root": str(root),
+        "results_dirname": results_dirname,
+        "results_root": str(results_root),
         "run_ids_file": str(run_ids_path),
         "array_wrapper": str(wrapper_path),
         "runner_script": str(runner_script),
@@ -475,9 +516,17 @@ def _submit_array(
     if dry_run:
         return meta
 
-    completed = subprocess.run(cmd, check=True, capture_output=True, text=True)
+    completed = subprocess.run(cmd, check=False, capture_output=True, text=True)
     meta["sbatch_stdout"] = completed.stdout.strip()
     meta["sbatch_stderr"] = completed.stderr.strip()
+    if completed.returncode != 0:
+        raise RuntimeError(
+            "sbatch failed with exit code "
+            f"{completed.returncode}.\n"
+            f"stdout: {completed.stdout.strip()}\n"
+            f"stderr: {completed.stderr.strip()}\n"
+            f"command: {cmd}"
+        )
     meta["job_id"] = _parse_sbatch_job_id(completed.stdout)
     return meta
 
@@ -505,7 +554,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--root",
         type=Path,
         default=Path("/home/ez12kyso/testing/xz-measurements"),
-        help="Root directory on the VM where results/<run_id>/ folders will be created.",
+        help="Root directory on the VM (workloads stay under root/workloads).",
+    )
+    parser.add_argument(
+        "--results-dirname",
+        type=str,
+        default="results",
+        help=(
+            "Campaign results folder name under --root "
+            "(default: results). Use distinct names for parallel campaigns."
+        ),
     )
     parser.add_argument(
         "--concurrency",
@@ -517,7 +575,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--runner-script",
         type=Path,
         required=True,
-        help="Path to the runner script on the VM. The array wrapper will call: bash <runner> <run_id>",
+        help="Path to the runner script on the VM. The array wrapper will call: bash <runner> <run_id> <results_dirname>",
     )
     parser.add_argument(
         "--sbatch-option",
@@ -542,6 +600,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.concurrency <= 0:
         raise ValueError("--concurrency must be >= 1")
 
+    results_dirname = _validate_results_dirname(args.results_dirname)
+    results_root = _campaign_results_root(args.root, results_dirname)
+
     xz_configs = _read_xz_configs(args.configs_csv)
     workload_specs = _discover_workload_specs(args.workloads_dir)
     run_specs = _build_run_specs(workload_specs, xz_configs)
@@ -552,18 +613,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             sbatch_options.append(f"--exclude={','.join(unique_excluded_nodes)}")
 
     args.root.mkdir(parents=True, exist_ok=True)
+    results_root.mkdir(parents=True, exist_ok=True)
 
     for spec in run_specs:
-        _materialize_run_spec(args.root, spec)
-        _materialize_workload_metadata(args.root, spec)
-        _materialize_xz_command_preview(args.root, spec)
+        _materialize_run_spec(results_root, spec)
+        _materialize_workload_metadata(results_root, spec)
+        _materialize_xz_command_preview(results_root, spec)
 
-    run_ids_path = _write_run_ids(args.root, run_specs)
-    run_plan_path = _write_run_plan(args.root, run_specs)
-    wrapper_path = _write_array_wrapper(args.root)
+    run_ids_path = _write_run_ids(results_root, run_specs)
+    run_plan_path = _write_run_plan(results_root, run_specs)
+    wrapper_path = _write_array_wrapper(results_root)
 
     submit_meta = _submit_array(
         root=args.root,
+        results_root=results_root,
+        results_dirname=results_dirname,
         run_ids_path=run_ids_path,
         wrapper_path=wrapper_path,
         runner_script=args.runner_script,
@@ -577,10 +641,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     submit_meta["n_workloads"] = len(workload_specs)
     submit_meta["workloads_dir"] = str(args.workloads_dir)
 
-    submit_meta_path = args.root / "results" / "submit_meta.json"
+    submit_meta_path = results_root / "submit_meta.json"
     submit_meta_path.write_text(json.dumps(submit_meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
-    print(f"Generated {len(run_specs)} run(s) under: {args.root}")
+    print(f"Generated {len(run_specs)} run(s) under: {results_root}")
     print(f"Run IDs: {run_ids_path}")
     print(f"Run plan: {run_plan_path}")
     print(f"Array wrapper: {wrapper_path}")
