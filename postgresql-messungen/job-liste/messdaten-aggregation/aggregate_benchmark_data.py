@@ -10,9 +10,9 @@ Inputs:
   containing per-run folders like: <config_id>__<workload_id>/
 
 Outputs:
-- results/am_<slurm-id>/aggregated_measurements.csv
-- results/am_<slurm-id>/aggregated_measurements.human_readable.csv
-- results/am_<slurm-id>/aggregated_measurements.meta.json
+- Coding/Experiment-Daten/postgresql/aggregationen/am_<slurm-id>/aggregated_measurements.csv
+- Coding/Experiment-Daten/postgresql/aggregationen/am_<slurm-id>/aggregated_measurements.human_readable.csv
+- Coding/Experiment-Daten/postgresql/aggregationen/am_<slurm-id>/aggregated_measurements.meta.json
 
 Energy:
 - Uses the Java process window [java_start_epoch, java_end_epoch] from parameter.txt
@@ -274,7 +274,7 @@ def _integrate_trapezoid(samples: List[Tuple[float, float]]) -> float:
 
 
 # Run command, flags not set: python3 postgresql-messungen/job-liste/messdaten-aggregation/aggregate_benchmark_data.py --results-root <PATH_ZU_results_JOBID> --strict --include-metadata
-# Run command, flags set: python3 postgresql-messungen/job-liste/messdaten-aggregation/aggregate_benchmark_data.py --results-root postgresql-messungen/job-liste/leiter-experimente/vm-results/results_1868333 --strict --include-metadata
+# Run command, flags set: python3 postgresql-messungen/job-liste/messdaten-aggregation/aggregate_benchmark_data.py --results-root Experiment-Daten/postgresql/messungen/results_2008780 --strict --include-metadata
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="Aggregate OLTPBench + energy outputs into one CSV table (one row per run)."
@@ -289,13 +289,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         "--out-csv",
         type=Path,
         default=None,
-        help="Output CSV path. Default: messdaten-aggregation/results/am_<JOBID>/aggregated_measurements.csv",
+        help="Output CSV path. Default: Coding/Experiment-Daten/postgresql/aggregationen/am_<JOBID>/aggregated_measurements.csv",
     )
     parser.add_argument(
         "--out-meta",
         type=Path,
         default=None,
-        help="Output meta JSON path. Default: messdaten-aggregation/results/am_<JOBID>/aggregated_measurements.meta.json",
+        help="Output meta JSON path. Default: Coding/Experiment-Daten/postgresql/aggregationen/am_<JOBID>/aggregated_measurements.meta.json",
     )
     parser.add_argument(
         "--strict",
@@ -324,7 +324,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    default_output_dir = Path(__file__).resolve().parent / "results" / f"am_{slurm_id}"
+    # Resolve Coding/ from .../Coding/BachelorarbeitEZ/postgresql-messungen/job-liste/messdaten-aggregation/<this-file>
+    coding_root = Path(__file__).resolve().parents[4]
+    default_output_dir = (
+        coding_root / "Experiment-Daten" / "postgresql" / "aggregationen" / f"am_{slurm_id}"
+    )
     out_csv = args.out_csv or (default_output_dir / "aggregated_measurements.csv")
     out_human_csv = out_csv.with_name(f"{out_csv.stem}.human_readable.csv")
     out_meta = args.out_meta or (default_output_dir / "aggregated_measurements.meta.json")

@@ -9,8 +9,8 @@ Inputs:
   containing per-run folders like: `<config_id>__<workload_id>/`
 
 Outputs:
-- `results/am_<JOBID>/aggregated_measurements.csv`
-- `results/am_<JOBID>/aggregated_measurements.meta.json`
+- `Coding/Experiment-Daten/xz/aggregationen/am_<JOBID>/aggregated_measurements.csv`
+- `Coding/Experiment-Daten/xz/aggregationen/am_<JOBID>/aggregated_measurements.meta.json`
 
 Energy:
 - Uses the Java process window `[java_start_epoch, java_end_epoch]` from
@@ -318,13 +318,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--out-csv",
         type=Path,
         default=None,
-        help="Output CSV path. Default: experimente/aggregationen/am_<JOBID>/aggregated_measurements.csv",
+        help="Output CSV path. Default: Coding/Experiment-Daten/xz/aggregationen/am_<JOBID>/aggregated_measurements.csv",
     )
     parser.add_argument(
         "--out-meta",
         type=Path,
         default=None,
-        help="Output meta JSON path. Default: experimente/aggregationen/am_<JOBID>/aggregated_measurements.meta.json",
+        help="Output meta JSON path. Default: Coding/Experiment-Daten/xz/aggregationen/am_<JOBID>/aggregated_measurements.meta.json",
     )
     parser.add_argument(
         "--configs-csv",
@@ -347,7 +347,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     slurm_id = _extract_slurm_id_from_results_root(results_root)
     feature_columns = _read_config_feature_order(args.configs_csv)
 
-    default_output_dir = Path(__file__).resolve().parent / "aggregationen" / f"am_{slurm_id}"
+    # Resolve Coding/ from .../Coding/BachelorarbeitEZ/xz-messungen/experimente/<this-file>
+    coding_root = Path(__file__).resolve().parents[3]
+    default_output_dir = coding_root / "Experiment-Daten" / "xz" / "aggregationen" / f"am_{slurm_id}"
     out_csv = args.out_csv or (default_output_dir / "aggregated_measurements.csv")
     out_meta = args.out_meta or (default_output_dir / "aggregated_measurements.meta.json")
 

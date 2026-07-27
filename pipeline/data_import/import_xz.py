@@ -1,7 +1,7 @@
 """Import XZ ladder measurements into the processed BachelorarbeitEZ schema.
 
 This importer targets the aggregated measurement CSV produced by the local XZ
-measurement workflow under `BachelorarbeitEZ/xz-messungen/.../aggregationen/`.
+measurement workflow under `Coding/Experiment-Daten/xz/aggregationen/`.
 The aggregation already contains a ready-to-use `workload_ladder`, so the import
 mainly normalizes identifiers, targets, and feature columns for the shared pipeline.
 
@@ -37,9 +37,8 @@ def default_raw_csv() -> Path:
     coding_root = coding_root_from_file(__file__)
     return (
         coding_root
-        / "BachelorarbeitEZ"
-        / "xz-messungen"
-        / "experimente"
+        / "Experiment-Daten"
+        / "xz"
         / "aggregationen"
         / "am_1908392"
         / "aggregated_measurements.csv"

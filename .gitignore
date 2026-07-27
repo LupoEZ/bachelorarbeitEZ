@@ -3,6 +3,7 @@
 # Python / notebooks
 *.pyc
 .ipynb_checkpoints/
+*.zip
 
 # Local environments
 .venv/
