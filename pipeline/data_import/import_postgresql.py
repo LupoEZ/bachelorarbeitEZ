@@ -33,7 +33,7 @@ from utils.schema import (
 
 
 def default_raw_csv() -> Path:
-    """Return the current default PostgreSQL aggregation CSV used for importer tests."""
+    """Return the merged PostgreSQL aggregation CSV used as importer default."""
 
     coding_root = coding_root_from_file(__file__)
     return (
@@ -41,8 +41,7 @@ def default_raw_csv() -> Path:
         / "Experiment-Daten"
         / "postgresql"
         / "aggregationen"
-        / "am_1873926"
-        / "aggregated_measurements.csv"
+        / "postgresql-messungen.csv"
     )
 
 
