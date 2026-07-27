@@ -14,6 +14,7 @@ pipeline/results/**
 **/vm-results/**
 postgresql-messungen/job-liste/experimente/messungen/**
 postgresql-messungen/job-liste/experimente/aggregationen/**
+postgresql-messungen/job-liste/messdaten-aggregation/results/**
 
 # PostgreSQL measurement
 postgresql-messungen/testrun/apache-maven-*/
@@ -25,5 +26,6 @@ postgresql-messungen/testrun/*oltpbench*-jar-with-dependencies.jar
 xz-messungen/corpora/**
 xz-messungen/tools/**
 xz-messungen/experimente/messungen/**
+xz-messungen/experimente/aggregationen/**
 
 docs/**
