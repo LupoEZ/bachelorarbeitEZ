@@ -102,6 +102,16 @@ class MergedBaseline:
     unique_row_count: int
 
 
+@dataclass(frozen=True)
+class StrategySeedState:
+    """Store how one strategy resolved its starting seed for this run."""
+
+    strategy: str
+    configured_base_seed: int
+    highest_used_seed: int | None
+    round_1_seed: int
+
+
 def parse_args() -> argparse.Namespace:
     """Parse CLI arguments for the baseline-aware extension run."""
 
@@ -179,6 +189,12 @@ def main() -> None:
 
     ordered_columns = list(baseline.table.columns)
     seen_keys = {_row_key(row, ordered_columns) for row in baseline.table.rows}
+    seed_states = resolve_strategy_seed_states(
+        baseline_dir=args.baseline_dir,
+        baseline_csv=args.baseline_csv,
+        output_meta_path=args.output_meta,
+        base_config=config,
+    )
 
     target_random = args.extend_by // 2
     target_distance = args.extend_by - target_random
@@ -195,6 +211,16 @@ def main() -> None:
     print(f"  baseline_row_count_loaded: {sum(s.row_count for s in baseline.sources)}")
     print(f"  baseline_unique_row_count: {baseline.unique_row_count}")
     print(f"  baseline_max_config_id: {baseline.max_config_id}")
+    print(
+        "  random_seed_start: "
+        f"{seed_states['random'].round_1_seed} "
+        f"(highest_used_seed={seed_states['random'].highest_used_seed})"
+    )
+    print(
+        "  distribution_aware_seed_start: "
+        f"{seed_states['distribution_aware'].round_1_seed} "
+        f"(highest_used_seed={seed_states['distribution_aware'].highest_used_seed})"
+    )
     print(f"  extend_by: {args.extend_by}")
     print(f"  random_target: {target_random}")
     print(f"  distribution_aware_target: {target_distance}")
@@ -206,6 +232,7 @@ def main() -> None:
         ordered_columns=ordered_columns,
         seen_keys=seen_keys,
         target_count=target_random,
+        round_1_seed=seed_states["random"].round_1_seed,
     )
     seen_keys.update(_row_key(row, ordered_columns) for row in random_result.collected_rows)
     distance_result = collect_distribution_aware_extension_rows(
@@ -214,6 +241,7 @@ def main() -> None:
         ordered_columns=ordered_columns,
         seen_keys=seen_keys,
         target_count=target_distance,
+        round_1_seed=seed_states["distribution_aware"].round_1_seed,
     )
 
     all_new_rows = list(random_result.collected_rows) + list(distance_result.collected_rows)
@@ -238,6 +266,7 @@ def main() -> None:
         extend_by=args.extend_by,
         random_result=random_result,
         distance_result=distance_result,
+        seed_states=seed_states,
         actual_extension_count=len(sorted_new_rows),
         ordered_columns=ordered_columns,
     )
@@ -285,6 +314,96 @@ def load_baseline_from_directory(
 
     csv_paths = discover_baseline_csv_paths(baseline_dir, exclude_csv_path=exclude_csv_path)
     return load_baseline_from_csv_files(csv_paths, feature_model_context)
+
+
+def discover_baseline_meta_paths(
+    meta_dir: Path,
+    exclude_meta_path: Path | None = None,
+) -> list[Path]:
+    """Return sorted top-level *.meta.json paths in a baseline directory."""
+
+    if not meta_dir.exists():
+        raise FileNotFoundError(f"Metadata directory does not exist: {meta_dir}")
+    if not meta_dir.is_dir():
+        raise NotADirectoryError(f"Metadata directory is not a directory: {meta_dir}")
+
+    meta_paths = sorted(
+        path
+        for path in meta_dir.iterdir()
+        if path.is_file() and path.name.endswith(".meta.json")
+    )
+    if exclude_meta_path is not None:
+        exclude_resolved = exclude_meta_path.resolve()
+        meta_paths = [path for path in meta_paths if path.resolve() != exclude_resolved]
+    return meta_paths
+
+
+def resolve_strategy_seed_states(
+    baseline_dir: Path | None,
+    baseline_csv: Path | None,
+    output_meta_path: Path,
+    base_config: SamplingConfig,
+) -> dict[str, StrategySeedState]:
+    """Resolve round-1 seeds from previous metadata, or fall back to config seeds."""
+
+    meta_root = baseline_dir if baseline_dir is not None else baseline_csv.parent
+    meta_paths = discover_baseline_meta_paths(meta_root, exclude_meta_path=output_meta_path)
+
+    random_highest_seed = find_highest_used_seed(meta_paths, "random")
+    distribution_highest_seed = find_highest_used_seed(meta_paths, "distribution_aware")
+
+    return {
+        "random": StrategySeedState(
+            strategy="random",
+            configured_base_seed=base_config.random_seed,
+            highest_used_seed=random_highest_seed,
+            round_1_seed=(
+                random_highest_seed if random_highest_seed is not None else base_config.random_seed
+            ),
+        ),
+        "distribution_aware": StrategySeedState(
+            strategy="distribution_aware",
+            configured_base_seed=base_config.distance_seed,
+            highest_used_seed=distribution_highest_seed,
+            round_1_seed=(
+                distribution_highest_seed
+                if distribution_highest_seed is not None
+                else base_config.distance_seed
+            ),
+        ),
+    }
+
+
+def find_highest_used_seed(meta_paths: list[Path], strategy: str) -> int | None:
+    """Return the highest documented round seed for one extension strategy."""
+
+    highest_seed: int | None = None
+    strategy_key = "distribution_aware" if strategy == "distribution_aware" else "random"
+
+    for meta_path in meta_paths:
+        with meta_path.open("r", encoding="utf-8") as meta_file:
+            metadata = json.load(meta_file)
+
+        results = metadata.get("results")
+        if not isinstance(results, dict):
+            continue
+
+        strategy_result = results.get(strategy_key)
+        if not isinstance(strategy_result, dict):
+            continue
+
+        rounds = strategy_result.get("rounds")
+        if not isinstance(rounds, list):
+            continue
+
+        for round_summary in rounds:
+            if not isinstance(round_summary, dict):
+                continue
+            seed = round_summary.get("seed")
+            if isinstance(seed, int):
+                highest_seed = seed if highest_seed is None else max(highest_seed, seed)
+
+    return highest_seed
 
 
 def load_baseline_from_csv_files(
@@ -475,6 +594,7 @@ def collect_random_extension_rows(
     ordered_columns: list[str],
     seen_keys: set[tuple[int | float, ...]],
     target_count: int,
+    round_1_seed: int,
 ) -> StrategyCollectionResult:
     """Collect new random configurations while filtering baseline duplicates."""
 
@@ -500,7 +620,7 @@ def collect_random_extension_rows(
             break
 
         requested_count = math.ceil(remaining * 1.2)
-        round_seed = base_config.random_seed + round_index
+        round_seed = round_1_seed + (round_index - 1)
         round_config = replace(
             base_config,
             random_seed=round_seed,
@@ -570,6 +690,7 @@ def collect_distribution_aware_extension_rows(
     ordered_columns: list[str],
     seen_keys: set[tuple[int | float, ...]],
     target_count: int,
+    round_1_seed: int,
 ) -> StrategyCollectionResult:
     """Collect new distribution-aware configurations via progressive oversampling."""
 
@@ -596,7 +717,7 @@ def collect_distribution_aware_extension_rows(
 
         growth_factor = 1.0 + (0.2 * (round_index - 1))
         requested_count = math.ceil(target_count * growth_factor)
-        round_seed = base_config.distance_seed + round_index
+        round_seed = round_1_seed + (round_index - 1)
         round_config = replace(
             base_config,
             distance_seed=round_seed,
@@ -717,6 +838,7 @@ def export_extension_metadata(
     extend_by: int,
     random_result: StrategyCollectionResult,
     distance_result: StrategyCollectionResult,
+    seed_states: dict[str, StrategySeedState],
     actual_extension_count: int,
     ordered_columns: list[str],
 ) -> None:
@@ -748,6 +870,12 @@ def export_extension_metadata(
         "output_csv_path": path_for_metadata(output_csv_path),
         "requested_extension_count": extend_by,
         "actual_extension_count": actual_extension_count,
+        "seed_resolution": {
+            "random": strategy_seed_state_to_metadata(seed_states["random"]),
+            "distribution_aware": strategy_seed_state_to_metadata(
+                seed_states["distribution_aware"]
+            ),
+        },
         "targets": {
             "random": random_result.target_count,
             "distribution_aware": distance_result.target_count,
@@ -784,6 +912,16 @@ def strategy_result_to_metadata(result: StrategyCollectionResult) -> dict[str, o
         "stop_reason": result.stop_reason,
         "stalled_rounds_at_stop": result.stalled_rounds_at_stop,
         "rounds": [asdict(round_summary) for round_summary in result.rounds],
+    }
+
+
+def strategy_seed_state_to_metadata(seed_state: StrategySeedState) -> dict[str, int | None]:
+    """Convert one seed resolution state into JSON-friendly metadata."""
+
+    return {
+        "configured_base_seed": seed_state.configured_base_seed,
+        "highest_used_seed": seed_state.highest_used_seed,
+        "round_1_seed": seed_state.round_1_seed,
     }
 
 
