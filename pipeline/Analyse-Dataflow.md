@@ -26,6 +26,7 @@ Plotting-<system>.ipynb
   ├─ Laden / Filtern (in-memory)
   ├─ RQ1: bestehende Sample-Metriken plotten → <run_dir>/figures/
   └─ RQ2 (postgresql): neue Aggregationen/Korrelationen
+        + notebook-interner Friedman-Test auf `Inter`
         → <run_dir>/rq2/*.csv
         → <run_dir>/rq2/figures/
 ```
@@ -50,7 +51,7 @@ Ladder-Kontext (`workload_ladder` / `analysis_workload_ladder`).
 |---|---|---|
 | `Plotting-jump3r.ipynb` | Manifest + `metrics_per_sample` | PNGs unter `<run_dir>/figures/` |
 | `Plotting-xz.ipynb` | dito (+ Ladder-Filter auf `analysis_workload_ladder`) | PNGs unter `<run_dir>/figures/` (oft pro Leiter) |
-| `Plotting-postgresql.ipynb` | dito (+ Ladder-Filter auf `workload_ladder`) | PNGs unter `figures/`; RQ2-CSVs + PNGs unter `rq2/` |
+| `Plotting-postgresql.ipynb` | dito (+ Ladder-Filter auf `workload_ladder`) | PNGs unter `figures/`; RQ2-CSVs + PNGs unter `rq2/`; zusätzlich notebook-interne Friedman-Resultate |
 | `Plotting.ipynb` | Legacy/Übersicht (u. a. Lingeling) | derzeit kein aktiver Hauptpfad |
 
 ## 3. Gemeinsamer Lade-/Filter-Pfad
@@ -127,6 +128,12 @@ gespeichert.
 ```text
 metrics_per_sample (Inter, workload_id, config_id, workload_ladder)
         │
+        ├─► Friedman-Test auf Workload-Gruppen
+        │     gepaarte Beobachtungen: config_id
+        │     Scopes: alle Workloads / pro workload_ladder
+        │     Output nur interaktiv im Notebook:
+        │     statistic, p, Kendall's W
+        │
         ├─► config_metrics_<ladder>.csv
         │     Stabilität (SD/MAD über Workloads),
         │     Spearman entlang Workload-Reihenfolge,
@@ -193,6 +200,7 @@ Paar-Metriken in `workload_pairs_metrics_*.csv`.
 - keine Neuberechnung von `APE`/`Inter`/`covered` aus `y_true`/`y_pred`
 - kein erneutes Training
 - keine Überschreibung von `metrics_per_sample.csv` / `metrics_per_workload.csv`
+- keine separate Persistenz der Friedman-Ergebnisse als CSV/JSON (aktuell nur Notebook-Output)
 
 ## 6. Systemspezifische Besonderheiten im Datenfluss
 
@@ -201,6 +209,7 @@ Paar-Metriken in `workload_pairs_metrics_*.csv`.
 - Gruppierung: `workload_ladder`
 - RQ1 + RQ2
 - Filter unvollständiger Workloads vor Matrix-/RQ2-Auswertung
+- zusätzlicher Friedman-Test über `Inter` mit Workloads als Gruppen und `config_id` als gepaarter Dimension
 - neue persistente Artefakte vor allem unter `rq2/`
 
 ### xz
@@ -223,6 +232,7 @@ Paar-Metriken in `workload_pairs_metrics_*.csv`.
 | RQ1 persistiert | `<run_dir>/figures/*.png` |
 | RQ2 Tabellen | `<run_dir>/rq2/*.csv` |
 | RQ2 Plots | `<run_dir>/rq2/figures/*.png` |
+| RQ2 Test-Output | Friedman-Resultate im Notebook (`statistic`, `p`, `Kendall's W`) |
 
 Es gibt **keine** zentrale `analysis_summary.json` aus den Notebooks.
 
@@ -244,6 +254,7 @@ Teil B startet bei den fertigen Metrikartefakten und verzweigt in:
 1. **RQ1:** bestehende Sample-Metriken visualisieren (+ leichte Pivot-/Cluster-Hilfen) → `figures/`
 2. **RQ2 (postgresql):** daraus neue Stabilitäts-, Variabilitäts- und
    Korrelationsartefakte ableiten → `rq2/` + `rq2/figures/`
+3. **zusätzlich:** Friedman-Test auf `Inter` als notebook-interne Signifikanz-/Effektstärke-Auswertung
 
 Damit bleibt Teil A die Quelle der Wahrheits-Metriken; Teil B erzeugt die
 auswertungsspezifischen Zwischen- und Visualisierungsartefakte.

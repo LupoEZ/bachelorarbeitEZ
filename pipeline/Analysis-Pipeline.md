@@ -101,6 +101,7 @@ Plots werden interaktiv im Notebook erzeugt und zusätzlich unter
 |---|---|
 | Config-Stabilität (SD, MAD von `Inter` über Workloads) | Wie stark schwankt die Unsicherheit einer Config innerhalb einer Ladder? |
 | Workload-Variabilität (`Inter` über Configs) | Wie stark streut die Unsicherheit innerhalb eines Workloads? |
+| Friedman-Test über Workloads (`Inter`) | Prüft, ob sich die `Inter`-Verteilungen zwischen Workloads systematisch unterscheiden; gepaarte Beobachtungen sind die `config_id`s |
 | Spearman entlang der Workload-Reihenfolge | Monotone Trends von `Inter` über die Ladder-Stufe einer Config |
 | Total Variation (normiert) | Wie stark ändert sich `Inter` entlang aufeinanderfolgender Workloads? |
 | Pearson / Spearman paarweise zwischen Workloads | Ähnlichkeit der `Inter`-Profile zweier Workloads über gemeinsame Configs |
@@ -108,6 +109,12 @@ Plots werden interaktiv im Notebook erzeugt und zusätzlich unter
 | Heatmap / Clustermap auf Korrelationsmatrizen | visuelle Struktur der paarweisen Workload-Ähnlichkeit |
 
 RQ2-Artefakte liegen unter `<run_dir>/rq2/` und `<run_dir>/rq2/figures/`.
+
+Der Friedman-Test wird aktuell nur **interaktiv im Notebook** ausgewertet. Die
+Ergebnistabellen enthalten `statistic`, `p` und `Kendall's W` für zwei Scopes:
+
+- alle Workloads gemeinsam
+- jeweils eine `workload_ladder`
 
 ### Systemspezifische Sonderlogik
 
@@ -125,6 +132,7 @@ Das Analyse-Ergebnis ist bewusst gemischt:
 - gespeicherte PNGs unter `figures/` (RQ1) bzw. `rq2/figures/` (PostgreSQL-RQ2)
 - tabellarische Basis weiterhin die Metrikdateien aus Schritt 5
 - bei RQ2 zusätzlich eigene CSV-Artefakte unter `rq2/`
+- zusätzlich notebook-interne Friedman-Ergebnistabellen (`statistic`, `p`, `Kendall's W`) ohne separates Persistenzartefakt
 
 Es gibt aktuell keine zentrale `analysis_summary.json` aus den Notebooks.
 
