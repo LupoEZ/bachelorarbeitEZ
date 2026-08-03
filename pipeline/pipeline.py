@@ -159,7 +159,7 @@ def run_pipeline(
     """Run one experiment configuration and persist raw per-sample outputs.
 
     For each workload in the input dataframe, the pipeline:
-    - filters to that workload and drops rows with missing target/features/ids
+    - validates that target/features/config ids are complete for every sample
     - performs a deterministic split (based on `spec.split`)
     - trains the chosen regression model
     - computes prediction intervals using the selected CP method
@@ -181,21 +181,20 @@ def run_pipeline(
         `predictions_df` for this *single run configuration*.
 
         Granularity:
-        - `predictions_df` has **one row per test sample** (only for non-skipped
-          workloads).
+        - `predictions_df` has **one row per test sample**.
 
         Notes:
         - Both dataframes include the run identifiers (`system`, `source`, `model`,
           `cp_method`, `target_col`, `alpha`) as well as `workload_id`.
         - `predictions_df` additionally includes `config_id` so analyses can align
           the same configuration across different workloads.
-        - `predictions_df` may be empty if every workload is skipped.
         - Workload-level experiment context is written separately to
           `experiment_per_workload.csv` to keep sample-level artefacts normalized.
 
     Raises:
         ValueError: If required metadata (feature columns) is missing, or if
-            `cp_method` is unknown.
+            `cp_method` is unknown, or if one workload contains incomplete
+            measurements / cannot support the required split configuration.
     """
     validate_target_col(system=spec.system, target_col=spec.target_col)
 
@@ -227,32 +226,25 @@ def run_pipeline(
         df_workload = df[df[COL_WORKLOAD_ID] == workload_id].copy()
         n_before_dropna = int(len(df_workload))
 
-        # Basic cleaning: enforce that target/features/config id exist for every sample.
-        df_workload = df_workload.dropna(subset=[spec.target_col] + feature_cols + [COL_CONFIG_ID]) # type: ignore
+        # Treat missing target/features/config ids as a hard data-integrity error.
+        df_workload = df_workload.dropna(subset=[spec.target_col] + feature_cols + [COL_CONFIG_ID])  # type: ignore
         n_after_dropna = int(len(df_workload))
         workload_context = _workload_context_row(df_workload=df_workload, context_cols=context_cols)
 
-        # Guard: skip workloads with too few usable samples
-        if n_after_dropna < 20:
-            experiment_rows.append(
-                {
-                    COL_SYSTEM: spec.system,
-                    COL_SOURCE: df_workload[COL_SOURCE].iloc[0] if n_after_dropna else None,
-                    COL_WORKLOAD_ID: workload_id,
-                    "model": model,
-                    "cp_method": cp_method,
-                    "target_col": spec.target_col,
-                    "alpha": spec.alpha,
-                    "n_total_before_dropna": n_before_dropna,
-                    "n_total_after_dropna": n_after_dropna,
-                    "n_train": 0,
-                    "n_test": 0,
-                    "status": "skipped",
-                    "reason": "too_few_samples_after_dropna",
-                    **workload_context,
-                }
+        if n_after_dropna != n_before_dropna:
+            raise ValueError(
+                "Incomplete measurements detected for "
+                f"{spec.system}/{spec.target_col}/{workload_id}: "
+                f"{n_before_dropna - n_after_dropna} row(s) contain missing target, feature, or config_id values."
             )
-            continue
+
+        # Guard: fail fast instead of silently skipping undersized workloads.
+        if n_after_dropna < 20:
+            raise ValueError(
+                "Incomplete workload detected for "
+                f"{spec.system}/{spec.target_col}/{workload_id}: "
+                f"expected a complete workload with at least 20 samples, got {n_after_dropna}."
+            )
 
         # Base estimator; randomness (if any) is controlled by the split random_state.
         estimator = make_model(model, random_state=spec.split.random_state)
@@ -278,25 +270,11 @@ def run_pipeline(
             else:
                 train_df, test_df = split_train_test(df_workload, split=spec.split)
             if len(train_df) < 2 or len(test_df) < 2:
-                experiment_rows.append(
-                    {
-                        COL_SYSTEM: spec.system,
-                        COL_SOURCE: df_workload[COL_SOURCE].iloc[0],
-                        COL_WORKLOAD_ID: workload_id,
-                        "model": model,
-                        "cp_method": cp_method,
-                        "target_col": spec.target_col,
-                        "alpha": spec.alpha,
-                        "n_total_before_dropna": n_before_dropna,
-                        "n_total_after_dropna": int(len(df_workload)),
-                        "n_train": int(len(train_df)),
-                        "n_test": int(len(test_df)),
-                        "status": "skipped",
-                        "reason": "too_few_samples_after_split",
-                        **workload_context,
-                    }
+                raise ValueError(
+                    "Incomplete workload split detected for "
+                    f"{spec.system}/{spec.target_col}/{workload_id}: "
+                    f"train={len(train_df)}, test={len(test_df)} after applying split mode {spec.split.mode!r}."
                 )
-                continue
             X_train, y_train = as_numpy_xy(train_df, feature_cols=feature_cols, target_col=spec.target_col)
             X_test, y_test = as_numpy_xy(test_df, feature_cols=feature_cols, target_col=spec.target_col)
             tuned = tune_model(
@@ -319,25 +297,11 @@ def run_pipeline(
         # Ensure a valid number of folds given the available training samples.
         n_splits = min(spec.cv_plus.n_splits, len(train_df))
         if n_splits < 2:
-            experiment_rows.append(
-                {
-                    COL_SYSTEM: spec.system,
-                    COL_SOURCE: df_workload[COL_SOURCE].iloc[0],
-                    COL_WORKLOAD_ID: workload_id,
-                    "model": model,
-                    "cp_method": cp_method,
-                    "target_col": spec.target_col,
-                    "alpha": spec.alpha,
-                    "n_total_before_dropna": n_before_dropna,
-                    "n_total_after_dropna": int(len(df_workload)),
-                    "n_train": int(len(train_df)),
-                    "n_test": int(len(test_df)),
-                    "status": "skipped",
-                    "reason": "cv_n_splits_too_large_for_train",
-                    **workload_context,
-                }
+            raise ValueError(
+                "Incomplete workload split detected for "
+                f"{spec.system}/{spec.target_col}/{workload_id}: "
+                f"CV+ requires at least 2 train samples, got {len(train_df)}."
             )
-            continue
 
         # Use per-run alpha, but keep CV+ random_state configurable separately.
         cv_spec = CvPlusSpec(alpha=spec.alpha, n_splits=n_splits, random_state=spec.cv_plus.random_state)
