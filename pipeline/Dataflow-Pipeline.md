@@ -268,7 +268,7 @@ Globale Run-Parameter im Notebook, u. a.:
 
 Aktuell typisch:
 
-- Modelle: `linear_regression` (in `ml.py` als Lasso), `random_forest`
+- Modelle: `lasso_regression`, `random_forest`
 - CP-Methode: `cv_plus`
 - Split: globaler `config_id`-Split (`config_id_global`), damit Test-Configs
   möglichst workload-übergreifend vergleichbar bleiben

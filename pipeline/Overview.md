@@ -96,7 +96,7 @@ weitergegeben.
 - den verarbeiteten Datensatz
 - die Metadaten mit `feature_columns`
 - optional `context_columns`, die durch die Artefakte propagiert werden
-- ein Modell (`linear_regression` oder `random_forest`)
+- ein Modell (`lasso_regression` oder `random_forest`)
 - eine CP-Methode (`cv_plus`)
 - eine `RunSpec`
 - einen Ausgabeordner

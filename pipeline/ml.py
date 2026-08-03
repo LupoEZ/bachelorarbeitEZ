@@ -21,7 +21,7 @@ from sklearn.model_selection import KFold, RandomizedSearchCV, train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import PolynomialFeatures, StandardScaler
 
-ModelName = Literal["linear_regression", "random_forest"]
+ModelName = Literal["lasso_regression", "random_forest"]
 SplitMode = Literal["row_random", "config_id_global"]
 
 
@@ -78,7 +78,7 @@ def make_model(model: ModelName, *, random_state: int) -> Any:
         `random_state` is only used by stochastic models (e.g. Random Forest).
     """
 
-    if model == "linear_regression":
+    if model == "lasso_regression":
         lasso = Lasso(alpha=0.001, max_iter=100_000)
         return Pipeline(
             steps=[
@@ -121,7 +121,7 @@ def _random_forest_max_features_distribution(n_features: int) -> Any:
 def _tuning_param_distributions(model: ModelName, *, n_features: int) -> dict[str, Any]:
     """Create the tuning search space, aligned with the supervisor where sensible."""
 
-    if model == "linear_regression":
+    if model == "lasso_regression":
         return {
             "poly__degree": [1, 2, 3],
             "model__alpha": uniform(0.0001, 10),

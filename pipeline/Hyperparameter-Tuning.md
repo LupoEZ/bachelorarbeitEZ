@@ -6,8 +6,8 @@ Diese Notiz dokumentiert den aktuellen Stand des Hyperparameter-Tunings in `Bach
 
 Der Fokus liegt aktuell auf zwei Regressoren:
 
-- `linear_regression` (intern: `Lasso` in einer sklearn-`Pipeline`)
-- `random_forest` (intern: `RandomForestRegressor` in einer sklearn-`Pipeline`)
+- `lasso_regression` (`Lasso` in einer sklearn-`Pipeline`)
+- `random_forest` (`RandomForestRegressor` in einer sklearn-`Pipeline`)
 
 
 ## Wo das Tuning in der Pipeline passiert
@@ -95,7 +95,7 @@ Es werden also nicht alle Kombinationen exhaustiv getestet, sondern 100 zufaelli
 
 ### Implementierte Modelle
 
-#### `linear_regression`
+#### `lasso_regression`
 
 Aktuelles Modell:
 
