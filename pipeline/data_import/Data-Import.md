@@ -59,6 +59,17 @@ und `quality_checks` — relevant für Nachvollziehbarkeit, nicht fürs Training
 
 Mühlbauer-Daten für `jump3r` (`source`: `muehlbauer`). Target: `time`.
 
+**Einheit von `time`:** Sekunden (Elapsed Real Time / Wall-Clock).
+
+Beleg im Mühlbauer-Artefakt (nicht im Paper, sondern im Mess-Setup): Die
+Laufzeiten werden mit GNU `/usr/bin/time --format "%e,..."` erhoben; `%e` ist
+Elapsed Real Time in Sekunden. In denselben CSV-Headern stehen die
+Nachbarspalten explizit als `cpu-kernel-seconds` / `cpu-user-seconds`
+(Format `%S` / `%U`). Fundstellen u. a.:
+
+- `Mühlbauer Arbeit/.../experiment_setup/jump3r/generate_tasks.py`
+- `Mühlbauer Arbeit/.../experiment_setup/jump3r/run_scripts/*.sh`
+
 Rohdaten:
 
 - `pipeline/data/raw/jump3r/measurements.csv`
