@@ -51,7 +51,15 @@ stimmen sie nicht, startet das Training nicht sauber.
 Experiment-Artefakten (Schritt 4) weitergereicht.
 
 Zusätzlich enthalten die Metadaten Provenance (`raw_paths`, `schema_version`)
-und `quality_checks` — relevant für Nachvollziehbarkeit, nicht fürs Training.
+und `quality_checks`. Darin steckt jetzt auch die verbindliche Import-Provenance
+für Datenbereinigung:
+
+- unvollständige Messungen werden bereits beim Import verworfen
+- Workloads mit weniger als `25` gültigen Messungen werden komplett verworfen
+- betroffene `workload_id`s werden im Metadaten-Output explizit gelistet
+
+Die Pipeline selbst soll danach **nicht mehr nachbereinigen**, sondern nur noch
+darauf vertrauen, dass die Importer diesen Vertrag eingehalten haben.
 
 ## Enthaltene Importer
 
@@ -139,7 +147,8 @@ Ein neuer Importer sollte:
 1. Rohformat lesen
 2. IDs und Targets auf das gemeinsame Schema abbilden
 3. `feature_columns` (und ggf. `context_columns`) explizit in den Metadaten setzen
-4. CSV + Metadaten unter `pipeline/data/processed/` schreiben
+4. unvollständige Messungen und zu kleine Workloads direkt beim Import verwerfen
+5. CSV + Metadaten unter `pipeline/data/processed/` schreiben
 
 Wichtig ist nicht, dass jedes System gleich aussieht, sondern dass das
 verarbeitete Ergebnis für `pipeline.py` gleich aussieht.

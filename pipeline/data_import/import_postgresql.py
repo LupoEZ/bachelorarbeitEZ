@@ -19,6 +19,7 @@ from typing import Any
 
 import pandas as pd
 
+from data_import.filtering import filter_complete_measurements
 from utils.io_utils import now_utc_iso, write_json
 from utils.project_paths import coding_root_from_file
 from utils.schema import (
@@ -102,7 +103,7 @@ def build_processed_postgresql(
     *,
     raw_df: pd.DataFrame,
     source: str = "measurement",
-) -> pd.DataFrame:
+) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Build the processed PostgreSQL dataframe (ids + targets + features + context)."""
 
     required_cols = [
@@ -161,12 +162,17 @@ def build_processed_postgresql(
     context_cols = [COL_WORKLOAD_LADDER]
     ordered_cols = [COL_SYSTEM, COL_SOURCE, COL_WORKLOAD_ID, COL_CONFIG_ID] + metric_cols + feature_cols + context_cols
     df = df[ordered_cols]
+    filtering = filter_complete_measurements(
+        df=df,
+        required_columns=[COL_WORKLOAD_ID, COL_CONFIG_ID] + metric_cols + feature_cols,
+    )
+    df = filtering.df
 
     DEFAULT_SCHEMA.validate_columns(columns=df.columns, required_metrics=tuple(metric_cols))
-    return df
+    return df, filtering.metadata
 
 
-def compute_quality_checks(df: pd.DataFrame) -> dict[str, Any]:
+def compute_quality_checks(df: pd.DataFrame, *, filtering_metadata: dict[str, Any]) -> dict[str, Any]:
     """Compute lightweight quality checks for the processed PostgreSQL dataset."""
 
     n_rows = int(len(df))
@@ -203,6 +209,7 @@ def compute_quality_checks(df: pd.DataFrame) -> dict[str, Any]:
             "median": float(df["energy_total"].median()) if df["energy_total"].count() else None,
             "max": float(df["energy_total"].max()) if df["energy_total"].count() else None,
         },
+        "filtering": filtering_metadata,
     }
 
 
@@ -210,7 +217,7 @@ def run_import(*, raw_csv: Path, out_csv: Path, out_metadata_json: Path) -> None
     """End-to-end PostgreSQL import."""
 
     raw_df = load_postgresql_raw(raw_csv=raw_csv)
-    df = build_processed_postgresql(raw_df=raw_df)
+    df, filtering_metadata = build_processed_postgresql(raw_df=raw_df)
 
     out_csv.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(out_csv, index=False)
@@ -242,7 +249,7 @@ def run_import(*, raw_csv: Path, out_csv: Path, out_metadata_json: Path) -> None
             "feature_columns": feature_cols,
             "context_columns": [COL_WORKLOAD_LADDER],
         },
-        "quality_checks": compute_quality_checks(df),
+        "quality_checks": compute_quality_checks(df, filtering_metadata=filtering_metadata),
         "notes": {
             "units": {
                 "throughput": "requests_per_second",

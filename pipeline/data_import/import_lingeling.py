@@ -28,6 +28,7 @@ from typing import Any
 
 import pandas as pd
 
+from data_import.filtering import filter_complete_measurements
 from utils.io_utils import now_utc_iso, write_json
 from utils.project_paths import coding_root_from_file
 from utils.schema import (
@@ -123,10 +124,20 @@ def build_processed_lingeling(
     # Column order: ids -> metrics -> features
     ordered_cols = [COL_SYSTEM, COL_SOURCE, COL_WORKLOAD_ID, COL_CONFIG_ID] + metric_cols + feature_cols
     df = df[ordered_cols]
+    filtering = filter_complete_measurements(
+        df=df,
+        required_columns=[COL_WORKLOAD_ID, COL_CONFIG_ID] + metric_cols + feature_cols,
+    )
+    df = filtering.df
 
     DEFAULT_SCHEMA.validate_columns(columns=df.columns, required_metrics=tuple(metric_cols))
 
-    qc = compute_quality_checks(df=df, metric_cols=metric_cols, zero_vector_rows_set_to_missing=zero_vector_rows)
+    qc = compute_quality_checks(
+        df=df,
+        metric_cols=metric_cols,
+        zero_vector_rows_set_to_missing=zero_vector_rows,
+        filtering_metadata=filtering.metadata,
+    )
 
     meta = {
         "schema_version": SCHEMA_VERSION,
@@ -161,6 +172,7 @@ def compute_quality_checks(
     df: pd.DataFrame,
     metric_cols: list[str],
     zero_vector_rows_set_to_missing: int,
+    filtering_metadata: dict[str, Any],
 ) -> dict[str, Any]:
     """Compute lightweight data quality checks for the processed lingeling dataset."""
 
@@ -189,6 +201,7 @@ def compute_quality_checks(
             "max": int(configs_per_workload.max()),
         },
         "zero_vector_rows_set_to_missing": int(zero_vector_rows_set_to_missing),
+        "filtering": filtering_metadata,
     }
 
     # Metric-level missingness and basic ranges (useful for spotting parsing issues).

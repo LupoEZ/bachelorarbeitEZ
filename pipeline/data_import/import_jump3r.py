@@ -29,6 +29,7 @@ from typing import Any
 
 import pandas as pd
 
+from data_import.filtering import filter_complete_measurements
 from utils.io_utils import now_utc_iso, write_json
 from utils.project_paths import coding_root_from_file
 from utils.schema import (
@@ -100,7 +101,7 @@ def build_processed_jump3r(
     measurements: pd.DataFrame,
     sample: pd.DataFrame,
     source: str = "muehlbauer",
-) -> pd.DataFrame:
+) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Build the processed jump3r dataframe (schema: ids + metric + features).
 
     Steps (high-level):
@@ -160,11 +161,16 @@ def build_processed_jump3r(
     feature_cols = infer_feature_columns(columns=list(df.columns), metric_columns=metric_cols)
     ordered_cols = [COL_SYSTEM, COL_SOURCE, COL_WORKLOAD_ID, COL_CONFIG_ID] + metric_cols + feature_cols
     df = df[ordered_cols]
+    filtering = filter_complete_measurements(
+        df=df,
+        required_columns=[COL_WORKLOAD_ID, COL_CONFIG_ID] + metric_cols + feature_cols,
+    )
+    df = filtering.df
 
-    return df
+    return df, filtering.metadata
 
 
-def compute_quality_checks(df: pd.DataFrame) -> dict[str, Any]:
+def compute_quality_checks(df: pd.DataFrame, *, filtering_metadata: dict[str, Any]) -> dict[str, Any]:
     """Compute lightweight data quality checks for the processed dataset."""
 
     # Keys / basic size stats
@@ -206,6 +212,7 @@ def compute_quality_checks(df: pd.DataFrame) -> dict[str, Any]:
         "missing_pairs_config_workload": missing_pairs,
         "time": time_desc,
         "rows_with_any_missing_feature": n_rows_missing_any_feature,
+        "filtering": filtering_metadata,
     }
 
 
@@ -219,14 +226,13 @@ def run_import(
     """End-to-end import: read raw CSVs, build processed dataset, write outputs."""
 
     measurements, sample = load_jump3r_raw(measurements_csv=measurements_csv, sample_csv=sample_csv)
-    df = build_processed_jump3r(measurements=measurements, sample=sample)
+    df, filtering_metadata = build_processed_jump3r(measurements=measurements, sample=sample)
 
     out_csv.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(out_csv, index=False)
 
     metric_cols = ["time"]
     feature_cols = infer_feature_columns(columns=list(df.columns), metric_columns=metric_cols)
-
     meta = {
         "schema_version": SCHEMA_VERSION,
         "generated_at_utc": now_utc_iso(),
@@ -244,7 +250,7 @@ def run_import(
             "metric_columns": metric_cols,
             "feature_columns": feature_cols,
         },
-        "quality_checks": compute_quality_checks(df),
+        "quality_checks": compute_quality_checks(df, filtering_metadata=filtering_metadata),
         "notes": {
             "units": {"time": "unknown"},
         },

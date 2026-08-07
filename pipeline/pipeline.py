@@ -202,6 +202,7 @@ def run_pipeline(
     if feature_cols is None:
         raise ValueError("Metadata missing columns.feature_columns; importers should populate this.")
     context_cols = [c for c in get_context_columns_from_metadata(meta) if c in df.columns]
+    required_non_missing_cols = [spec.target_col] + feature_cols + [COL_CONFIG_ID]
 
     ensure_dirs(out_dir, create_figures_dir=True)
 
@@ -210,10 +211,15 @@ def run_pipeline(
     global_train_config_ids: set[int] | None = None
     global_test_config_ids: set[int] | None = None
 
+    if df[required_non_missing_cols].isna().any(axis=1).any():
+        raise ValueError(
+            "Processed dataset contains missing target, feature, or config_id values. "
+            "This must be cleaned during data import before the pipeline is run."
+        )
+
     if spec.split.mode == "config_id_global":
-        valid_df = df.dropna(subset=[spec.target_col] + feature_cols + [COL_CONFIG_ID]).copy()  # type: ignore
         global_train_config_ids, global_test_config_ids = build_global_config_split(
-            valid_df,
+            df.copy(),
             config_col=COL_CONFIG_ID,
             split=spec.split,
         )
@@ -224,26 +230,22 @@ def run_pipeline(
     for workload_id in workloads:
         # Workload-scoped slice; copied to avoid chained assignment pitfalls downstream.
         df_workload = df[df[COL_WORKLOAD_ID] == workload_id].copy()
-        n_before_dropna = int(len(df_workload))
-
-        # Treat missing target/features/config ids as a hard data-integrity error.
-        df_workload = df_workload.dropna(subset=[spec.target_col] + feature_cols + [COL_CONFIG_ID])  # type: ignore
-        n_after_dropna = int(len(df_workload))
+        n_rows = int(len(df_workload))
         workload_context = _workload_context_row(df_workload=df_workload, context_cols=context_cols)
 
-        if n_after_dropna != n_before_dropna:
+        if df_workload[required_non_missing_cols].isna().any(axis=1).any():
             raise ValueError(
-                "Incomplete measurements detected for "
+                "Import contract violated for "
                 f"{spec.system}/{spec.target_col}/{workload_id}: "
-                f"{n_before_dropna - n_after_dropna} row(s) contain missing target, feature, or config_id values."
+                "the processed dataset still contains missing target, feature, or config_id values."
             )
 
-        # Guard: fail fast instead of silently skipping undersized workloads.
-        if n_after_dropna < 20:
+        # Guard: importers must already have removed undersized workloads.
+        if n_rows < 25:
             raise ValueError(
-                "Incomplete workload detected for "
+                "Import contract violated for "
                 f"{spec.system}/{spec.target_col}/{workload_id}: "
-                f"expected a complete workload with at least 20 samples, got {n_after_dropna}."
+                f"expected at least 25 cleaned samples after import, got {n_rows}."
             )
 
         # Base estimator; randomness (if any) is controlled by the split random_state.
@@ -325,8 +327,8 @@ def run_pipeline(
                 "cp_method": cp_method,
                 "target_col": spec.target_col,
                 "alpha": spec.alpha,
-                "n_total_before_dropna": n_before_dropna,
-                "n_total_after_dropna": int(len(df_workload)),
+                "n_total_before_dropna": n_rows,
+                "n_total_after_dropna": n_rows,
                 "n_train": int(len(train_df)),
                 "n_test": int(len(test_df)),
                 "status": "success",
