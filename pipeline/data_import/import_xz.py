@@ -41,8 +41,7 @@ def default_raw_csv() -> Path:
         / "Experiment-Daten"
         / "xz"
         / "aggregationen"
-        / "am_1908392"
-        / "aggregated_measurements.csv"
+        / "all_aggregated_measurements.csv"
     )
 
 
