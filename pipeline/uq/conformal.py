@@ -87,16 +87,3 @@ def predict_intervals_cv_plus(
     y_lower = y_interval_bounds[:, 0, 0]
     y_upper = y_interval_bounds[:, 1, 0]
     return y_pred, y_lower, y_upper
-
-
-def conformal_quantile(residuals: np.ndarray, *, alpha: float) -> float:
-    """Finite-sample conformal quantile using 'higher' interpolation/method."""
-    _validate_alpha(alpha)
-    r = np.asarray(residuals, dtype=float)
-    r = r[~np.isnan(r)]
-    if r.size == 0:
-        return float("nan")
-    q_level = float(np.ceil((r.size + 1) * (1 - alpha)) / r.size)
-    q_level = min(max(q_level, 0.0), 1.0)
-    return float(np.quantile(r, q_level, method="higher"))
-
