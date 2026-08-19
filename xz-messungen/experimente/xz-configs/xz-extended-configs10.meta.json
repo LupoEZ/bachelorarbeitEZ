@@ -1,0 +1,198 @@
+{
+  "created_utc": "2026-08-12T07:52:19Z",
+  "run_type": "baseline-aware-extension",
+  "system": "xz",
+  "baseline_dir": "xz-messungen/experimente/xz-configs",
+  "baseline_sources": [
+    {
+      "path": "xz-messungen/experimente/xz-configs/xz-configs.csv",
+      "row_count": 500,
+      "max_config_id": 500
+    },
+    {
+      "path": "xz-messungen/experimente/xz-configs/xz-extended-configs1.csv",
+      "row_count": 500,
+      "max_config_id": 1000
+    },
+    {
+      "path": "xz-messungen/experimente/xz-configs/xz-extended-configs2.csv",
+      "row_count": 500,
+      "max_config_id": 1500
+    },
+    {
+      "path": "xz-messungen/experimente/xz-configs/xz-extended-configs3.csv",
+      "row_count": 500,
+      "max_config_id": 2000
+    },
+    {
+      "path": "xz-messungen/experimente/xz-configs/xz-extended-configs4.csv",
+      "row_count": 500,
+      "max_config_id": 2500
+    },
+    {
+      "path": "xz-messungen/experimente/xz-configs/xz-extended-configs5.csv",
+      "row_count": 500,
+      "max_config_id": 3000
+    },
+    {
+      "path": "xz-messungen/experimente/xz-configs/xz-extended-configs6.csv",
+      "row_count": 500,
+      "max_config_id": 3500
+    },
+    {
+      "path": "xz-messungen/experimente/xz-configs/xz-extended-configs7.csv",
+      "row_count": 500,
+      "max_config_id": 4000
+    },
+    {
+      "path": "xz-messungen/experimente/xz-configs/xz-extended-configs8.csv",
+      "row_count": 500,
+      "max_config_id": 4500
+    },
+    {
+      "path": "xz-messungen/experimente/xz-configs/xz-extended-configs9.csv",
+      "row_count": 500,
+      "max_config_id": 5000
+    }
+  ],
+  "baseline_row_count_loaded": 5000,
+  "baseline_unique_row_count": 5000,
+  "baseline_max_config_id": 5000,
+  "baseline_csv_path": null,
+  "baseline_row_count": 5000,
+  "base_sampling_config_path": "xz-messungen/Sampling/sampling-config.json",
+  "input_full_configs_csv_path": "xz-messungen/Sampling/xz-configs-all.csv",
+  "output_csv_path": "xz-messungen/experimente/xz-configs/xz-extended-configs10.csv",
+  "requested_extension_count": 500,
+  "actual_extension_count": 500,
+  "seed_resolution": {
+    "random": {
+      "configured_base_seed": 183,
+      "highest_used_seed": 191,
+      "round_1_seed": 191
+    },
+    "distribution_aware": {
+      "configured_base_seed": 120,
+      "highest_used_seed": 129,
+      "round_1_seed": 129
+    }
+  },
+  "targets": {
+    "random": 250,
+    "distribution_aware": 250
+  },
+  "stop_conditions": {
+    "max_rounds": 10,
+    "max_stalled_rounds": 3
+  },
+  "results": {
+    "random": {
+      "target_count": 250,
+      "collected_count": 250,
+      "reached_target": true,
+      "stop_reason": "target-reached",
+      "stalled_rounds_at_stop": 0,
+      "rounds": [
+        {
+          "strategy": "random",
+          "round_index": 1,
+          "seed": 191,
+          "requested_count": 300,
+          "unique_candidates_before_filter": 300,
+          "duplicate_against_baseline_or_extension": 196,
+          "accepted_new_count": 104,
+          "collected_total_after_round": 104
+        },
+        {
+          "strategy": "random",
+          "round_index": 2,
+          "seed": 192,
+          "requested_count": 176,
+          "unique_candidates_before_filter": 176,
+          "duplicate_against_baseline_or_extension": 3,
+          "accepted_new_count": 146,
+          "collected_total_after_round": 250
+        }
+      ]
+    },
+    "distribution_aware": {
+      "target_count": 250,
+      "collected_count": 250,
+      "reached_target": true,
+      "stop_reason": "target-reached",
+      "stalled_rounds_at_stop": 0,
+      "rounds": [
+        {
+          "strategy": "distribution-aware",
+          "round_index": 1,
+          "seed": 129,
+          "requested_count": 250,
+          "unique_candidates_before_filter": 250,
+          "duplicate_against_baseline_or_extension": 148,
+          "accepted_new_count": 102,
+          "collected_total_after_round": 102
+        },
+        {
+          "strategy": "distribution-aware",
+          "round_index": 2,
+          "seed": 130,
+          "requested_count": 300,
+          "unique_candidates_before_filter": 300,
+          "duplicate_against_baseline_or_extension": 3,
+          "accepted_new_count": 148,
+          "collected_total_after_round": 250
+        }
+      ]
+    }
+  },
+  "output_columns": [
+    "root",
+    "checkCrc32",
+    "checkCrc64",
+    "checkSha256",
+    "checkNone",
+    "mfHc3",
+    "mfHc4",
+    "mfBt2",
+    "mfBt3",
+    "mfBt4",
+    "Lc4Lp0",
+    "Lc1Lp2",
+    "Lc1Lp3",
+    "Lc1Lp0",
+    "Lc1Lp1",
+    "Lc3Lp0",
+    "Lc3Lp1",
+    "Lc2Lp0",
+    "Lc2Lp1",
+    "Lc2Lp2",
+    "Lc0Lp4",
+    "Lc0Lp1",
+    "Lc0Lp0",
+    "Lc0Lp3",
+    "Lc0Lp2",
+    "memlimit4GiB",
+    "memlimit8GiB",
+    "nice50",
+    "nice150",
+    "depth50",
+    "depth100",
+    "dict64KiB",
+    "dict64MiB",
+    "threads1",
+    "threads2",
+    "block1MiB",
+    "block256MiB",
+    "pb0",
+    "pb4",
+    "deltaDist64",
+    "flushTimeout1500",
+    "config_id"
+  ],
+  "python_version": "3.10.20",
+  "platform": "Linux-7.0.0-28-generic-x86_64-with-glibc2.39",
+  "package_versions": {
+    "docker": "7.1.0",
+    "splc2py": "local-workspace-checkout"
+  }
+}
