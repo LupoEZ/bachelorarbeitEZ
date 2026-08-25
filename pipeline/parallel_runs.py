@@ -25,7 +25,7 @@ from typing import Any
 
 from ml import SplitSpec, TuningSpec
 from pipeline import RunSpec, load_processed, run_pipeline
-from uq.conformal import CvPlusSpec
+from uq.conformal import CvPlusSpec, SplitLocalizedSpec
 
 
 @dataclass(frozen=True)
@@ -45,6 +45,9 @@ class ParallelRunTask:
     split_mode: str
     cv_plus_n_splits: int
     cv_plus_random_state: int
+    split_localized_calibration_size: float
+    split_localized_residual_split_size: float
+    split_localized_random_state: int
     tuning_enabled: bool
     tuning_n_iter: int
     tuning_cv_folds: int
@@ -72,6 +75,12 @@ def run_parallel_task(task: ParallelRunTask) -> dict[str, Any]:
             alpha=task.alpha,
             n_splits=task.cv_plus_n_splits,
             random_state=task.cv_plus_random_state,
+        ),
+        split_localized=SplitLocalizedSpec(
+            alpha=task.alpha,
+            calibration_size=task.split_localized_calibration_size,
+            residual_split_size=task.split_localized_residual_split_size,
+            random_state=task.split_localized_random_state,
         ),
         tuning=TuningSpec(
             enabled=task.tuning_enabled,

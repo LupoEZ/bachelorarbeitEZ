@@ -45,7 +45,12 @@ from ml import (
     split_train_test_by_config,
     tune_model,
 )
-from uq.conformal import CvPlusSpec, predict_intervals_cv_plus
+from uq.conformal import (
+    CvPlusSpec,
+    SplitLocalizedSpec,
+    predict_intervals_cv_plus,
+    predict_intervals_split_localized,
+)
 from utils.io_utils import ensure_dirs, now_utc_iso, write_json
 from utils.schema import (
     COL_CONFIG_ID,
@@ -58,7 +63,7 @@ from utils.schema import (
 )
 
 
-CpMethod = Literal["cv_plus"]
+CpMethod = Literal["cv_plus", "split_localized"]
 
 
 @dataclass(frozen=True)
@@ -71,6 +76,7 @@ class RunSpec:
         alpha: Miscoverage level for prediction intervals (target coverage: 1 - alpha).
         split: Train/test split specification (ratios + random seeds).
         cv_plus: Settings specific to CV+ prediction intervals.
+        split_localized: Settings specific to split localized prediction intervals.
     """
 
     system: str
@@ -78,6 +84,7 @@ class RunSpec:
     alpha: float = 0.1
     split: SplitSpec = SplitSpec()
     cv_plus: CvPlusSpec = CvPlusSpec()
+    split_localized: SplitLocalizedSpec = SplitLocalizedSpec()
     tuning: TuningSpec = TuningSpec()
 
 
@@ -173,7 +180,7 @@ def run_pipeline(
             and the target column specified in `spec.target_col`.
         meta: Importer metadata dictionary. Must contain `columns.feature_columns`.
         model: Base regression model identifier used by `make_model`.
-        cp_method: Conformal Prediction method ("cv_plus").
+        cp_method: Conformal Prediction method ("cv_plus" or "split_localized").
         spec: Run specification (system/target/alpha + split + method settings).
         out_dir: Output directory for this run; will be created if missing.
 
@@ -258,8 +265,9 @@ def run_pipeline(
             "best_params": None,
         }
 
-        if cp_method == "cv_plus":
-            # CV+ uses only a train/test split; calibration happens via cross-validation on train.
+        if cp_method in ("cv_plus", "split_localized"):
+            # Both methods share the same outer train/test split. Their calibration
+            # happens strictly inside the outer training data.
             if spec.split.mode == "config_id_global":
                 if global_train_config_ids is None or global_test_config_ids is None:
                     raise ValueError("Global config split requested, but no config-id partition was prepared.")
@@ -296,24 +304,41 @@ def run_pipeline(
                 "best_params": tuned.best_params,
             }
 
-        # Ensure a valid number of folds given the available training samples.
-        n_splits = min(spec.cv_plus.n_splits, len(train_df))
-        if n_splits < 2:
-            raise ValueError(
-                "Incomplete workload split detected for "
-                f"{spec.system}/{spec.target_col}/{workload_id}: "
-                f"CV+ requires at least 2 train samples, got {len(train_df)}."
-            )
+        if cp_method == "cv_plus":
+            # Ensure a valid number of folds given the available training samples.
+            n_splits = min(spec.cv_plus.n_splits, len(train_df))
+            if n_splits < 2:
+                raise ValueError(
+                    "Incomplete workload split detected for "
+                    f"{spec.system}/{spec.target_col}/{workload_id}: "
+                    f"CV+ requires at least 2 train samples, got {len(train_df)}."
+                )
 
-        # Use per-run alpha, but keep CV+ random_state configurable separately.
-        cv_spec = CvPlusSpec(alpha=spec.alpha, n_splits=n_splits, random_state=spec.cv_plus.random_state)
-        y_pred, y_lower, y_upper = predict_intervals_cv_plus(
-            estimator=estimator,
-            X_train=X_train,
-            y_train=y_train,
-            X_test=X_test,
-            spec=cv_spec,
-        )
+            # Use per-run alpha, but keep CV+ random_state configurable separately.
+            cv_spec = CvPlusSpec(alpha=spec.alpha, n_splits=n_splits, random_state=spec.cv_plus.random_state)
+            y_pred, y_lower, y_upper = predict_intervals_cv_plus(
+                estimator=estimator,
+                X_train=X_train,
+                y_train=y_train,
+                X_test=X_test,
+                spec=cv_spec,
+            )
+        elif cp_method == "split_localized":
+            split_localized_spec = SplitLocalizedSpec(
+                alpha=spec.alpha,
+                calibration_size=spec.split_localized.calibration_size,
+                residual_split_size=spec.split_localized.residual_split_size,
+                random_state=spec.split_localized.random_state,
+            )
+            y_pred, y_lower, y_upper = predict_intervals_split_localized(
+                estimator=estimator,
+                X_train=X_train,
+                y_train=y_train,
+                X_test=X_test,
+                spec=split_localized_spec,
+            )
+        else:
+            raise ValueError(f"Unknown CP method: {cp_method}")
 
         # Keep IDs to reattach configuration identifiers to test predictions.
         test_ids = test_df[[COL_CONFIG_ID]].reset_index(drop=True)
