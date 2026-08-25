@@ -55,7 +55,7 @@ class TuningSpec:
 
     enabled: bool = False
     n_iter: int = 100
-    cv_folds: int = 5
+    cv_folds: int = 10
     scoring: Literal["mape"] = "mape"
 
 
