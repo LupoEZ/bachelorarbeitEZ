@@ -47,13 +47,17 @@ class SplitLocalizedSpec:
         alpha: Miscoverage level (target coverage is approximately 1 - alpha).
         calibration_size: Fraction of the outer training data used by MAPIE for calibration.
         residual_split_size: Fraction of calibration data used to fit the residual model.
-        random_state: Seed for MAPIE's split and the residual Random Forest.
+        split_random_state: Seed for MAPIE's proper-training/calibration split.
+        residual_split_random_state: Seed for the residual-score internal split.
+        residual_model_random_state: Seed for the residual Random Forest.
     """
 
     alpha: float = 0.1
     calibration_size: float = 0.5
     residual_split_size: float = 0.2
-    random_state: int = 42
+    split_random_state: int = 46
+    residual_split_random_state: int = 47
+    residual_model_random_state: int = 48
 
 
 def _validate_alpha(alpha: float) -> None:
@@ -133,11 +137,11 @@ def predict_intervals_split_localized(
     if not (0 < spec.residual_split_size < 1):
         raise ValueError("residual_split_size must be in (0,1)")
 
-    residual_estimator = RandomForestRegressor(random_state=spec.random_state, n_jobs=1)
+    residual_estimator = RandomForestRegressor(random_state=spec.residual_model_random_state, n_jobs=1)
     conformity_score = ResidualNormalisedScore(
         residual_estimator=residual_estimator,
         split_size=spec.residual_split_size,
-        random_state=spec.random_state,
+        random_state=spec.residual_split_random_state,
     )
     mapie = MapieRegressor(
         estimator=estimator,
@@ -147,7 +151,7 @@ def predict_intervals_split_localized(
         conformity_score=conformity_score,
         agg_function="median",
         n_jobs=1,
-        random_state=spec.random_state,
+        random_state=spec.split_random_state,
     )
     mapie.fit(X_train, y_train)
     y_pred, y_interval_bounds = mapie.predict(X_test, alpha=spec.alpha)

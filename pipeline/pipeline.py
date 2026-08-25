@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import pandas as pd
+from sklearn.base import clone
 
 from ml import (
     ModelName,
@@ -74,6 +75,7 @@ class RunSpec:
         system: System identifier used for schema validation and labeling outputs.
         target_col: Target column name (e.g., performance metric) to predict.
         alpha: Miscoverage level for prediction intervals (target coverage: 1 - alpha).
+        model_random_state: Seed for stochastic performance models.
         split: Train/test split specification (ratios + random seeds).
         cv_plus: Settings specific to CV+ prediction intervals.
         split_localized: Settings specific to split localized prediction intervals.
@@ -82,6 +84,7 @@ class RunSpec:
     system: str
     target_col: str
     alpha: float = 0.1
+    model_random_state: int = 44
     split: SplitSpec = SplitSpec()
     cv_plus: CvPlusSpec = CvPlusSpec()
     split_localized: SplitLocalizedSpec = SplitLocalizedSpec()
@@ -159,20 +162,20 @@ def run_pipeline(
     df: pd.DataFrame,
     meta: dict[str, Any],
     model: ModelName,
-    cp_method: CpMethod,
+    cp_methods: tuple[CpMethod, ...],
     spec: RunSpec,
-    out_dir: Path,
-) -> pd.DataFrame:
-    """Run one experiment configuration and persist raw per-sample outputs.
+    model_out_dir: Path,
+) -> dict[CpMethod, pd.DataFrame]:
+    """Train once per workload and evaluate multiple CP methods sequentially.
 
     For each workload in the input dataframe, the pipeline:
     - validates that target/features/config ids are complete for every sample
     - performs a deterministic split (based on `spec.split`)
     - trains the chosen regression model
-    - computes prediction intervals using the selected CP method
+    - computes prediction intervals sequentially for all selected CP methods
     - appends test-only predictions/intervals for later metric computation
 
-    The function persists only raw experiment artefacts into `out_dir`. Metric
+    The function persists only raw experiment artefacts below `model_out_dir`. Metric
     computation, aggregation, and plotting are handled by later workflow steps.
 
     Args:
@@ -180,18 +183,18 @@ def run_pipeline(
             and the target column specified in `spec.target_col`.
         meta: Importer metadata dictionary. Must contain `columns.feature_columns`.
         model: Base regression model identifier used by `make_model`.
-        cp_method: Conformal Prediction method ("cv_plus" or "split_localized").
+        cp_methods: Conformal Prediction methods evaluated on the shared tuned model.
         spec: Run specification (system/target/alpha + split + method settings).
-        out_dir: Output directory for this run; will be created if missing.
+        model_out_dir: Parent output directory; each CP method gets a child directory.
 
     Returns:
-        `predictions_df` for this *single run configuration*.
+        Mapping from CP method to its sample-level predictions dataframe.
 
         Granularity:
-        - `predictions_df` has **one row per test sample**.
+        - Each predictions dataframe has **one row per test sample**.
 
         Notes:
-        - Both dataframes include the run identifiers (`system`, `source`, `model`,
+        - All dataframes include the run identifiers (`system`, `source`, `model`,
           `cp_method`, `target_col`, `alpha`) as well as `workload_id`.
         - `predictions_df` additionally includes `config_id` so analyses can align
           the same configuration across different workloads.
@@ -211,7 +214,17 @@ def run_pipeline(
     context_cols = [c for c in get_context_columns_from_metadata(meta) if c in df.columns]
     required_non_missing_cols = [spec.target_col] + feature_cols + [COL_CONFIG_ID]
 
-    ensure_dirs(out_dir, create_figures_dir=True)
+    if not cp_methods:
+        raise ValueError("At least one CP method is required.")
+    if len(set(cp_methods)) != len(cp_methods):
+        raise ValueError(f"Duplicate CP methods are not allowed: {cp_methods!r}")
+    unknown_cp_methods = [method for method in cp_methods if method not in ("cv_plus", "split_localized")]
+    if unknown_cp_methods:
+        raise ValueError(f"Unknown CP methods: {unknown_cp_methods!r}")
+
+    method_out_dirs = {method: model_out_dir / method for method in cp_methods}
+    for method_out_dir in method_out_dirs.values():
+        ensure_dirs(method_out_dir, create_figures_dir=True)
 
     # Each workload gets its own model fit + prediction interval computation.
     workloads = sorted(df[COL_WORKLOAD_ID].unique())
@@ -231,8 +244,8 @@ def run_pipeline(
             split=spec.split,
         )
 
-    pred_rows: list[pd.DataFrame] = []
-    experiment_rows: list[dict[str, Any]] = []
+    pred_rows: dict[CpMethod, list[pd.DataFrame]] = {method: [] for method in cp_methods}
+    experiment_rows: dict[CpMethod, list[dict[str, Any]]] = {method: [] for method in cp_methods}
 
     for workload_id in workloads:
         # Workload-scoped slice; copied to avoid chained assignment pitfalls downstream.
@@ -255,8 +268,8 @@ def run_pipeline(
                 f"expected at least 25 cleaned samples after import, got {n_rows}."
             )
 
-        # Base estimator; randomness (if any) is controlled by the split random_state.
-        estimator = make_model(model, random_state=spec.split.random_state)
+        # Split, model fitting, and tuning are shared by all CP methods.
+        estimator = make_model(model, random_state=spec.model_random_state)
         tuning_result: dict[str, Any] = {
             "applied": False,
             "cv_folds": None,
@@ -265,171 +278,175 @@ def run_pipeline(
             "best_params": None,
         }
 
-        if cp_method in ("cv_plus", "split_localized"):
-            # Both methods share the same outer train/test split. Their calibration
-            # happens strictly inside the outer training data.
-            if spec.split.mode == "config_id_global":
-                if global_train_config_ids is None or global_test_config_ids is None:
-                    raise ValueError("Global config split requested, but no config-id partition was prepared.")
-                train_df, test_df = split_train_test_by_config(
-                    df_workload,
-                    config_col=COL_CONFIG_ID,
-                    train_config_ids=global_train_config_ids,
-                    test_config_ids=global_test_config_ids,
-                )
-            else:
-                train_df, test_df = split_train_test(df_workload, split=spec.split)
-            if len(train_df) < 2 or len(test_df) < 2:
-                raise ValueError(
-                    "Incomplete workload split detected for "
-                    f"{spec.system}/{spec.target_col}/{workload_id}: "
-                    f"train={len(train_df)}, test={len(test_df)} after applying split mode {spec.split.mode!r}."
-                )
-            X_train, y_train = as_numpy_xy(train_df, feature_cols=feature_cols, target_col=spec.target_col)
-            X_test, y_test = as_numpy_xy(test_df, feature_cols=feature_cols, target_col=spec.target_col)
-            tuned = tune_model(
-                estimator,
-                model=model,
-                X_train=X_train,
-                y_train=y_train,
-                random_state=spec.split.random_state,
-                spec=spec.tuning,
-            )
-            estimator = tuned.estimator
-            tuning_result = {
-                "applied": tuned.applied,
-                "cv_folds": tuned.cv_folds,
-                "n_iter": tuned.n_iter,
-                "best_score": tuned.best_score,
-                "best_params": tuned.best_params,
-            }
-
-        if cp_method == "cv_plus":
-            # Ensure a valid number of folds given the available training samples.
-            n_splits = min(spec.cv_plus.n_splits, len(train_df))
-            if n_splits < 2:
-                raise ValueError(
-                    "Incomplete workload split detected for "
-                    f"{spec.system}/{spec.target_col}/{workload_id}: "
-                    f"CV+ requires at least 2 train samples, got {len(train_df)}."
-                )
-
-            # Use per-run alpha, but keep CV+ random_state configurable separately.
-            cv_spec = CvPlusSpec(alpha=spec.alpha, n_splits=n_splits, random_state=spec.cv_plus.random_state)
-            y_pred, y_lower, y_upper = predict_intervals_cv_plus(
-                estimator=estimator,
-                X_train=X_train,
-                y_train=y_train,
-                X_test=X_test,
-                spec=cv_spec,
-            )
-        elif cp_method == "split_localized":
-            split_localized_spec = SplitLocalizedSpec(
-                alpha=spec.alpha,
-                calibration_size=spec.split_localized.calibration_size,
-                residual_split_size=spec.split_localized.residual_split_size,
-                random_state=spec.split_localized.random_state,
-            )
-            y_pred, y_lower, y_upper = predict_intervals_split_localized(
-                estimator=estimator,
-                X_train=X_train,
-                y_train=y_train,
-                X_test=X_test,
-                spec=split_localized_spec,
+        if spec.split.mode == "config_id_global":
+            if global_train_config_ids is None or global_test_config_ids is None:
+                raise ValueError("Global config split requested, but no config-id partition was prepared.")
+            train_df, test_df = split_train_test_by_config(
+                df_workload,
+                config_col=COL_CONFIG_ID,
+                train_config_ids=global_train_config_ids,
+                test_config_ids=global_test_config_ids,
             )
         else:
-            raise ValueError(f"Unknown CP method: {cp_method}")
+            train_df, test_df = split_train_test(df_workload, split=spec.split)
+        if len(train_df) < 2 or len(test_df) < 2:
+            raise ValueError(
+                "Incomplete workload split detected for "
+                f"{spec.system}/{spec.target_col}/{workload_id}: "
+                f"train={len(train_df)}, test={len(test_df)} after applying split mode {spec.split.mode!r}."
+            )
+        X_train, y_train = as_numpy_xy(train_df, feature_cols=feature_cols, target_col=spec.target_col)
+        X_test, y_test = as_numpy_xy(test_df, feature_cols=feature_cols, target_col=spec.target_col)
+        tuned = tune_model(
+            estimator,
+            model=model,
+            X_train=X_train,
+            y_train=y_train,
+            spec=spec.tuning,
+        )
+        tuned_estimator = tuned.estimator
+        tuning_result = {
+            "applied": tuned.applied,
+            "cv_folds": tuned.cv_folds,
+            "n_iter": tuned.n_iter,
+            "best_score": tuned.best_score,
+            "best_params": tuned.best_params,
+        }
 
         # Keep IDs to reattach configuration identifiers to test predictions.
         test_ids = test_df[[COL_CONFIG_ID]].reset_index(drop=True)
 
-        experiment_rows.append(
-            {
-                COL_SYSTEM: spec.system,
-                COL_SOURCE: df_workload[COL_SOURCE].iloc[0],
-                COL_WORKLOAD_ID: workload_id,
-                "model": model,
-                "cp_method": cp_method,
-                "target_col": spec.target_col,
-                "alpha": spec.alpha,
-                "n_total_before_dropna": n_rows,
-                "n_total_after_dropna": n_rows,
-                "n_train": int(len(train_df)),
-                "n_test": int(len(test_df)),
-                "status": "success",
-                "reason": "",
-                "tuning_applied": tuning_result["applied"],
-                "tuning_cv_folds": tuning_result["cv_folds"],
-                "tuning_n_iter": tuning_result["n_iter"],
-                "tuning_best_score": tuning_result["best_score"],
-                "tuning_best_params_json": json.dumps(tuning_result["best_params"], sort_keys=True)
-                if tuning_result["best_params"] is not None
-                else None,
-                **workload_context,
-            }
+        for cp_method in cp_methods:
+            cp_estimator = clone(tuned_estimator)
+            if cp_method == "cv_plus":
+                n_splits = min(spec.cv_plus.n_splits, len(train_df))
+                if n_splits < 2:
+                    raise ValueError(
+                        "Incomplete workload split detected for "
+                        f"{spec.system}/{spec.target_col}/{workload_id}: "
+                        f"CV+ requires at least 2 train samples, got {len(train_df)}."
+                    )
+
+                cv_spec = CvPlusSpec(
+                    alpha=spec.alpha,
+                    n_splits=n_splits,
+                    random_state=spec.cv_plus.random_state,
+                )
+                y_pred, y_lower, y_upper = predict_intervals_cv_plus(
+                    estimator=cp_estimator,
+                    X_train=X_train,
+                    y_train=y_train,
+                    X_test=X_test,
+                    spec=cv_spec,
+                )
+            else:
+                y_pred, y_lower, y_upper = predict_intervals_split_localized(
+                    estimator=cp_estimator,
+                    X_train=X_train,
+                    y_train=y_train,
+                    X_test=X_test,
+                    spec=spec.split_localized,
+                )
+
+            experiment_rows[cp_method].append(
+                {
+                    COL_SYSTEM: spec.system,
+                    COL_SOURCE: df_workload[COL_SOURCE].iloc[0],
+                    COL_WORKLOAD_ID: workload_id,
+                    "model": model,
+                    "cp_method": cp_method,
+                    "target_col": spec.target_col,
+                    "alpha": spec.alpha,
+                    "n_total_before_dropna": n_rows,
+                    "n_total_after_dropna": n_rows,
+                    "n_train": int(len(train_df)),
+                    "n_test": int(len(test_df)),
+                    "status": "success",
+                    "reason": "",
+                    "tuning_applied": tuning_result["applied"],
+                    "tuning_cv_folds": tuning_result["cv_folds"],
+                    "tuning_n_iter": tuning_result["n_iter"],
+                    "tuning_best_score": tuning_result["best_score"],
+                    "tuning_best_params_json": json.dumps(tuning_result["best_params"], sort_keys=True)
+                    if tuning_result["best_params"] is not None
+                    else None,
+                    **workload_context,
+                }
+            )
+
+            pred_df = pd.DataFrame(
+                {
+                    COL_SYSTEM: spec.system,
+                    COL_SOURCE: df_workload[COL_SOURCE].iloc[0],
+                    COL_WORKLOAD_ID: workload_id,
+                    COL_CONFIG_ID: test_ids[COL_CONFIG_ID].astype(int),
+                    "model": model,
+                    "cp_method": cp_method,
+                    "target_col": spec.target_col,
+                    "alpha": spec.alpha,
+                    "y_true": y_test,
+                    "y_pred": y_pred,
+                    "pi_lower": y_lower,
+                    "pi_upper": y_upper,
+                }
+            )
+            for col in context_cols:
+                if col in test_df.columns:
+                    pred_df[col] = test_df[col].reset_index(drop=True)
+            pred_rows[cp_method].append(pred_df)
+
+    predictions_by_method: dict[CpMethod, pd.DataFrame] = {}
+    for cp_method in cp_methods:
+        predictions_df = (
+            pd.concat(pred_rows[cp_method], ignore_index=True) if pred_rows[cp_method] else pd.DataFrame()
         )
+        experiment_df = pd.DataFrame(experiment_rows[cp_method])
+        method_out_dir = method_out_dirs[cp_method]
+        preds_path = method_out_dir / "predictions_test.csv"
+        experiment_path = method_out_dir / "experiment_per_workload.csv"
+        predictions_df.to_csv(preds_path, index=False)
+        experiment_df.to_csv(experiment_path, index=False)
 
-        pred_df = pd.DataFrame(
-            {
-                COL_SYSTEM: spec.system,
-                COL_SOURCE: df_workload[COL_SOURCE].iloc[0],
-                COL_WORKLOAD_ID: workload_id,
-                # Store config ids as int to keep a stable on-disk dtype across runs.
-                COL_CONFIG_ID: test_ids[COL_CONFIG_ID].astype(int),
-                "model": model,
-                "cp_method": cp_method,
-                "target_col": spec.target_col,
-                "alpha": spec.alpha,
-                "y_true": y_test,
-                "y_pred": y_pred,
-                "pi_lower": y_lower,
-                "pi_upper": y_upper,
-            }
-        )
-        for col in context_cols:
-            if col in test_df.columns:
-                pred_df[col] = test_df[col].reset_index(drop=True)
-        pred_rows.append(pred_df)
+        summary = {
+            "generated_at_utc": now_utc_iso(),
+            "spec": asdict(spec),
+            "model": model,
+            "cp_method": cp_method,
+            "shared_training": {
+                "cp_methods": list(cp_methods),
+                "split_seed": spec.split.random_state,
+                "tuning_seed": spec.tuning.random_state,
+                "model_seed": spec.model_random_state,
+            },
+            "feature_columns": feature_cols,
+            "context_columns": context_cols,
+            "split_assignment": {
+                "mode": spec.split.mode,
+                "n_train_config_ids": len(global_train_config_ids) if global_train_config_ids is not None else None,
+                "n_test_config_ids": len(global_test_config_ids) if global_test_config_ids is not None else None,
+                "train_config_ids": sorted(global_train_config_ids) if global_train_config_ids is not None else None,
+                "test_config_ids": sorted(global_test_config_ids) if global_test_config_ids is not None else None,
+            },
+            "paths": {
+                "predictions_test": str(preds_path),
+                "experiment_per_workload": str(experiment_path),
+            },
+            "workloads": {
+                "total": len(workloads),
+                "with_predictions": int(predictions_df[COL_WORKLOAD_ID].nunique())
+                if not predictions_df.empty
+                else 0,
+                "successful": int((experiment_df["status"] == "success").sum())
+                if not experiment_df.empty
+                else 0,
+                "skipped": experiment_df[experiment_df["status"] == "skipped"].to_dict(orient="records")
+                if not experiment_df.empty
+                else [],
+            },
+            "env": _env_versions(),
+        }
+        write_json(method_out_dir / "run_metadata.json", summary)
+        predictions_by_method[cp_method] = predictions_df
 
-    predictions_df = pd.concat(pred_rows, ignore_index=True) if pred_rows else pd.DataFrame()
-    experiment_df = pd.DataFrame(experiment_rows)
-
-    # Persist results
-    preds_path = out_dir / "predictions_test.csv"
-    experiment_path = out_dir / "experiment_per_workload.csv"
-    predictions_df.to_csv(preds_path, index=False)
-    experiment_df.to_csv(experiment_path, index=False)
-
-    # Summary + environment for reproducibility and later provenance checks.
-    summary = {
-        "generated_at_utc": now_utc_iso(),
-        "spec": asdict(spec),
-        "model": model,
-        "cp_method": cp_method,
-        "feature_columns": feature_cols,
-        "context_columns": context_cols,
-        "split_assignment": {
-            "mode": spec.split.mode,
-            "n_train_config_ids": len(global_train_config_ids) if global_train_config_ids is not None else None,
-            "n_test_config_ids": len(global_test_config_ids) if global_test_config_ids is not None else None,
-            "train_config_ids": sorted(global_train_config_ids) if global_train_config_ids is not None else None,
-            "test_config_ids": sorted(global_test_config_ids) if global_test_config_ids is not None else None,
-        },
-        "paths": {
-            "predictions_test": str(preds_path),
-            "experiment_per_workload": str(experiment_path),
-        },
-        "workloads": {
-            "total": len(workloads),
-            "with_predictions": int(predictions_df[COL_WORKLOAD_ID].nunique()) if not predictions_df.empty else 0,
-            "successful": int((experiment_df["status"] == "success").sum()) if not experiment_df.empty else 0,
-            "skipped": experiment_df[experiment_df["status"] == "skipped"].to_dict(orient="records")
-            if not experiment_df.empty
-            else [],
-        },
-        "env": _env_versions(),
-    }
-    write_json(out_dir / "run_metadata.json", summary)
-
-    return predictions_df
+    return predictions_by_method
 

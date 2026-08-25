@@ -51,12 +51,14 @@ class TuningSpec:
         n_iter: Number of random hyperparameter samples to evaluate.
         cv_folds: Number of folds for the *inner* CV used during tuning.
         scoring: Name of the optimization metric used by RandomizedSearchCV.
+        random_state: Seed for shuffled tuning folds and parameter sampling.
     """
 
     enabled: bool = False
     n_iter: int = 100
     cv_folds: int = 10
     scoring: Literal["mape"] = "mape"
+    random_state: int = 43
 
 
 @dataclass(frozen=True)
@@ -140,7 +142,6 @@ def tune_model(
     model: ModelName,
     X_train: np.ndarray,
     y_train: np.ndarray,
-    random_state: int,
     spec: TuningSpec,
 ) -> TuningResult:
     """Optionally tune the baseline estimator on the training data only."""
@@ -162,8 +163,8 @@ def tune_model(
         param_distributions=param_distributions,
         n_iter=spec.n_iter,
         scoring=_tuning_scoring(spec.scoring),
-        cv=KFold(n_splits=cv_folds, shuffle=True, random_state=random_state),
-        random_state=random_state,
+        cv=KFold(n_splits=cv_folds, shuffle=True, random_state=spec.random_state),
+        random_state=spec.random_state,
         n_jobs=1,
     )
     search.fit(X_train, y_train)
