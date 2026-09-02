@@ -262,16 +262,16 @@ Notebook-Variable `SYSTEMS`.
 
 Globale Run-Parameter im Notebook, u. a.:
 
-- `SplitSpec`, `CvPlusSpec`
+- `SplitSpec`, `CvPlusSpec`, `SplitLocalizedSpec`
 - `SYSTEM_CONFIG` (Targets pro System)
 - `MODELS`, `CP_METHODS`
 
 Aktuell typisch:
 
 - Modelle: `lasso_regression`, `random_forest`
-- CP-Methode: `cv_plus`
-- Split: globaler `config_id`-Split (`config_id_global`), damit Test-Configs
-  möglichst workload-übergreifend vergleichbar bleiben
+- CP-Methoden: `cv_plus`, `split_localized`
+- Split: globaler `config_id`-Split (`config_id_global`, äußerer Holdout `test_size=0.2`)
+- Split-localized: `calibration_size=0.9` (interner Cal-Split, analog Jahns `cal_split`)
 
 Alternative: `row_random` (pro Workload zeilenbasiert).
 
@@ -288,9 +288,15 @@ Pro Workload:
 2. `dropna` auf Target, Features, `config_id`
 3. Skip bei &lt; 20 Samples
 4. Train/Test-Split
-5. Modelltraining (`ml.py`)
-6. CV+-Prediction-Intervals (`uq/`)
+5. Modelltraining + optionales Tuning (`ml.py`)
+6. Prediction Intervals je `cp_method` auf geklontem Estimator (`uq/conformal.py`):
+   - `cv_plus` → Cross-Validation+
+   - `split_localized` → Split Conformal mit `ResidualNormalisedScore`
 7. Rohvorhersagen sammeln
+
+Shared Training: Split, Tuning und Basismodell werden pro
+`system × target_col × model` einmal berechnet; alle `CP_METHODS` laufen danach
+sequentiell auf demselben getunten Estimator (Clone pro Methode).
 
 Geschrieben wird unter
 `results/<system>/<target_col>/<model>/<cp_method>/`.

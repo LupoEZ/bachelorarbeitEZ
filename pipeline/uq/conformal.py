@@ -45,16 +45,16 @@ class SplitLocalizedSpec:
 
     Attributes:
         alpha: Miscoverage level (target coverage is approximately 1 - alpha).
-        calibration_size: Fraction of the outer training data used by MAPIE for calibration.
-        residual_split_size: Fraction of calibration data used to fit the residual model.
+        calibration_size: Fraction of the outer training data used by MAPIE for calibration
+            (Jahns `cal_split`; default 0.9 for split-localized).
         split_random_state: Seed for MAPIE's proper-training/calibration split.
-        residual_split_random_state: Seed for the residual-score internal split.
+        residual_split_random_state: Seed for the residual-score internal split
+            (`ResidualNormalisedScore`; `split_size` uses the MAPIE/sklearn default).
         residual_model_random_state: Seed for the residual Random Forest.
     """
 
     alpha: float = 0.1
-    calibration_size: float = 0.5
-    residual_split_size: float = 0.2
+    calibration_size: float = 0.9
     split_random_state: int = 46
     residual_split_random_state: int = 47
     residual_model_random_state: int = 48
@@ -134,13 +134,10 @@ def predict_intervals_split_localized(
     _validate_alpha(spec.alpha)
     if not (0 < spec.calibration_size < 1):
         raise ValueError("calibration_size must be in (0,1)")
-    if not (0 < spec.residual_split_size < 1):
-        raise ValueError("residual_split_size must be in (0,1)")
 
     residual_estimator = RandomForestRegressor(random_state=spec.residual_model_random_state, n_jobs=1)
     conformity_score = ResidualNormalisedScore(
         residual_estimator=residual_estimator,
-        split_size=spec.residual_split_size,
         random_state=spec.residual_split_random_state,
     )
     mapie = MapieRegressor(

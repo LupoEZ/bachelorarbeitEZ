@@ -149,13 +149,11 @@ def tune_model(
     if not spec.enabled:
         return TuningResult(estimator=estimator, applied=False)
 
-    if len(X_train) < 4:
-        # Keep very small workloads runnable even when tuning was requested.
-        return TuningResult(estimator=estimator, applied=False)
-
-    cv_folds = min(spec.cv_folds, len(X_train))
-    if cv_folds < 2:
-        return TuningResult(estimator=estimator, applied=False)
+    if len(X_train) < spec.cv_folds:
+        raise ValueError(
+            f"Tuning requires at least {spec.cv_folds} train samples for "
+            f"{spec.cv_folds}-fold CV, got {len(X_train)}."
+        )
 
     param_distributions = _tuning_param_distributions(model, n_features=X_train.shape[1])
     search = RandomizedSearchCV(
@@ -163,7 +161,7 @@ def tune_model(
         param_distributions=param_distributions,
         n_iter=spec.n_iter,
         scoring=_tuning_scoring(spec.scoring),
-        cv=KFold(n_splits=cv_folds, shuffle=True, random_state=spec.random_state),
+        cv=KFold(n_splits=spec.cv_folds, shuffle=True, random_state=spec.random_state),
         random_state=spec.random_state,
         n_jobs=1,
     )
@@ -171,7 +169,7 @@ def tune_model(
     return TuningResult(
         estimator=search.best_estimator_,
         applied=True,
-        cv_folds=cv_folds,
+        cv_folds=spec.cv_folds,
         n_iter=spec.n_iter,
         best_score=float(search.best_score_),
         best_params=dict(search.best_params_),

@@ -13,7 +13,7 @@ Der Schwerpunkt liegt aktuell auf RQ1:
 - Vereinheitlichung in ein gemeinsames Datenschema
 - workload-separates Training von ML-Modellen
 - global ausgerichtete `config_id`-Train/Test-Splits für workload-übergreifend vergleichbare Konfigurationen
-- Unsicherheitsquantifizierung mit CV+
+- Unsicherheitsquantifizierung mit **CV+** und **Split-localized Conformal Prediction**
 - Schreiben reproduzierbarer Run-Artefakte
 
 
@@ -30,7 +30,7 @@ Der Schwerpunkt liegt aktuell auf RQ1:
 - `utils/`
   Gemeinsames Schema, Pfadlogik und JSON/I/O-Helfer.
 - `uq/conformal.py`
-  CV+-basierte Unsicherheitsquantifizierung.
+  MAPIE-basierte CP-Varianten (`cv_plus`, `split_localized`).
 
 ## End-to-End-Workflow
 
@@ -97,9 +97,9 @@ weitergegeben.
 - die Metadaten mit `feature_columns`
 - optional `context_columns`, die durch die Artefakte propagiert werden
 - ein Modell (`lasso_regression` oder `random_forest`)
-- eine CP-Methode (`cv_plus`)
+- eine oder mehrere CP-Methoden (`cv_plus`, `split_localized`)
 - eine `RunSpec`
-- einen Ausgabeordner
+- einen Ausgabeordner (pro Modell; Unterordner pro `cp_method`)
 
 ### 3. Pipeline -> Run-Artefakte
 
@@ -136,6 +136,8 @@ Schritt 5 ergänzt diese Daten um zentrale Metrikartefakte:
   Softwaresystemen mit systemspezifischen Plot-Helfern.
 - `pipeline.py`
   Führt Schritt 4 aus: Daten, Modelltraining und Unsicherheitsquantifizierung.
+- `parallel_runs.py`
+  Prozess-sichere Worker für parallele Ausführung aus dem Orchestrator.
 - `metrics.py`
   Führt Schritt 5 aus: zentrale Metrikberechnung und Aggregation.
 - `ml.py`
@@ -159,7 +161,7 @@ Schritt 5 ergänzt diese Daten um zentrale Metrikartefakte:
 1. Dieses Dokument
 2. `data_import/Data-Import.md`
 3. `utils/Utils.md`
-4. `uq/uq.md`
+4. `uq/UQ.md`
 5. `orchestration.ipynb`
 6. `pipeline.py`
 

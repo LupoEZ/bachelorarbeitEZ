@@ -20,8 +20,11 @@ High-Level-Ablauf:
 2. Train/Test-Split erzeugen
 3. Basis-Modell mit `make_model(...)` erstellen
 4. Optionales Tuning mit `tune_model(...)` auf `X_train`, `y_train`
-5. Getuntes Modell an `predict_intervals_cv_plus(...)` uebergeben
-6. CV+ trainiert intern erneut mehrere Fold-Modelle mit den gewaehlten Hyperparametern
+5. Getuntes Modell an die CP-Funktionen übergeben (`predict_intervals_cv_plus`,
+   `predict_intervals_split_localized`)
+6. CP trainiert intern erneut auf dem äußeren Trainingsset:
+   - CV+: K Fold-Modelle
+   - Split-localized: Proper-Training/Calibration-Split + Residual-RF
 
 Wichtig:
 
@@ -141,14 +144,16 @@ Aktuelle Tuning-Konfiguration im Orchestrierungs-Notebook:
 
 - `enabled=True`
 - `n_iter=100`
-- `cv_folds=5`
+- `cv_folds=10`
 - `scoring="mape"`
 
 Interpretation:
 
 - Pro Workload werden 100 zufaellige Hyperparameter-Kombinationen ausprobiert.
-- Jede gezogene Kombination wird mit einer inneren 5-Fold-CV bewertet.
-- Das beste Modell geht anschliessend in den CV+-Schritt.
+- Jede gezogene Kombination wird mit einer inneren 10-Fold-CV bewertet.
+- Das beste Modell geht anschliessend in alle konfigurierten CP-Methoden
+  (`cv_plus`, `split_localized`) — jeweils auf einem Clone des getunten Estimators.
+- Wenn ein Workload weniger als 10 Trainings-Samples hat, bricht die Pipeline mit einem Fehler ab (kein automatisches Reduzieren der Fold-Anzahl).
 
 
 ## Was `RandomizedSearchCV` hier genau macht
@@ -161,7 +166,7 @@ Pro Workload:
 2. Modell mit diesen Parametern auf den Trainingsdaten per innerer CV bewerten
 3. Naechste Kombination ziehen
 4. Nach `n_iter` Wiederholungen die beste Kombination waehlen
-5. `best_estimator_` fuer den anschliessenden CV+-Schritt nutzen
+5. `best_estimator_` fuer die anschliessenden CP-Schritte nutzen
 
 Wichtig:
 
@@ -257,10 +262,9 @@ Moegliche weitere Alternativen:
 
 Folgende Punkte koennen spaeter noch bewusst entschieden werden:
 
-1. Soll `cv_folds` fuer das innere Tuning auf `10` angehoben werden, um naeher an der Betreuer-Referenz zu sein?
-2. Soll `n_iter` je nach Modell unterschiedlich sein?
-3. Soll fuer Lasso der Polynomgrad fuer alle Systeme gleich bleiben oder spaeter systemspezifisch angepasst werden?
-4. Soll fuer Random Forest `max_features` auch `1` oder `n_features` explizit zulaessig sein, oder soll die Betreuer-Logik strikt beibehalten werden?
+1. Soll `n_iter` je nach Modell unterschiedlich sein?
+2. Soll fuer Lasso der Polynomgrad fuer alle Systeme gleich bleiben oder spaeter systemspezifisch angepasst werden?
+3. Soll fuer Random Forest `max_features` auch `1` oder `n_features` explizit zulaessig sein, oder soll die Betreuer-Logik strikt beibehalten werden?
 
 
 ## Kurzfazit

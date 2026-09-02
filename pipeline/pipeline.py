@@ -319,17 +319,18 @@ def run_pipeline(
         for cp_method in cp_methods:
             cp_estimator = clone(tuned_estimator)
             if cp_method == "cv_plus":
-                n_splits = min(spec.cv_plus.n_splits, len(train_df))
-                if n_splits < 2:
+                required_folds = spec.cv_plus.n_splits
+                if len(train_df) < required_folds:
                     raise ValueError(
-                        "Incomplete workload split detected for "
+                        "Insufficient train samples for CV+ detected in "
                         f"{spec.system}/{spec.target_col}/{workload_id}: "
-                        f"CV+ requires at least 2 train samples, got {len(train_df)}."
+                        f"requires at least {required_folds} for {required_folds}-fold CV, "
+                        f"got {len(train_df)}."
                     )
 
                 cv_spec = CvPlusSpec(
                     alpha=spec.alpha,
-                    n_splits=n_splits,
+                    n_splits=required_folds,
                     random_state=spec.cv_plus.random_state,
                 )
                 y_pred, y_lower, y_upper = predict_intervals_cv_plus(
