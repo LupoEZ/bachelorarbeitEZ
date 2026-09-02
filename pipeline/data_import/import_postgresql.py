@@ -20,6 +20,7 @@ from typing import Any
 import pandas as pd
 
 from data_import.filtering import filter_complete_measurements
+from data_import.quality_checks import check_duplicate_feature_configs, check_positive_metrics
 from utils.io_utils import now_utc_iso, write_json
 from utils.project_paths import coding_root_from_file
 from utils.schema import (
@@ -103,7 +104,7 @@ def build_processed_postgresql(
     *,
     raw_df: pd.DataFrame,
     source: str = "measurement",
-) -> tuple[pd.DataFrame, dict[str, Any]]:
+) -> tuple[pd.DataFrame, dict[str, Any], pd.DataFrame, list[str], list[str]]:
     """Build the processed PostgreSQL dataframe (ids + targets + features + context)."""
 
     required_cols = [
@@ -162,6 +163,7 @@ def build_processed_postgresql(
     context_cols = [COL_WORKLOAD_LADDER]
     ordered_cols = [COL_SYSTEM, COL_SOURCE, COL_WORKLOAD_ID, COL_CONFIG_ID] + metric_cols + feature_cols + context_cols
     df = df[ordered_cols]
+    df_pre_filter = df
     filtering = filter_complete_measurements(
         df=df,
         required_columns=[COL_WORKLOAD_ID, COL_CONFIG_ID] + metric_cols + feature_cols,
@@ -169,10 +171,22 @@ def build_processed_postgresql(
     df = filtering.df
 
     DEFAULT_SCHEMA.validate_columns(columns=df.columns, required_metrics=tuple(metric_cols))
-    return df, filtering.metadata
+    return df, filtering.metadata, df_pre_filter, metric_cols, feature_cols
 
 
-def compute_quality_checks(df: pd.DataFrame, *, filtering_metadata: dict[str, Any]) -> dict[str, Any]:
+def default_invalid_metrics_report_path(*, out_metadata_json: Path) -> Path:
+    """Return the default sidecar report path for non-positive metric violations."""
+
+    return out_metadata_json.with_name("postgresql_invalid_metrics.txt")
+
+
+def compute_quality_checks(
+    df: pd.DataFrame,
+    *,
+    filtering_metadata: dict[str, Any],
+    duplicate_feature_configs: dict[str, Any],
+    invalid_performance_metrics: dict[str, Any],
+) -> dict[str, Any]:
     """Compute lightweight quality checks for the processed PostgreSQL dataset."""
 
     n_rows = int(len(df))
@@ -190,6 +204,8 @@ def compute_quality_checks(df: pd.DataFrame, *, filtering_metadata: dict[str, An
         "n_ladders": n_ladders,
         "n_configs": n_configs,
         "duplicate_pairs_config_workload": dup_pairs,
+        "duplicate_feature_configs": duplicate_feature_configs,
+        "invalid_performance_metrics": invalid_performance_metrics,
         "configs_per_workload": {
             "min": int(configs_per_workload.min()),
             "median": float(configs_per_workload.median()),
@@ -217,21 +233,21 @@ def run_import(*, raw_csv: Path, out_csv: Path, out_metadata_json: Path) -> None
     """End-to-end PostgreSQL import."""
 
     raw_df = load_postgresql_raw(raw_csv=raw_csv)
-    df, filtering_metadata = build_processed_postgresql(raw_df=raw_df)
+    df, filtering_metadata, df_pre_filter, metric_cols, feature_cols = build_processed_postgresql(raw_df=raw_df)
+
+    duplicate_feature_configs = check_duplicate_feature_configs(
+        df=df_pre_filter,
+        feature_cols=feature_cols,
+    )
+    invalid_performance_metrics = check_positive_metrics(
+        df=df_pre_filter,
+        metric_cols=metric_cols,
+        report_path=default_invalid_metrics_report_path(out_metadata_json=out_metadata_json),
+    )
 
     out_csv.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(out_csv, index=False)
 
-    feature_cols = [
-        "pg_fsync",
-        "pg_synchronous_commit",
-        "pg_full_page_writes",
-        "pg_track_activities",
-        "pg_track_counts",
-        "pg_shared_buffers",
-        "pg_temp_buffers",
-        "pg_work_mem",
-    ]
     meta = {
         "schema_version": SCHEMA_VERSION,
         "generated_at_utc": now_utc_iso(),
@@ -249,8 +265,17 @@ def run_import(*, raw_csv: Path, out_csv: Path, out_metadata_json: Path) -> None
             "feature_columns": feature_cols,
             "context_columns": [COL_WORKLOAD_LADDER],
         },
-        "quality_checks": compute_quality_checks(df, filtering_metadata=filtering_metadata),
+        "quality_checks": compute_quality_checks(
+            df,
+            filtering_metadata=filtering_metadata,
+            duplicate_feature_configs=duplicate_feature_configs,
+            invalid_performance_metrics=invalid_performance_metrics,
+        ),
         "notes": {
+            "quality_check_policy": {
+                "duplicate_feature_configs": "logging_only",
+                "invalid_performance_metrics": "logging_only",
+            },
             "units": {
                 "throughput": "requests_per_second",
                 "energy_total": "joule",

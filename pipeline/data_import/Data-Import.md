@@ -58,6 +58,18 @@ für Datenbereinigung:
 - Workloads mit weniger als `25` gültigen Messungen werden komplett verworfen
 - betroffene `workload_id`s werden im Metadaten-Output explizit gelistet
 
+Zusätzliche **reine Logging-Checks** (ohne Einfluss auf die geschriebene CSV)
+laufen für PostgreSQL und XZ über `data_import/quality_checks.py`:
+
+- **Feature-Duplikate über `config_id`:** Pro `config_id` wird ein Feature-Tupel
+  gebildet; verschiedene `config_id`s mit identischem Tupel werden in
+  `quality_checks.duplicate_feature_configs.duplicates` vollständig gelistet.
+- **Nicht-positive Metriken:** Metriken müssen strikt `> 0` sein. Verstöße
+  werden in `quality_checks.invalid_performance_metrics` gezählt; Details stehen
+  in einer Sidecar-`.txt` (`<system>_invalid_metrics.txt`), deren Pfad in den
+  Metadaten unter `violations_report_path` steht. Format pro Zeile:
+  `<workload_id>__<config_id>:<metric_name>`.
+
 Die Pipeline selbst soll danach **nicht mehr nachbereinigen**, sondern nur noch
 darauf vertrauen, dass die Importer diesen Vertrag eingehalten haben.
 
@@ -114,7 +126,9 @@ Targets, normalisiert die genutzten `pg_*`-Features numerisch (Bool/On-Off und
 Memory-Angaben) und leitet `workload_ladder = <benchmark>_<ladder_id>` als
 Kontextspalte ab.
 
-Artefakte: `postgresql.csv`, `postgresql_metadata.json`
+Artefakte: `postgresql.csv`, `postgresql_metadata.json`,
+`postgresql_invalid_metrics.txt` (nur bei Verstößen gegen die Positiv-Regel;
+Datei wird immer geschrieben, ggf. leer)
 
 ### `import_xz.py`
 
@@ -128,7 +142,9 @@ Konzept: `corpus_variant` → `workload_id`; `config_id` und `workload_ladder`
 kommen aus der Aggregation; Konfigurationsoptionen werden zu numerischen
 Features, `workload_ladder` bleibt Kontextspalte.
 
-Artefakte: `xz.csv`, `xz_metadata.json`
+Artefakte: `xz.csv`, `xz_metadata.json`,
+`xz_invalid_metrics.txt` (nur bei Verstößen gegen die Positiv-Regel;
+Datei wird immer geschrieben, ggf. leer)
 
 ## Datenfluss in die Pipeline
 
