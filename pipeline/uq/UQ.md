@@ -43,7 +43,8 @@ geklonten Estimators (`pipeline.py`).
 
 Input aus der Pipeline:
 
-- ein sklearn-kompatibles Regressionsmodell (Pipeline mit `StandardScaler`)
+- ein sklearn-kompatibles Regressionsmodell
+  (`TransformedTargetRegressor` + Lasso-Pipeline bzw. Random Forest)
 - `X_train`, `y_train`
 - `X_test`
 - eine Methoden-Spec (`CvPlusSpec` oder `SplitLocalizedSpec`)
@@ -101,8 +102,8 @@ Bewusst gleich gehalten:
 
 Bewusste Pipeline-Abweichungen (nicht in `conformal.py`):
 
-- Feature-Skalierung: `StandardScaler` in der sklearn-Pipeline statt `MaxAbsScaler`
-- kein `TransformedTargetRegressor` / Target-Scaling
+- Feature-Skalierung: `MaxAbsScaler` auf dem äußeren Train (wie Jahns)
+- Target-Skalierung: `TransformedTargetRegressor` + `StandardScaler` (wie Jahns)
 - reproduzierbare Seeds für alle Random-Prozesse (Split, CV+, Residual-RF, …)
 - `n_jobs=1` in MAPIE und Residual-RF (Ressourcen bei parallelen Runs)
 - kein Jahns-Fallback `consistency_check=False` bei `fit`-Fehlern (für localized

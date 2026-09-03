@@ -102,14 +102,14 @@ Es werden also nicht alle Kombinationen exhaustiv getestet, sondern 100 zufaelli
 
 Aktuelles Modell:
 
-- `StandardScaler`
-- `PolynomialFeatures(degree=1)` als Baseline
-- `Lasso(alpha=0.001, max_iter=100_000)`
+- äußeres Feature-Scaling: `MaxAbsScaler` (fit nur auf Train; analog Jahns)
+- `TransformedTargetRegressor` mit `StandardScaler` für das Target
+- innen: `PolynomialFeatures(degree=1)` als Baseline + `Lasso(alpha=0.001, max_iter=100_000)`
 
 Tuning-Suchraum:
 
-- `poly__degree`: `[1, 2, 3]`
-- `model__alpha`: `uniform(0.0001, 10)`
+- `regressor__poly__degree`: `[1, 2, 3]`
+- `regressor__model__alpha`: `uniform(0.0001, 10)`
 
 Begruendung:
 
@@ -117,18 +117,21 @@ Begruendung:
 - `degree=2` fuegt Quadrate und paarweise Interaktionen hinzu
 - `degree=3` erweitert den Raum weiter, ohne ihn sofort extrem gross zu machen
 - `alpha` folgt eng der Betreuer-Logik
+- Parameternamen sind mit `regressor__` präfixiert, weil das Basismodell in
+  `TransformedTargetRegressor` liegt
 
 #### `random_forest`
 
 Aktuelles Modell:
 
-- `StandardScaler`
-- `RandomForestRegressor(n_estimators=200, random_state=..., n_jobs=1)`
+- äußeres Feature-Scaling: `MaxAbsScaler` (fit nur auf Train; analog Jahns)
+- `TransformedTargetRegressor` mit `StandardScaler` für das Target
+- innen: `RandomForestRegressor(n_estimators=200, random_state=..., n_jobs=1)`
 
 Tuning-Suchraum:
 
-- `model__n_estimators`: `randint(2, 30)`
-- `model__max_features`: 
+- `regressor__n_estimators`: `randint(2, 30)`
+- `regressor__max_features`: 
   - fuer `n_features <= 2`: kleine feste Fallback-Liste
   - sonst: `randint(2, n_features)`
 
@@ -137,6 +140,7 @@ Begruendung:
 - `n_estimators` und `max_features` sind jetzt bewusst nah an der Betreuer-Pipeline
 - der aktive RF-Suchraum bleibt absichtlich kompakt, obwohl weitere Strukturparameter moeglich waeren
 - dadurch bleibt die Zahl der gezogenen Kombinationen pro Workload besser kontrollierbar
+- Parameternamen sind mit `regressor__` präfixiert wegen `TransformedTargetRegressor`
 
 ### Tuning-Konfiguration
 

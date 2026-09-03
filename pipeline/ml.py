@@ -2,8 +2,13 @@
 
 This module keeps ML-related helpers in one place:
 - baseline model factory (Lasso Regression / Random Forest)
+- feature/target scaling aligned with the supervisor (Jahns) pipeline
 - reproducible train/test splits
 - conversion helpers (pandas -> numpy arrays) for sklearn / MAPIE
+
+Scaling (Jahns-compatible):
+- Features: `MaxAbsScaler` fitted on the outer training set only
+- Target: `TransformedTargetRegressor` with `StandardScaler` around the base model
 """
 
 from __future__ import annotations
@@ -14,12 +19,13 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 from scipy.stats import randint, uniform
+from sklearn.compose import TransformedTargetRegressor
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Lasso
 from sklearn.metrics import make_scorer, mean_absolute_percentage_error
 from sklearn.model_selection import KFold, RandomizedSearchCV, train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import PolynomialFeatures, StandardScaler
+from sklearn.preprocessing import MaxAbsScaler, PolynomialFeatures, StandardScaler
 
 ModelName = Literal["lasso_regression", "random_forest"]
 SplitMode = Literal["row_random", "config_id_global"]
@@ -76,32 +82,52 @@ class TuningResult:
 def make_model(model: ModelName, *, random_state: int) -> Any:
     """Create a baseline regressor by name.
 
+    Feature scaling is applied outside the estimator via `scale_features_maxabs`
+    (Jahns `MaxAbsScaler`). The returned estimator wraps the base model in a
+    `TransformedTargetRegressor` so targets are standardized during fitting and
+    predictions/intervals are inverse-transformed back to the original scale.
+
     Note:
         `random_state` is only used by stochastic models (e.g. Random Forest).
     """
 
     if model == "lasso_regression":
         lasso = Lasso(alpha=0.001, max_iter=100_000)
-        return Pipeline(
+        base_estimator: Any = Pipeline(
             steps=[
-                ("scaler", StandardScaler()),
                 ("poly", PolynomialFeatures(degree=1)),
                 ("model", lasso),
             ]
         )
-    if model == "random_forest":
-        rf = RandomForestRegressor(
+    elif model == "random_forest":
+        base_estimator = RandomForestRegressor(
             n_estimators=200,
             random_state=random_state,
             n_jobs=1,
         )
-        return Pipeline(
-            steps=[
-                ("scaler", StandardScaler()),
-                ("model", rf),
-            ]
-        )
-    raise ValueError(f"Unknown model: {model}")
+    else:
+        raise ValueError(f"Unknown model: {model}")
+
+    # Match Jahns: standardize y while fitting; emit predictions in original units.
+    return TransformedTargetRegressor(
+        regressor=base_estimator,
+        transformer=StandardScaler(),
+    )
+
+
+def scale_features_maxabs(
+    X_train: np.ndarray,
+    X_test: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Scale features with `MaxAbsScaler` fitted on the training set only.
+
+    Mirrors Jahns' outer feature scaling: fit on train, transform train and test.
+    """
+
+    scaler = MaxAbsScaler()
+    X_train_scaled = scaler.fit_transform(X_train)
+    X_test_scaled = scaler.transform(X_test)
+    return X_train_scaled, X_test_scaled
 
 
 def _tuning_scoring(scoring: str) -> Any:
@@ -121,17 +147,21 @@ def _random_forest_max_features_distribution(n_features: int) -> Any:
 
 
 def _tuning_param_distributions(model: ModelName, *, n_features: int) -> dict[str, Any]:
-    """Create the tuning search space, aligned with the supervisor where sensible."""
+    """Create the tuning search space, aligned with the supervisor where sensible.
+
+    Parameter names are prefixed with `regressor__` because `make_model` wraps the
+    base estimator in `TransformedTargetRegressor`.
+    """
 
     if model == "lasso_regression":
         return {
-            "poly__degree": [1, 2, 3],
-            "model__alpha": uniform(0.0001, 10),
+            "regressor__poly__degree": [1, 2, 3],
+            "regressor__model__alpha": uniform(0.0001, 10),
         }
     if model == "random_forest":
         return {
-            "model__n_estimators": randint(2, 30),
-            "model__max_features": _random_forest_max_features_distribution(n_features),
+            "regressor__n_estimators": randint(2, 30),
+            "regressor__max_features": _random_forest_max_features_distribution(n_features),
         }
     raise ValueError(f"Unknown model: {model}")
 

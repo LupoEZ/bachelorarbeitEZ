@@ -42,6 +42,7 @@ from ml import (
     as_numpy_xy,
     build_global_config_split,
     make_model,
+    scale_features_maxabs,
     split_train_test,
     split_train_test_by_config,
     tune_model,
@@ -297,6 +298,7 @@ def run_pipeline(
             )
         X_train, y_train = as_numpy_xy(train_df, feature_cols=feature_cols, target_col=spec.target_col)
         X_test, y_test = as_numpy_xy(test_df, feature_cols=feature_cols, target_col=spec.target_col)
+        X_train, X_test = scale_features_maxabs(X_train, X_test)
         tuned = tune_model(
             estimator,
             model=model,
