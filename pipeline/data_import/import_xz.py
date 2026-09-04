@@ -19,7 +19,11 @@ from typing import Any
 import pandas as pd
 
 from data_import.filtering import filter_complete_measurements
-from data_import.quality_checks import check_duplicate_feature_configs, check_positive_metrics
+from data_import.quality_checks import (
+    check_duplicate_feature_configs,
+    check_modified_zscore_outliers,
+    check_positive_metrics,
+)
 from utils.io_utils import now_utc_iso, write_json
 from utils.project_paths import coding_root_from_file
 from utils.schema import (
@@ -134,12 +138,19 @@ def default_invalid_metrics_report_path(*, out_metadata_json: Path) -> Path:
     return out_metadata_json.with_name("xz_invalid_metrics.txt")
 
 
+def default_outliers_report_path(*, out_metadata_json: Path) -> Path:
+    """Return the default sidecar report path for combined outlier pairs."""
+
+    return out_metadata_json.with_name("xz_outliers.txt")
+
+
 def compute_quality_checks(
     df: pd.DataFrame,
     *,
     filtering_metadata: dict[str, Any],
     duplicate_feature_configs: dict[str, Any],
     invalid_performance_metrics: dict[str, Any],
+    modified_zscore_outliers: dict[str, Any],
 ) -> dict[str, Any]:
     """Compute lightweight quality checks for the processed XZ dataset."""
 
@@ -160,6 +171,7 @@ def compute_quality_checks(
         "duplicate_pairs_config_workload": dup_pairs,
         "duplicate_feature_configs": duplicate_feature_configs,
         "invalid_performance_metrics": invalid_performance_metrics,
+        "modified_zscore_outliers": modified_zscore_outliers,
         "configs_per_workload": {
             "min": int(configs_per_workload.min()),
             "median": float(configs_per_workload.median()),
@@ -198,6 +210,14 @@ def run_import(*, raw_csv: Path, out_csv: Path, out_metadata_json: Path) -> None
         metric_cols=metric_cols,
         report_path=default_invalid_metrics_report_path(out_metadata_json=out_metadata_json),
     )
+    # Combined outlier scan on the final filtered dataframe (pipeline training input).
+    modified_zscore_outliers = check_modified_zscore_outliers(
+        df=df,
+        metric_cols=metric_cols,
+        report_path=default_outliers_report_path(out_metadata_json=out_metadata_json),
+        tail_quantile=0.01,
+        median_ratio_high=10.0,
+    )
 
     out_csv.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(out_csv, index=False)
@@ -224,11 +244,13 @@ def run_import(*, raw_csv: Path, out_csv: Path, out_metadata_json: Path) -> None
             filtering_metadata=filtering_metadata,
             duplicate_feature_configs=duplicate_feature_configs,
             invalid_performance_metrics=invalid_performance_metrics,
+            modified_zscore_outliers=modified_zscore_outliers,
         ),
         "notes": {
             "quality_check_policy": {
                 "duplicate_feature_configs": "logging_only",
                 "invalid_performance_metrics": "logging_only",
+                "modified_zscore_outliers": "logging_only",
             },
             "units": {
                 "time": "second",

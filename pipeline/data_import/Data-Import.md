@@ -69,7 +69,7 @@ laufen für PostgreSQL und XZ über `data_import/quality_checks.py`:
   in einer Sidecar-`.txt` (`<system>_invalid_metrics.txt`), deren Pfad in den
   Metadaten unter `violations_report_path` steht. Format pro Zeile:
   `<workload_id>__<config_id>:<metric_name>`.
-- **Kombinierte Ausreißer (nur PostgreSQL):** Auf dem finalen gefilterten
+- **Kombinierte Ausreißer (PostgreSQL und XZ):** Auf dem finalen gefilterten
   DataFrame wird pro `workload_id` und Metrik gezählt (logging-only, keine
   CSV-Änderung). Eine Messung zählt als `n_outliers` nur wenn **alle** drei
   Kriterien greifen: Modified Z-Score `|M_i| > 7`, Rank in den äußersten 1 %
@@ -77,7 +77,7 @@ laufen für PostgreSQL und XZ über `data_import/quality_checks.py`:
   werden die drei Kriterien einzeln gezählt
   (`n_outliers_modified_z_score`, `n_outliers_pct_quantile`,
   `n_outliers_median_ratio`). Schwellen stehen unter `config`. Betroffene
-  `(workload, config, metric)`-Paare stehen in `postgresql_outliers.txt`
+  `(workload, config, metric)`-Paare stehen in `<system>_outliers.txt`
   (Pfad unter `outliers_report_path`); Format pro Zeile:
   `<workload_id>__<config_id>:<metric>`. Paare mit `MAD = 0` / `median = 0`
   werden übersprungen und unter `workloads_with_zero_mad` /
@@ -156,8 +156,8 @@ kommen aus der Aggregation; Konfigurationsoptionen werden zu numerischen
 Features, `workload_ladder` bleibt Kontextspalte.
 
 Artefakte: `xz.csv`, `xz_metadata.json`,
-`xz_invalid_metrics.txt` (nur bei Verstößen gegen die Positiv-Regel;
-Datei wird immer geschrieben, ggf. leer)
+`xz_invalid_metrics.txt` (Positiv-Regel; immer geschrieben, ggf. leer),
+`xz_outliers.txt` (kombinierte Ausreißer; immer geschrieben, ggf. leer)
 
 ## Datenfluss in die Pipeline
 
