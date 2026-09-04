@@ -184,6 +184,12 @@ def default_invalid_metrics_report_path(*, out_metadata_json: Path) -> Path:
     return out_metadata_json.with_name("postgresql_invalid_metrics.txt")
 
 
+def default_outliers_report_path(*, out_metadata_json: Path) -> Path:
+    """Return the default sidecar report path for combined outlier pairs."""
+
+    return out_metadata_json.with_name("postgresql_outliers.txt")
+
+
 def compute_quality_checks(
     df: pd.DataFrame,
     *,
@@ -250,10 +256,11 @@ def run_import(*, raw_csv: Path, out_csv: Path, out_metadata_json: Path) -> None
         metric_cols=metric_cols,
         report_path=default_invalid_metrics_report_path(out_metadata_json=out_metadata_json),
     )
-    # Outlier scan runs on the final filtered dataframe (what the pipeline trains on).
+    # Combined outlier scan on the final filtered dataframe (pipeline training input).
     modified_zscore_outliers = check_modified_zscore_outliers(
         df=df,
         metric_cols=metric_cols,
+        report_path=default_outliers_report_path(out_metadata_json=out_metadata_json),
     )
 
     out_csv.parent.mkdir(parents=True, exist_ok=True)

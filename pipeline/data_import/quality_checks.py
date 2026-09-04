@@ -108,32 +108,56 @@ def check_modified_zscore_outliers(
     *,
     df: pd.DataFrame,
     metric_cols: list[str],
-    threshold: float = 7.0,
+    report_path: Path,
+    modified_z_threshold: float = 7.0,
     consistency_constant: float = 0.6745,
+    tail_quantile: float = 0.01,
+    median_ratio_low: float = 0.1,
+    median_ratio_high: float = 4.0,
     workload_id_col: str = COL_WORKLOAD_ID,
+    config_id_col: str = COL_CONFIG_ID,
 ) -> dict[str, Any]:
-    """Count strong modified-z-score outliers per workload and metric.
+    """Count combined outliers per workload and metric (logging-only).
 
-    For each workload_id and metric column, compute Iglewicz-Hoaglin modified
-    z-scores from the median and MAD. Values with ``|M_i| > threshold`` are
-    counted as outliers. When MAD is zero, no scores are computed for that
-    workload/metric pair and the pair is recorded under ``workloads_with_zero_mad``.
+    A measurement counts toward ``n_outliers`` only if it satisfies all three
+    criteria within its workload/metric vector:
 
-    This check is logging-only: it does not drop or rewrite rows.
+    1. Iglewicz-Hoaglin modified z-score with ``|M_i| > modified_z_threshold``
+    2. Rank in the lowest or highest ``tail_quantile`` fraction
+    3. Median ratio ``x/median < median_ratio_low`` or ``x/median > median_ratio_high``
+
+    Each criterion is also counted separately. Combined outlier pairs are written
+    to ``report_path`` as ``<workload_id>__<config_id>:<metric>``. Workload/metric
+    pairs with ``MAD == 0`` or ``median == 0`` are skipped entirely and listed
+    under ``workloads_with_zero_mad`` / ``workloads_with_zero_median``.
     """
 
-    missing_columns = [col for col in [workload_id_col, *metric_cols] if col not in df.columns]
+    missing_columns = [
+        col for col in [workload_id_col, config_id_col, *metric_cols] if col not in df.columns
+    ]
     if missing_columns:
         raise ValueError(
-            "Modified-z-score outlier check requires workload/metric columns. "
+            "Combined outlier check requires workload/config/metric columns. "
             f"Missing: {missing_columns}"
         )
-    if threshold <= 0.0:
-        raise ValueError(f"Modified-z-score threshold must be > 0, got {threshold}")
+    if modified_z_threshold <= 0.0:
+        raise ValueError(f"modified_z_threshold must be > 0, got {modified_z_threshold}")
+    if not 0.0 < tail_quantile < 0.5:
+        raise ValueError(f"tail_quantile must be in (0, 0.5), got {tail_quantile}")
+    if median_ratio_low <= 0.0 or median_ratio_high <= 1.0:
+        raise ValueError(
+            "median_ratio_low must be > 0 and median_ratio_high must be > 1, "
+            f"got low={median_ratio_low}, high={median_ratio_high}"
+        )
 
     n_outliers_per_metric: dict[str, int] = {metric: 0 for metric in metric_cols}
+    n_outliers_modified_z_score = 0
+    n_outliers_pct_quantile = 0
+    n_outliers_median_ratio = 0
     workloads_with_outliers: set[str] = set()
     workloads_with_zero_mad: list[str] = []
+    workloads_with_zero_median: list[str] = []
+    outlier_pairs: set[tuple[str, int, str]] = set()
 
     for workload_id, group in df.groupby(workload_id_col, dropna=False):
         workload_key = str(workload_id)
@@ -143,27 +167,74 @@ def check_modified_zscore_outliers(
                 continue
 
             median = float(values.median())
+            if median == 0.0:
+                workloads_with_zero_median.append(f"{workload_key}:{metric}")
+                continue
+
             mad = float((values - median).abs().median())
             if mad == 0.0:
                 workloads_with_zero_mad.append(f"{workload_key}:{metric}")
                 continue
 
-            # Iglewicz-Hoaglin modified z-score; MAD==0 handled above.
+            # Iglewicz-Hoaglin modified z-score.
             modified_z = consistency_constant * (values - median) / mad
-            n_outliers = int((modified_z.abs() > threshold).sum())
-            if n_outliers > 0:
-                n_outliers_per_metric[metric] += n_outliers
+            z_mask = modified_z.abs() > modified_z_threshold
+
+            # Extreme tails by rank fraction within the workload/metric vector.
+            n = int(len(values))
+            if n == 1:
+                quantile_mask = pd.Series(False, index=values.index)
+            else:
+                rank_frac = (values.rank(method="first") - 1.0) / (n - 1.0)
+                quantile_mask = (rank_frac <= tail_quantile) | (rank_frac >= 1.0 - tail_quantile)
+
+            ratio = values / median
+            ratio_mask = (ratio < median_ratio_low) | (ratio > median_ratio_high)
+
+            combined_mask = z_mask & quantile_mask & ratio_mask
+
+            n_z = int(z_mask.sum())
+            n_q = int(quantile_mask.sum())
+            n_r = int(ratio_mask.sum())
+            n_combined = int(combined_mask.sum())
+
+            n_outliers_modified_z_score += n_z
+            n_outliers_pct_quantile += n_q
+            n_outliers_median_ratio += n_r
+            if n_combined > 0:
+                n_outliers_per_metric[metric] += n_combined
                 workloads_with_outliers.add(workload_key)
+                for idx in values.index[combined_mask.to_numpy()]:
+                    config_id = int(group.at[idx, config_id_col])
+                    outlier_pairs.add((workload_key, config_id, metric))
 
     workloads_with_zero_mad.sort()
+    workloads_with_zero_median.sort()
+
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        f"{workload_id}__{config_id}:{metric}"
+        for workload_id, config_id, metric in sorted(outlier_pairs)
+    ]
+    report_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
 
     return {
-        "rule": "modified_zscore_per_workload_metric",
-        "threshold": float(threshold),
-        "consistency_constant": float(consistency_constant),
+        "rule": "combined_outlier_per_workload_metric",
         "metric_columns_checked": list(metric_cols),
+        "config": {
+            "modified_z_threshold": float(modified_z_threshold),
+            "consistency_constant": float(consistency_constant),
+            "tail_quantile": float(tail_quantile),
+            "median_ratio_low": float(median_ratio_low),
+            "median_ratio_high": float(median_ratio_high),
+        },
         "n_outliers": int(sum(n_outliers_per_metric.values())),
+        "n_outliers_modified_z_score": int(n_outliers_modified_z_score),
+        "n_outliers_pct_quantile": int(n_outliers_pct_quantile),
+        "n_outliers_median_ratio": int(n_outliers_median_ratio),
         "n_outliers_per_metric": n_outliers_per_metric,
         "n_workloads_with_outliers": len(workloads_with_outliers),
         "workloads_with_zero_mad": workloads_with_zero_mad,
+        "workloads_with_zero_median": workloads_with_zero_median,
+        "outliers_report_path": str(report_path),
     }

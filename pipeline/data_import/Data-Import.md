@@ -69,12 +69,19 @@ laufen für PostgreSQL und XZ über `data_import/quality_checks.py`:
   in einer Sidecar-`.txt` (`<system>_invalid_metrics.txt`), deren Pfad in den
   Metadaten unter `violations_report_path` steht. Format pro Zeile:
   `<workload_id>__<config_id>:<metric_name>`.
-- **Modified-Z-Score-Ausreißer (nur PostgreSQL):** Auf dem finalen gefilterten
-  DataFrame wird pro `workload_id` und Metrik der Modified Z-Score
-  (Iglewicz–Hoaglin; Median + MAD) berechnet. Werte mit `|M_i| > 7` werden in
-  `quality_checks.modified_zscore_outliers` nur gezählt (keine Sidecar-Liste,
-  keine CSV-Änderung). Workloads mit `MAD = 0` stehen unter
-  `workloads_with_zero_mad` als `<workload_id>:<metric>`.
+- **Kombinierte Ausreißer (nur PostgreSQL):** Auf dem finalen gefilterten
+  DataFrame wird pro `workload_id` und Metrik gezählt (logging-only, keine
+  CSV-Änderung). Eine Messung zählt als `n_outliers` nur wenn **alle** drei
+  Kriterien greifen: Modified Z-Score `|M_i| > 7`, Rank in den äußersten 1 %
+  (unten/unten), und Median-Ratio `x/median < 0.1` oder `> 4`. Zusätzlich
+  werden die drei Kriterien einzeln gezählt
+  (`n_outliers_modified_z_score`, `n_outliers_pct_quantile`,
+  `n_outliers_median_ratio`). Schwellen stehen unter `config`. Betroffene
+  `(workload, config, metric)`-Paare stehen in `postgresql_outliers.txt`
+  (Pfad unter `outliers_report_path`); Format pro Zeile:
+  `<workload_id>__<config_id>:<metric>`. Paare mit `MAD = 0` / `median = 0`
+  werden übersprungen und unter `workloads_with_zero_mad` /
+  `workloads_with_zero_median` als `<workload_id>:<metric>` gelistet.
 
 Die Pipeline selbst soll danach **nicht mehr nachbereinigen**, sondern nur noch
 darauf vertrauen, dass die Importer diesen Vertrag eingehalten haben.
@@ -133,8 +140,8 @@ Memory-Angaben) und leitet `workload_ladder = <benchmark>_<ladder_id>` als
 Kontextspalte ab.
 
 Artefakte: `postgresql.csv`, `postgresql_metadata.json`,
-`postgresql_invalid_metrics.txt` (nur bei Verstößen gegen die Positiv-Regel;
-Datei wird immer geschrieben, ggf. leer)
+`postgresql_invalid_metrics.txt` (Positiv-Regel; immer geschrieben, ggf. leer),
+`postgresql_outliers.txt` (kombinierte Ausreißer; immer geschrieben, ggf. leer)
 
 ### `import_xz.py`
 
