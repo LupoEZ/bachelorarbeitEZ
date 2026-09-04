@@ -1,17 +1,22 @@
-"""Retry orchestrator for explicitly failed XZ benchmark runs.
+"""Retry orchestrator for explicitly failed or invalid XZ benchmark runs.
 
 This script is intended to run on the VM (where `sbatch` is available).
-It reads:
-- one aggregated measurement metadata JSON containing failed run IDs
-- the original XZ config CSV for the corresponding results root
+It reads exactly one retry source (mutually exclusive):
+- `--meta`: aggregated measurement metadata JSON with failed/skipped run IDs
+- `--retries-txt`: text list of invalid metric pairs
+  (`<workload_id>__<config_id>:<metric>`), converted to cluster run IDs
+
+Plus:
+- the XZ config CSV (may contain all configs; only referenced IDs are used)
 - the original `workloads/` directory
 
-From these inputs it reconstructs only the concrete failed runs, materializes
+From these inputs it reconstructs only the concrete retry runs, materializes
 their per-run artifacts under `<results-dirname>/<run_id>/util-generated/`,
 writes `run_ids.txt`, and can submit a single Slurm job array.
 
 Important:
-- Only the run IDs listed in the aggregation metadata are scheduled.
+- Exactly one of `--meta` / `--retries-txt` must be provided.
+- Only the listed run IDs are scheduled.
 - No config/workload cross-product is generated.
 
 Python compatibility: 3.10+
@@ -335,6 +340,74 @@ def _load_failed_run_ids_from_meta(meta_path: Path) -> List[str]:
     return combined
 
 
+def _parse_retries_txt_entry(entry: str) -> str:
+    """Convert `<workload_id>__<config_id>:<metric>` into a cluster run ID.
+
+    Pipeline invalid-metric reports use corpus_variant (no `.tar`) first, then
+    config_id. Cluster run IDs use the opposite order and include the `.tar`
+    workload file suffix.
+    """
+
+    pair_part, separator, _metric = entry.partition(":")
+    pair_part = pair_part.strip()
+    if not separator or not pair_part:
+        raise ValueError(
+            "Invalid retries-txt entry; expected '<workload_id>__<config_id>:<metric>', "
+            f"got: {entry!r}"
+        )
+
+    workload_id, sep, config_id = pair_part.rpartition("__")
+    workload_id = workload_id.strip()
+    config_id = config_id.strip()
+    if not sep or not workload_id or not config_id:
+        raise ValueError(
+            "Invalid retries-txt entry; expected '<workload_id>__<config_id>:<metric>', "
+            f"got: {entry!r}"
+        )
+
+    if not workload_id.endswith(".tar"):
+        workload_id = f"{workload_id}.tar"
+    return f"{config_id}__{workload_id}"
+
+
+def _load_failed_run_ids_from_retries_txt(retries_txt_path: Path) -> List[str]:
+    """Load unique cluster run IDs from an invalid-metrics style retries list."""
+
+    lines = retries_txt_path.read_text(encoding="utf-8").splitlines()
+    combined: List[str] = []
+    seen: Set[str] = set()
+
+    for line_no, raw_line in enumerate(lines, start=1):
+        entry = raw_line.strip()
+        if not entry or entry.startswith("#"):
+            continue
+        try:
+            run_id = _parse_retries_txt_entry(entry)
+        except ValueError as exc:
+            raise ValueError(f"Invalid retries-txt line {line_no}: {entry!r}") from exc
+        if run_id not in seen:
+            seen.add(run_id)
+            combined.append(run_id)
+
+    if not combined:
+        raise ValueError(f"No retry run IDs found in {retries_txt_path}")
+    return combined
+
+
+def _resolve_failed_run_ids(*, meta: Optional[Path], retries_txt: Optional[Path]) -> Tuple[List[str], str, Path]:
+    """Load failed run IDs from exactly one of the mutually exclusive sources."""
+
+    if meta is not None and retries_txt is not None:
+        raise ValueError("Provide exactly one of --meta or --retries-txt, not both")
+    if meta is None and retries_txt is None:
+        raise ValueError("Provide exactly one of --meta or --retries-txt")
+
+    if meta is not None:
+        return _load_failed_run_ids_from_meta(meta), "meta", meta
+    assert retries_txt is not None
+    return _load_failed_run_ids_from_retries_txt(retries_txt), "retries_txt", retries_txt
+
+
 def _split_run_id(run_id: str) -> Tuple[str, str]:
     if "__" not in run_id:
         raise ValueError(f"Invalid run ID without '__' separator: {run_id}")
@@ -614,7 +687,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     default_runner_script = Path(__file__).with_name("retry_runner_script.sh")
     default_configs_csv = Path(__file__).with_name("xz-configs.csv")
     default_workloads_dir = Path(__file__).with_name("workloads")
-    default_meta = Path(__file__).with_name("aggregated_measurements.meta.json")
 
     parser.add_argument(
         "--configs-csv",
@@ -631,8 +703,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--meta",
         type=Path,
-        default=default_meta,
-        help=f"Path to aggregated_measurements.meta.json with failed run IDs (default: {default_meta})",
+        default=None,
+        help=(
+            "Path to aggregated_measurements.meta.json with failed/skipped run IDs. "
+            "Mutually exclusive with --retries-txt."
+        ),
+    )
+    parser.add_argument(
+        "--retries-txt",
+        type=Path,
+        default=None,
+        help=(
+            "Path to a retries text file with lines '<workload_id>__<config_id>:<metric>' "
+            "(e.g. xz_invalid_metrics.txt). Mutually exclusive with --meta."
+        ),
     )
     parser.add_argument(
         "--root",
@@ -684,12 +768,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.concurrency <= 0:
         raise ValueError("--concurrency must be >= 1")
 
+    failed_run_ids, retry_source_kind, retry_source_path = _resolve_failed_run_ids(
+        meta=args.meta,
+        retries_txt=args.retries_txt,
+    )
+
     results_dirname = _validate_results_dirname(args.results_dirname)
     results_root = _campaign_results_root(args.root, results_dirname)
 
     xz_configs = _read_xz_configs(args.configs_csv)
     workload_specs = _discover_workload_specs(args.workloads_dir)
-    failed_run_ids = _load_failed_run_ids_from_meta(args.meta)
     xz_configs_by_id = _index_xz_configs_by_id(xz_configs)
     workloads_by_id = _index_workloads_by_id(workload_specs)
     run_specs = _build_retry_run_specs(
@@ -732,7 +820,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
 
     submit_meta["run_generation_mode"] = "explicit_retry_runs"
-    submit_meta["meta_path"] = str(args.meta)
+    submit_meta["retry_source_kind"] = retry_source_kind
+    submit_meta["retry_source_path"] = str(retry_source_path)
     submit_meta["n_failed_run_ids"] = len(failed_run_ids)
     submit_meta["n_xz_configs_available"] = len(xz_configs)
     submit_meta["n_workloads"] = len(workload_specs)
