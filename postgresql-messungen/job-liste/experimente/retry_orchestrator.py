@@ -1,18 +1,23 @@
-"""Retry orchestrator for explicitly failed PostgreSQL benchmark runs.
+"""Retry orchestrator for explicitly failed or outlier PostgreSQL benchmark runs.
 
 This script is intended to run on the VM (where `sbatch` is available).
-It reads:
-- one aggregated measurement metadata JSON containing failed run IDs
-- the original PostgreSQL config CSV for the corresponding results root
+It reads exactly one retry source (mutually exclusive):
+- `--meta`: aggregated measurement metadata JSON with failed run IDs
+- `--retries-txt`: text list of outlier/invalid pairs
+  (`<workload_id>__<config_id>:<metric>`), converted to cluster run IDs
+
+Plus:
+- the PostgreSQL config CSV (may contain all configs; only referenced IDs are used)
 - the original workload-configuration JSON
 
-From these inputs it reconstructs only the concrete failed runs, materializes
+From these inputs it reconstructs only the concrete retry runs, materializes
 their per-run `postgresql.conf` and `oltpbench.xml` files under
-`retry_results/<run_id>/util-generated/`, writes `run_ids.txt`, and can submit a
-single Slurm job array.
+`<results-dir-name>/<run_id>/util-generated/`, writes `run_ids.txt`, and can
+submit a single Slurm job array.
 
 Important:
-- Only the run IDs listed in the aggregation metadata are scheduled.
+- Exactly one of `--meta` / `--retries-txt` must be provided.
+- Only the listed run IDs are scheduled.
 - No PostgreSQL-config/workload cross-product is generated.
 
 Python compatibility: 3.10+
@@ -314,6 +319,72 @@ def _load_failed_run_ids_from_meta(meta_path: Path) -> List[str]:
     return combined
 
 
+def _parse_retries_txt_entry(entry: str) -> str:
+    """Convert `<workload_id>__<config_id>:<metric>` into a cluster run ID.
+
+    Pipeline outlier/invalid reports list workload first, then config_id.
+    Cluster run IDs use the opposite order and keep the logical workload_id
+    (no file suffix).
+    """
+
+    pair_part, separator, _metric = entry.partition(":")
+    pair_part = pair_part.strip()
+    if not separator or not pair_part:
+        raise ValueError(
+            "Invalid retries-txt entry; expected '<workload_id>__<config_id>:<metric>', "
+            f"got: {entry!r}"
+        )
+
+    workload_id, sep, config_id = pair_part.rpartition("__")
+    workload_id = workload_id.strip()
+    config_id = config_id.strip()
+    if not sep or not workload_id or not config_id:
+        raise ValueError(
+            "Invalid retries-txt entry; expected '<workload_id>__<config_id>:<metric>', "
+            f"got: {entry!r}"
+        )
+
+    return f"{config_id}__{workload_id}"
+
+
+def _load_failed_run_ids_from_retries_txt(retries_txt_path: Path) -> List[str]:
+    """Load unique cluster run IDs from an outliers/invalid-metrics style retries list."""
+
+    lines = retries_txt_path.read_text(encoding="utf-8").splitlines()
+    combined: List[str] = []
+    seen: Set[str] = set()
+
+    for line_no, raw_line in enumerate(lines, start=1):
+        entry = raw_line.strip()
+        if not entry or entry.startswith("#"):
+            continue
+        try:
+            run_id = _parse_retries_txt_entry(entry)
+        except ValueError as exc:
+            raise ValueError(f"Invalid retries-txt line {line_no}: {entry!r}") from exc
+        if run_id not in seen:
+            seen.add(run_id)
+            combined.append(run_id)
+
+    if not combined:
+        raise ValueError(f"No retry run IDs found in {retries_txt_path}")
+    return combined
+
+
+def _resolve_failed_run_ids(*, meta: Optional[Path], retries_txt: Optional[Path]) -> Tuple[List[str], str, Path]:
+    """Load failed run IDs from exactly one of the mutually exclusive sources."""
+
+    if meta is not None and retries_txt is not None:
+        raise ValueError("Provide exactly one of --meta or --retries-txt, not both")
+    if meta is None and retries_txt is None:
+        raise ValueError("Provide exactly one of --meta or --retries-txt")
+
+    if meta is not None:
+        return _load_failed_run_ids_from_meta(meta), "meta", meta
+    assert retries_txt is not None
+    return _load_failed_run_ids_from_retries_txt(retries_txt), "retries_txt", retries_txt
+
+
 def _index_pg_configs_by_id(pg_configs: Sequence[PgConfigSpec]) -> Dict[str, PgConfigSpec]:
     return {cfg.config_id: cfg for cfg in pg_configs}
 
@@ -583,7 +654,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     default_configs_csv = Path(__file__).with_name("postgresql-configs.csv")
     default_workload_config = Path(__file__).with_name("workload-configuration.json")
     default_template_dir = Path(__file__).with_name("workload-xml-templates")
-    default_meta = Path(__file__).with_name("aggregated_measurements.meta.json")
 
     parser.add_argument(
         "--configs-csv",
@@ -600,8 +670,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--meta",
         type=Path,
-        default=default_meta,
-        help=f"Path to aggregated_measurements.meta.json with failed run IDs (default: {default_meta})",
+        default=None,
+        help=(
+            "Path to aggregated_measurements.meta.json with failed run IDs. "
+            "Mutually exclusive with --retries-txt."
+        ),
+    )
+    parser.add_argument(
+        "--retries-txt",
+        type=Path,
+        default=None,
+        help=(
+            "Path to a retries text file with lines '<workload_id>__<config_id>:<metric>' "
+            "(e.g. postgresql_outliers.txt). Mutually exclusive with --meta."
+        ),
     )
     parser.add_argument(
         "--template-dir",
@@ -655,10 +737,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.concurrency <= 0:
         raise ValueError("--concurrency must be >= 1")
 
+    failed_run_ids, retry_source_kind, retry_source_path = _resolve_failed_run_ids(
+        meta=args.meta,
+        retries_txt=args.retries_txt,
+    )
+
     pg_configs = _read_pg_configs(args.configs_csv)
     workload_config = _load_workload_config(args.workload_config)
     workload_specs = _expand_workload_specs(workload_config)
-    failed_run_ids = _load_failed_run_ids_from_meta(args.meta)
     pg_configs_by_id = _index_pg_configs_by_id(pg_configs)
     workloads_by_id = _index_workloads_by_id(workload_specs)
     run_specs = _build_retry_run_specs(
@@ -700,7 +786,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
 
     submit_meta["run_generation_mode"] = "explicit_retry_runs"
-    submit_meta["meta_path"] = str(args.meta)
+    submit_meta["retry_source_kind"] = retry_source_kind
+    submit_meta["retry_source_path"] = str(retry_source_path)
     submit_meta["n_failed_run_ids"] = len(failed_run_ids)
     submit_meta["results_dir_name"] = args.results_dir_name
     submit_meta["n_pg_configs_available"] = len(pg_configs)
