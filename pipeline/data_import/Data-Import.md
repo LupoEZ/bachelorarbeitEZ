@@ -69,6 +69,12 @@ laufen für PostgreSQL und XZ über `data_import/quality_checks.py`:
   in einer Sidecar-`.txt` (`<system>_invalid_metrics.txt`), deren Pfad in den
   Metadaten unter `violations_report_path` steht. Format pro Zeile:
   `<workload_id>__<config_id>:<metric_name>`.
+- **Modified-Z-Score-Ausreißer (nur PostgreSQL):** Auf dem finalen gefilterten
+  DataFrame wird pro `workload_id` und Metrik der Modified Z-Score
+  (Iglewicz–Hoaglin; Median + MAD) berechnet. Werte mit `|M_i| > 7` werden in
+  `quality_checks.modified_zscore_outliers` nur gezählt (keine Sidecar-Liste,
+  keine CSV-Änderung). Workloads mit `MAD = 0` stehen unter
+  `workloads_with_zero_mad` als `<workload_id>:<metric>`.
 
 Die Pipeline selbst soll danach **nicht mehr nachbereinigen**, sondern nur noch
 darauf vertrauen, dass die Importer diesen Vertrag eingehalten haben.

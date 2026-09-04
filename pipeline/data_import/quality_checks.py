@@ -102,3 +102,68 @@ def check_positive_metrics(
         "violations_per_metric": violations_per_metric,
         "violations_report_path": str(report_path),
     }
+
+
+def check_modified_zscore_outliers(
+    *,
+    df: pd.DataFrame,
+    metric_cols: list[str],
+    threshold: float = 7.0,
+    consistency_constant: float = 0.6745,
+    workload_id_col: str = COL_WORKLOAD_ID,
+) -> dict[str, Any]:
+    """Count strong modified-z-score outliers per workload and metric.
+
+    For each workload_id and metric column, compute Iglewicz-Hoaglin modified
+    z-scores from the median and MAD. Values with ``|M_i| > threshold`` are
+    counted as outliers. When MAD is zero, no scores are computed for that
+    workload/metric pair and the pair is recorded under ``workloads_with_zero_mad``.
+
+    This check is logging-only: it does not drop or rewrite rows.
+    """
+
+    missing_columns = [col for col in [workload_id_col, *metric_cols] if col not in df.columns]
+    if missing_columns:
+        raise ValueError(
+            "Modified-z-score outlier check requires workload/metric columns. "
+            f"Missing: {missing_columns}"
+        )
+    if threshold <= 0.0:
+        raise ValueError(f"Modified-z-score threshold must be > 0, got {threshold}")
+
+    n_outliers_per_metric: dict[str, int] = {metric: 0 for metric in metric_cols}
+    workloads_with_outliers: set[str] = set()
+    workloads_with_zero_mad: list[str] = []
+
+    for workload_id, group in df.groupby(workload_id_col, dropna=False):
+        workload_key = str(workload_id)
+        for metric in metric_cols:
+            values = pd.to_numeric(group[metric], errors="coerce").dropna()
+            if values.empty:
+                continue
+
+            median = float(values.median())
+            mad = float((values - median).abs().median())
+            if mad == 0.0:
+                workloads_with_zero_mad.append(f"{workload_key}:{metric}")
+                continue
+
+            # Iglewicz-Hoaglin modified z-score; MAD==0 handled above.
+            modified_z = consistency_constant * (values - median) / mad
+            n_outliers = int((modified_z.abs() > threshold).sum())
+            if n_outliers > 0:
+                n_outliers_per_metric[metric] += n_outliers
+                workloads_with_outliers.add(workload_key)
+
+    workloads_with_zero_mad.sort()
+
+    return {
+        "rule": "modified_zscore_per_workload_metric",
+        "threshold": float(threshold),
+        "consistency_constant": float(consistency_constant),
+        "metric_columns_checked": list(metric_cols),
+        "n_outliers": int(sum(n_outliers_per_metric.values())),
+        "n_outliers_per_metric": n_outliers_per_metric,
+        "n_workloads_with_outliers": len(workloads_with_outliers),
+        "workloads_with_zero_mad": workloads_with_zero_mad,
+    }
