@@ -37,10 +37,19 @@ DEFAULT_C_MIN = 0.5
 HIGHER_IS_BETTER_TARGETS = frozenset({"throughput"})
 
 # Lesoil-style fixed cluster counts used when describing plotted groups.
-FIXED_K_BY_SYSTEM: dict[str, int] = {
-    "jump3r": 2,
-    "xz": 4,
-    "postgresql": 6,
+FIXED_K_CONFIG: dict[str, dict[str, int]] = {
+    "jump3r": {
+        "all_workloads": 2,
+        "ladder": 2,
+    },
+    "xz": {
+        "all_workloads": 4,
+        "ladder": 2,
+    },
+    "postgresql": {
+        "all_workloads": 6,
+        "ladder": 3,
+    },
 }
 
 
@@ -56,6 +65,23 @@ def target_higher_is_better(target_col: str) -> bool:
     """Return whether larger ``y_true`` values are better for this target."""
 
     return str(target_col) in HIGHER_IS_BETTER_TARGETS
+
+
+def get_fixed_k_for_scope(system: str, scope_key: str) -> int:
+    """Return the configured fixed ``k`` for one system/scope combination."""
+
+    if system not in FIXED_K_CONFIG:
+        raise KeyError(
+            f"Unknown system={system!r}. Known systems: {sorted(FIXED_K_CONFIG)}"
+        )
+
+    scope_kind = "ladder" if str(scope_key).startswith("ladder::") else "all_workloads"
+    system_config = FIXED_K_CONFIG[system]
+    if scope_kind not in system_config:
+        raise KeyError(
+            f"Missing fixed-k config for system={system!r}, scope_kind={scope_kind!r}."
+        )
+    return int(system_config[scope_kind])
 
 
 def build_ward_linkage(corr_matrix_df: pd.DataFrame):
@@ -87,21 +113,23 @@ def cut_groups_from_links(
     return group_to_members
 
 
-def load_performance_profile_matrix(
+def load_metric_profile_matrix(
     sample_df: pd.DataFrame,
     *,
     system: str,
     scope_key: str,
     workloads: list[str],
+    metric_col: str = "y_true",
     run_key: str = "",
 ) -> pd.DataFrame:
-    """Build workload x config matrix of measured ``y_true`` values.
+    """Build workload x config matrix for one metric column (e.g. ``y_true``, ``Inter``).
 
     Args:
         sample_df: ``metrics_per_sample`` rows for one run.
         system: System name (controls xz duplicate handling).
         scope_key: ``all_workloads`` or ``ladder::<name>``.
         workloads: Workload ids in the desired row order.
+        metric_col: Column to pivot into the profile matrix.
         run_key: Optional label used only in error messages.
 
     Returns:
@@ -109,7 +137,7 @@ def load_performance_profile_matrix(
     """
 
     label = run_key or f"{system} | {scope_key}"
-    required_cols = {"workload_id", "config_id", "y_true"}
+    required_cols = {"workload_id", "config_id", metric_col}
     missing_cols = sorted(required_cols.difference(sample_df.columns))
     if missing_cols:
         raise ValueError(f"{label}: missing columns in sample_df: {missing_cols}")
@@ -143,14 +171,36 @@ def load_performance_profile_matrix(
             )
 
     profile_df = (
-        working.dropna(subset=["workload_id", "config_id", "y_true"])
-        .pivot(index="workload_id", columns="config_id", values="y_true")
+        working.dropna(subset=["workload_id", "config_id", metric_col])
+        .pivot(index="workload_id", columns="config_id", values=metric_col)
         .reindex(workloads)
     )
     if profile_df.isna().any().any():
         missing = int(profile_df.isna().sum().sum())
-        raise ValueError(f"{label}: performance profile matrix contains {missing} NaNs.")
+        raise ValueError(
+            f"{label}: profile matrix for metric_col={metric_col!r} contains {missing} NaNs."
+        )
     return profile_df
+
+
+def load_performance_profile_matrix(
+    sample_df: pd.DataFrame,
+    *,
+    system: str,
+    scope_key: str,
+    workloads: list[str],
+    run_key: str = "",
+) -> pd.DataFrame:
+    """Build workload x config matrix of measured ``y_true`` values."""
+
+    return load_metric_profile_matrix(
+        sample_df,
+        system=system,
+        scope_key=scope_key,
+        workloads=workloads,
+        metric_col="y_true",
+        run_key=run_key,
+    )
 
 
 def mean_intra_correlation(corr_matrix_df: pd.DataFrame, members: list[str]) -> float:
@@ -319,6 +369,104 @@ def build_fixed_k_group_table(
             }
         )
     return pd.DataFrame(rows)
+
+
+def build_fixed_k_uncertainty_group_table(
+    *,
+    filtered_corr_matrix_df: pd.DataFrame,
+    profile_df: pd.DataFrame,
+    n_clusters: int,
+    excluded_workloads: list[str] | None = None,
+    higher_is_better: bool = False,
+    links=None,
+    seed: int = DEFAULT_SEED,
+    n_draws: int = DEFAULT_RATIO_DRAWS,
+    ratio_max: float = DEFAULT_RATIO_MAX,
+) -> pd.DataFrame:
+    """Fixed-``k`` uncertainty groups with an optional shared NaN-exclusion group.
+
+    Plot workloads (``filtered_corr_matrix_df``) are cut with Ward into
+    ``n_clusters`` groups when nothing was excluded, else into ``n_clusters - 1``
+    groups. All excluded workloads form one additional common group with
+    ``C_G = NaN`` (correlation undefined / unreliable) while ``L_G`` / ``R_G``
+    are still computed from the ``Inter`` profile.
+    """
+
+    excluded = [str(w) for w in (excluded_workloads or [])]
+    kept_workloads = [str(w) for w in filtered_corr_matrix_df.index.tolist()]
+    if not kept_workloads:
+        raise ValueError("filtered_corr_matrix_df has no workloads left for grouping.")
+
+    ward_k = int(n_clusters) - (1 if excluded else 0)
+    if ward_k < 1:
+        raise ValueError(
+            f"Invalid ward_k={ward_k} for n_clusters={n_clusters} with "
+            f"{len(excluded)} excluded workload(s)."
+        )
+    if ward_k > len(kept_workloads):
+        raise ValueError(
+            f"ward_k={ward_k} exceeds kept workloads ({len(kept_workloads)})."
+        )
+
+    if links is None:
+        links = build_ward_linkage(filtered_corr_matrix_df)
+
+    group_to_members = cut_groups_from_links(
+        links, workloads=kept_workloads, n_clusters=ward_k
+    )
+
+    rng = np.random.default_rng(seed)
+    metrics_df = compute_group_character_metrics(
+        corr_matrix_df=filtered_corr_matrix_df,
+        profile_df=profile_df,
+        group_to_members=group_to_members,
+        higher_is_better=higher_is_better,
+        rng=rng,
+        n_draws=n_draws,
+        ratio_max=ratio_max,
+    )
+
+    rows: list[dict[str, Any]] = []
+    for _, row in metrics_df.iterrows():
+        group_id = int(row["group_id"])
+        members = group_to_members[group_id]
+        rows.append(
+            {
+                "group_id": group_id,
+                "n_workloads": int(row["n_workloads"]),
+                "workloads": ", ".join(members),
+                "C_G": float(row["C_G"]),
+                "L_G": float(row["L_G"]),
+                "R_G": float(row["R_G"]),
+                "is_excluded_group": False,
+            }
+        )
+
+    if excluded:
+        exclusion_group_id = max(group_to_members.keys(), default=-1) + 1
+        c_g = float("nan")
+        l_g = mean_performance_level(profile_df, excluded)
+        r_g = mean_performance_ratio(
+            profile_df,
+            excluded,
+            higher_is_better=higher_is_better,
+            n_draws=n_draws,
+            ratio_max=ratio_max,
+            rng=rng,
+        )
+        rows.append(
+            {
+                "group_id": int(exclusion_group_id),
+                "n_workloads": len(excluded),
+                "workloads": ", ".join(excluded),
+                "C_G": c_g,
+                "L_G": l_g,
+                "R_G": r_g,
+                "is_excluded_group": True,
+            }
+        )
+
+    return pd.DataFrame(rows).sort_values("group_id").reset_index(drop=True)
 
 
 def compare_group_pair(
