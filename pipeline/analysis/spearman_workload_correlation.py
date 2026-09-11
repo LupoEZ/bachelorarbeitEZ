@@ -1,0 +1,303 @@
+"""Pairwise Spearman correlation between workloads over shared configurations.
+
+Reusable helpers for RQ notebooks under ``analysis_notebooks/``:
+
+- Prepare one metric value per ``(workload_id, config_id)``
+- Compute pairwise Spearman correlations (and p-values)
+- Rebuild symmetric workload x workload matrices
+- Optionally persist pairwise tables, matrices, and run metadata
+
+Inputs are in-memory DataFrames from the shared notebook ``runs`` object
+(``metrics_per_sample_df``). Callers choose scopes (all workloads, ladders,
+or arbitrary workload-id lists) and output directories per notebook.
+
+xz base corpora ``can``/``sil`` may be deduplicated in a local copy before
+correlation (same policy as RQ1.1 / RQ1.3 notebooks).
+"""
+
+from __future__ import annotations
+
+import json
+import platform
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+from scipy.stats import spearmanr
+
+# Default metric kinds used by RQ1.3 (and reusable elsewhere).
+DEFAULT_METRIC_COLUMNS: dict[str, str] = {
+    "performance": "y_true",
+    "uncertainty": "Inter",
+}
+
+_XZ_BASE_CORPORA = frozenset({"can", "sil"})
+_XZ_BASE_LADDERS = frozenset({"can_base", "sil_base"})
+
+
+def slugify_path_part(value: str) -> str:
+    """Make a short filesystem-safe path fragment."""
+
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", str(value).strip())
+    slug = re.sub(r"_+", "_", slug).strip("._-")
+    return slug or "unnamed"
+
+
+def prepare_scope_metric_df(
+    scope_df: pd.DataFrame,
+    *,
+    system: str,
+    metric_kind: str,
+    metric_col: str,
+    run_key: str,
+    scope_key: str,
+) -> pd.DataFrame:
+    """Prepare one metric table with one value per workload/config pair.
+
+    For xz, known base-corpus duplicates (can/sil appearing twice via different
+    analysis_workload assignments) are removed from a local copy, analogous to RQ1.1.
+    """
+
+    required_cols = {"workload_id", "config_id", metric_col}
+    missing_cols = sorted(required_cols.difference(scope_df.columns))
+    if missing_cols:
+        raise ValueError(
+            f"{run_key} | {scope_key}: In metrics_per_sample_df fehlen Spalten: {missing_cols}."
+        )
+
+    optional_cols = [
+        col
+        for col in ("system", "workload_ladder", "analysis_workload_ladder")
+        if col in scope_df.columns
+    ]
+    metric_df = scope_df[list(required_cols) + optional_cols].copy()
+    metric_df = metric_df.rename(columns={metric_col: "metric_value"})
+    metric_df = metric_df.dropna(subset=["workload_id", "config_id", "metric_value"])
+
+    duplicate_mask = metric_df.duplicated(["workload_id", "config_id"], keep=False)
+    if duplicate_mask.any():
+        dup_df = metric_df.loc[duplicate_mask].copy()
+
+        if system == "xz":
+            duplicate_workloads = set(dup_df["workload_id"].dropna().astype(str).unique())
+            unexpected_workloads = sorted(duplicate_workloads.difference(_XZ_BASE_CORPORA))
+            if unexpected_workloads:
+                raise ValueError(
+                    f"{run_key} | {scope_key} | {metric_kind}: "
+                    "Unerwartete xz-Duplikate ausserhalb der Basis-Corpora: "
+                    f"{unexpected_workloads}"
+                )
+
+            if "workload_ladder" not in dup_df.columns:
+                raise ValueError(
+                    f"{run_key} | {scope_key} | {metric_kind}: "
+                    "xz-Duplikate gefunden, aber 'workload_ladder' fehlt fuer die Validierung."
+                )
+
+            duplicate_ladders = set(dup_df["workload_ladder"].dropna().astype(str).unique())
+            unexpected_ladders = sorted(duplicate_ladders.difference(_XZ_BASE_LADDERS))
+            if unexpected_ladders:
+                raise ValueError(
+                    f"{run_key} | {scope_key} | {metric_kind}: "
+                    "Unerwartete xz-Duplikate ausserhalb der Basis-Ladders: "
+                    f"{unexpected_ladders}"
+                )
+
+            n_before = int(len(metric_df))
+            metric_df = metric_df.drop_duplicates(["workload_id", "config_id"], keep="first")
+            n_removed = n_before - int(len(metric_df))
+            print(
+                f"Hinweis {run_key} | {scope_key} | {metric_kind}: "
+                f"{n_removed} xz-Basis-Corpus-Duplikate (can/sil) aus der Kopie entfernt."
+            )
+        else:
+            dup_preview = (
+                metric_df.loc[duplicate_mask, ["workload_id", "config_id"]]
+                .drop_duplicates()
+                .to_dict(orient="records")
+            )
+            raise ValueError(
+                f"{run_key} | {scope_key} | {metric_kind}: "
+                "Erwartet genau eine Zeile pro workload_id x config_id, "
+                f"aber Duplikate gefunden wurden: {dup_preview}"
+            )
+
+    return (
+        metric_df[["workload_id", "config_id", "metric_value"]]
+        .sort_values(["workload_id", "config_id"])
+        .reset_index(drop=True)
+    )
+
+
+def compute_pairwise_spearman(
+    metric_df: pd.DataFrame,
+    *,
+    run_info: dict[str, Any],
+    run_key: str,
+    scope_key: str,
+    analysis_scope: str,
+    analysis_scope_value: str,
+    metric_kind: str,
+    metric_col: str,
+) -> pd.DataFrame:
+    """Compute pairwise Spearman correlations between workloads in one scope."""
+
+    workloads = sorted(metric_df["workload_id"].astype(str).unique().tolist())
+    rows: list[dict[str, Any]] = []
+
+    for workload_a in workloads:
+        workload_a_df = (
+            metric_df.loc[
+                metric_df["workload_id"].astype(str) == workload_a,
+                ["config_id", "metric_value"],
+            ]
+            .rename(columns={"metric_value": "metric_value_a"})
+            .sort_values("config_id")
+        )
+
+        for workload_b in workloads:
+            workload_b_df = (
+                metric_df.loc[
+                    metric_df["workload_id"].astype(str) == workload_b,
+                    ["config_id", "metric_value"],
+                ]
+                .rename(columns={"metric_value": "metric_value_b"})
+                .sort_values("config_id")
+            )
+
+            # Align on shared configurations only; need >= 2 points for Spearman.
+            merged_df = workload_a_df.merge(workload_b_df, on="config_id", how="inner")
+            n_common_configs = int(len(merged_df))
+
+            if n_common_configs < 2:
+                spearman_corr = float("nan")
+                spearman_p = float("nan")
+            else:
+                spearman_corr, spearman_p = spearmanr(
+                    merged_df["metric_value_a"],
+                    merged_df["metric_value_b"],
+                )
+
+            rows.append(
+                {
+                    "run_key": run_key,
+                    "system": run_info["meta"]["system"],
+                    "target_col": run_info["meta"]["target_col"],
+                    "model": run_info["meta"]["model"],
+                    "cp_method": run_info["meta"]["cp_method"],
+                    "scope_key": scope_key,
+                    "analysis_scope": analysis_scope,
+                    "analysis_scope_value": analysis_scope_value,
+                    "metric_kind": metric_kind,
+                    "metric_col": metric_col,
+                    "workload_a": workload_a,
+                    "workload_b": workload_b,
+                    "n_common_configs": n_common_configs,
+                    "spearman_corr": (
+                        float(spearman_corr) if pd.notna(spearman_corr) else float("nan")
+                    ),
+                    "spearman_p": (
+                        float(spearman_p) if pd.notna(spearman_p) else float("nan")
+                    ),
+                }
+            )
+
+    return pd.DataFrame(rows)
+
+
+def build_pairwise_matrix(pairwise_df: pd.DataFrame, value_col: str) -> pd.DataFrame:
+    """Rebuild a symmetric workload x workload matrix from pairwise results."""
+
+    if pairwise_df.empty:
+        return pd.DataFrame()
+
+    matrix_df = pairwise_df.pivot(
+        index="workload_a",
+        columns="workload_b",
+        values=value_col,
+    )
+    matrix_df = matrix_df.sort_index(axis=0).sort_index(axis=1)
+    return matrix_df
+
+
+def persist_spearman_artifacts(
+    *,
+    pairwise_df: pd.DataFrame,
+    scope_summary_df: pd.DataFrame,
+    results: dict[str, dict[str, dict[str, Any]]],
+    output_dir: Path,
+    matrices_dir: Path,
+    metric_columns: dict[str, str],
+    input_run_manifest_csv: Path | str | None = None,
+) -> dict[str, Any]:
+    """Persist Spearman results for later plotting without recomputation.
+
+    ``output_dir`` / ``matrices_dir`` are notebook-specific (e.g. RQ1.3 uses
+    ``results_root / "rq1_3_spearman"``).
+    """
+
+    output_dir = Path(output_dir)
+    matrices_dir = Path(matrices_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    matrices_dir.mkdir(parents=True, exist_ok=True)
+
+    pairwise_csv = output_dir / "pairwise_spearman.csv"
+    scope_summary_csv = output_dir / "scope_summary.csv"
+    metadata_json = output_dir / "run_metadata.json"
+
+    pairwise_df.to_csv(pairwise_csv, index=False)
+    scope_summary_df.to_csv(scope_summary_csv, index=False)
+
+    written_matrix_files: list[str] = []
+    for run_key, scope_results in results.items():
+        run_slug = slugify_path_part(run_key)
+        for scope_key, scope_result in scope_results.items():
+            scope_slug = slugify_path_part(scope_key)
+            scope_dir = matrices_dir / run_slug / scope_slug
+            scope_dir.mkdir(parents=True, exist_ok=True)
+
+            for metric_kind in metric_columns:
+                metric_payload = scope_result[metric_kind]
+                for matrix_name in (
+                    "corr_matrix_df",
+                    "pvalue_matrix_df",
+                    "n_common_matrix_df",
+                ):
+                    matrix_df = metric_payload[matrix_name]
+                    matrix_path = (
+                        scope_dir / f"{metric_kind}_{matrix_name.replace('_df', '')}.csv"
+                    )
+                    matrix_df.to_csv(matrix_path)
+                    written_matrix_files.append(str(matrix_path.relative_to(output_dir)))
+
+    package_versions: dict[str, str] = {}
+    for package_name in ("numpy", "pandas", "scipy", "seaborn", "matplotlib"):
+        module = __import__(package_name)
+        package_versions[package_name] = getattr(module, "__version__", "unknown")
+
+    metadata: dict[str, Any] = {
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "python_version": platform.python_version(),
+        "platform": platform.platform(),
+        "package_versions": package_versions,
+        "metric_columns": metric_columns,
+        "n_runs": len(results),
+        "n_pairwise_rows": int(len(pairwise_df)),
+        "n_scope_metric_rows": int(len(scope_summary_df)),
+        "input_run_manifest_csv": (
+            str(input_run_manifest_csv) if input_run_manifest_csv is not None else None
+        ),
+        "output_dir": str(output_dir),
+        "pairwise_csv": str(pairwise_csv),
+        "scope_summary_csv": str(scope_summary_csv),
+        "n_matrix_files": len(written_matrix_files),
+        "deterministic": True,
+        "notes": (
+            "Spearman correlations are deterministic given fixed input CSVs. "
+            "xz base corpora can/sil may be deduplicated in local copies before correlation."
+        ),
+    }
+    metadata_json.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    return metadata
