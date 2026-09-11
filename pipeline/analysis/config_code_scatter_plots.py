@@ -236,6 +236,83 @@ def _lookup_for_system(
     return config_code_lookup_by_system[system_name]
 
 
+def plot_encoded_ladder_aggregate_for_sample(
+    sample_df: pd.DataFrame,
+    *,
+    lookup_df: pd.DataFrame,
+    system_name: str,
+    target_col: str,
+    model: str,
+    cp_method: str,
+    smooth_window: int,
+    run_key: str = "",
+) -> bool:
+    """Plot one ladder-aggregate encoded scatter for a single run sample frame.
+
+    Returns:
+        ``True`` if a figure was shown, ``False`` if the run was skipped as empty.
+    """
+
+    labeled = attach_config_code(sample_df, lookup_df, system_name=system_name)
+    required_cols = {
+        "config_id",
+        "config_code",
+        "analysis_workload_ladder",
+        "y_true",
+        "Inter",
+    }
+    missing_cols = sorted(required_cols.difference(labeled.columns))
+    if missing_cols:
+        label = run_key or system_name
+        raise ValueError(f"{label}: missing columns: {missing_cols}")
+
+    performance_df = (
+        labeled.groupby(["analysis_workload_ladder", "config_id"], dropna=False)
+        .agg(y_value=("y_true", "mean"), config_code=("config_code", "first"))
+        .reset_index()
+        .dropna(subset=["analysis_workload_ladder", "y_value", "config_code"])
+    )
+    inter_df = (
+        labeled.groupby(["analysis_workload_ladder", "config_id"], dropna=False)
+        .agg(inter_value=("Inter", "mean"), config_code=("config_code", "first"))
+        .reset_index()
+        .dropna(subset=["analysis_workload_ladder", "inter_value", "config_code"])
+    )
+    if performance_df.empty or inter_df.empty:
+        if run_key:
+            print(f"Skipping empty run: {run_key}")
+        return False
+
+    hue_order = sorted(
+        performance_df["analysis_workload_ladder"].dropna().unique().tolist()
+    )
+    print()
+    print(
+        f"Encoded Scatter (Ladder-Agg): {system_name} | {target_col} | "
+        f"{cp_method} | {model}"
+    )
+    print(f"Anzahl Workload-Ladders: {len(hue_order)}")
+
+    plot_scatter_performance_inter(
+        performance_df=performance_df,
+        inter_df=inter_df,
+        hue_col="analysis_workload_ladder",
+        hue_order=hue_order,
+        system_name=system_name,
+        performance_label=f"Mean {target_col}",
+        inter_label="Mean Inter",
+        legend_title="Workload-Ladder",
+        title=(
+            f"Mittlerer {target_col}-Wert und Inter | Mixed-Radix | "
+            f"{system_name} | {target_col} | {cp_method} | {model}\n"
+            "x = config_code | Aggregation: analysis_workload_ladder × config_id | "
+            f"Rolling Mean (Fenster={smooth_window})"
+        ),
+        smooth_window=smooth_window,
+    )
+    return True
+
+
 def run_encoded_ladder_aggregate_graphs(
     system_name: str,
     *,
@@ -260,65 +337,15 @@ def run_encoded_ladder_aggregate_graphs(
     display(combinations_df[_PLOT_COMBINATION_COLS])
 
     for combination in combinations_df.itertuples(index=False):
-        sample_df = attach_config_code(
+        plot_encoded_ladder_aggregate_for_sample(
             runs[combination.run_key]["data"]["metrics_per_sample_df"],
-            lookup_df,
+            lookup_df=lookup_df,
             system_name=system_name,
-        )
-        required_cols = {
-            "config_id",
-            "config_code",
-            "analysis_workload_ladder",
-            "y_true",
-            "Inter",
-        }
-        missing_cols = sorted(required_cols.difference(sample_df.columns))
-        if missing_cols:
-            raise ValueError(f"{combination.run_key}: missing columns: {missing_cols}")
-
-        performance_df = (
-            sample_df.groupby(["analysis_workload_ladder", "config_id"], dropna=False)
-            .agg(y_value=("y_true", "mean"), config_code=("config_code", "first"))
-            .reset_index()
-            .dropna(subset=["analysis_workload_ladder", "y_value", "config_code"])
-        )
-        inter_df = (
-            sample_df.groupby(["analysis_workload_ladder", "config_id"], dropna=False)
-            .agg(inter_value=("Inter", "mean"), config_code=("config_code", "first"))
-            .reset_index()
-            .dropna(subset=["analysis_workload_ladder", "inter_value", "config_code"])
-        )
-        if performance_df.empty or inter_df.empty:
-            print(f"Skipping empty run: {combination.run_key}")
-            continue
-
-        hue_order = sorted(
-            performance_df["analysis_workload_ladder"].dropna().unique().tolist()
-        )
-        print()
-        print(
-            f"Kombination: {combination.system} | {combination.target_col} | "
-            f"{combination.cp_method} | {combination.model}"
-        )
-        print(f"Anzahl Workload-Ladders: {len(hue_order)}")
-
-        plot_scatter_performance_inter(
-            performance_df=performance_df,
-            inter_df=inter_df,
-            hue_col="analysis_workload_ladder",
-            hue_order=hue_order,
-            system_name=system_name,
-            performance_label=f"Mean {combination.target_col}",
-            inter_label="Mean Inter",
-            legend_title="Workload-Ladder",
-            title=(
-                f"Mittlerer {combination.target_col}-Wert und Inter | Mixed-Radix | "
-                f"{combination.system} | {combination.target_col} | "
-                f"{combination.cp_method} | {combination.model}\n"
-                "x = config_code | Aggregation: analysis_workload_ladder × config_id | "
-                f"Rolling Mean (Fenster={smooth_window})"
-            ),
+            target_col=combination.target_col,
+            model=combination.model,
+            cp_method=combination.cp_method,
             smooth_window=smooth_window,
+            run_key=combination.run_key,
         )
 
 
@@ -457,6 +484,92 @@ def run_encoded_per_ladder_graphs(
         )
 
 
+def plot_encoded_selected_workloads_for_sample(
+    sample_df: pd.DataFrame,
+    *,
+    lookup_df: pd.DataFrame,
+    system_name: str,
+    target_col: str,
+    model: str,
+    cp_method: str,
+    selected_workloads: Sequence[str],
+    smooth_window: int,
+    run_key: str = "",
+) -> bool:
+    """Plot one selected-workload encoded scatter for a single run sample frame.
+
+    Returns:
+        ``True`` if a figure was shown, ``False`` if the run was skipped.
+    """
+
+    workloads = list(selected_workloads)
+    if not workloads:
+        raise ValueError(f"selected_workloads for system={system_name} is empty.")
+
+    labeled = attach_config_code(sample_df, lookup_df, system_name=system_name)
+    required_cols = {"config_id", "config_code", "workload_id", "y_true", "Inter"}
+    missing_cols = sorted(required_cols.difference(labeled.columns))
+    if missing_cols:
+        label = run_key or system_name
+        raise ValueError(f"{label}: missing columns: {missing_cols}")
+
+    filtered_df = labeled[labeled["workload_id"].isin(workloads)].copy()
+    if filtered_df.empty:
+        if run_key:
+            print(f"Skipping run without selected workloads: {run_key}")
+        return False
+
+    found_workloads = sorted(filtered_df["workload_id"].dropna().unique().tolist())
+    missing_workloads = sorted(set(workloads).difference(found_workloads))
+    if missing_workloads:
+        label = run_key or system_name
+        print(
+            f"Warning {label}: missing workloads "
+            f"({len(missing_workloads)}): {missing_workloads}"
+        )
+
+    performance_df = (
+        filtered_df[["workload_id", "config_id", "config_code", "y_true"]]
+        .rename(columns={"y_true": "y_value"})
+        .dropna(subset=["workload_id", "y_value", "config_code"])
+    )
+    inter_df = (
+        filtered_df[["workload_id", "config_id", "config_code", "Inter"]]
+        .rename(columns={"Inter": "inter_value"})
+        .dropna(subset=["workload_id", "inter_value", "config_code"])
+    )
+    if performance_df.empty or inter_df.empty:
+        if run_key:
+            print(f"Skipping empty run: {run_key}")
+        return False
+
+    print()
+    print(
+        f"Encoded Scatter (Selected): {system_name} | {target_col} | "
+        f"{cp_method} | {model}"
+    )
+    print(f"Anzahl Workloads: {len(found_workloads)}")
+
+    plot_scatter_performance_inter(
+        performance_df=performance_df,
+        inter_df=inter_df,
+        hue_col="workload_id",
+        hue_order=found_workloads,
+        system_name=system_name,
+        performance_label=target_col,
+        inter_label="Inter",
+        legend_title="Workload-ID",
+        title=(
+            f"{target_col}-Wert und Inter | Mixed-Radix | "
+            f"{system_name} | {target_col} | {cp_method} | {model}\n"
+            "x = config_code | selected workloads | "
+            f"Rolling Mean (Fenster={smooth_window})"
+        ),
+        smooth_window=smooth_window,
+    )
+    return True
+
+
 def run_encoded_selected_workload_graphs(
     system_name: str,
     *,
@@ -498,65 +611,14 @@ def run_encoded_selected_workload_graphs(
     display(combinations_df[_PLOT_COMBINATION_COLS])
 
     for combination in combinations_df.itertuples(index=False):
-        sample_df = attach_config_code(
+        plot_encoded_selected_workloads_for_sample(
             runs[combination.run_key]["data"]["metrics_per_sample_df"],
-            lookup_df,
+            lookup_df=lookup_df,
             system_name=system_name,
-        )
-        required_cols = {"config_id", "config_code", "workload_id", "y_true", "Inter"}
-        missing_cols = sorted(required_cols.difference(sample_df.columns))
-        if missing_cols:
-            raise ValueError(f"{combination.run_key}: missing columns: {missing_cols}")
-
-        filtered_df = sample_df[sample_df["workload_id"].isin(workloads)].copy()
-        if filtered_df.empty:
-            print(f"Skipping run without selected workloads: {combination.run_key}")
-            continue
-
-        found_workloads = sorted(filtered_df["workload_id"].dropna().unique().tolist())
-        missing_workloads = sorted(set(workloads).difference(found_workloads))
-        if missing_workloads:
-            print(
-                f"Warning {combination.run_key}: missing workloads "
-                f"({len(missing_workloads)}): {missing_workloads}"
-            )
-
-        performance_df = (
-            filtered_df[["workload_id", "config_id", "config_code", "y_true"]]
-            .rename(columns={"y_true": "y_value"})
-            .dropna(subset=["workload_id", "y_value", "config_code"])
-        )
-        inter_df = (
-            filtered_df[["workload_id", "config_id", "config_code", "Inter"]]
-            .rename(columns={"Inter": "inter_value"})
-            .dropna(subset=["workload_id", "inter_value", "config_code"])
-        )
-        if performance_df.empty or inter_df.empty:
-            print(f"Skipping empty run: {combination.run_key}")
-            continue
-
-        print()
-        print(
-            f"Kombination: {combination.system} | {combination.target_col} | "
-            f"{combination.cp_method} | {combination.model}"
-        )
-        print(f"Anzahl Workloads: {len(found_workloads)}")
-
-        plot_scatter_performance_inter(
-            performance_df=performance_df,
-            inter_df=inter_df,
-            hue_col="workload_id",
-            hue_order=found_workloads,
-            system_name=system_name,
-            performance_label=combination.target_col,
-            inter_label="Inter",
-            legend_title="Workload-ID",
-            title=(
-                f"{combination.target_col}-Wert und Inter | Mixed-Radix | "
-                f"{combination.system} | {combination.target_col} | "
-                f"{combination.cp_method} | {combination.model}\n"
-                "x = config_code | selected workloads | "
-                f"Rolling Mean (Fenster={smooth_window})"
-            ),
+            target_col=combination.target_col,
+            model=combination.model,
+            cp_method=combination.cp_method,
+            selected_workloads=workloads,
             smooth_window=smooth_window,
+            run_key=combination.run_key,
         )
