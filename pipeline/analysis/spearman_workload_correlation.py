@@ -3,13 +3,15 @@
 Reusable helpers for RQ notebooks under ``analysis_notebooks/``:
 
 - Prepare one metric value per ``(workload_id, config_id)``
+- Build entity frames that match line-plot grouping (raw or ladder means)
 - Compute pairwise Spearman correlations (and p-values)
-- Rebuild symmetric workload x workload matrices
+- Rebuild symmetric entity x entity matrices
 - Optionally persist pairwise tables, matrices, and run metadata
 
 Inputs are in-memory DataFrames from the shared notebook ``runs`` object
 (``metrics_per_sample_df``). Callers choose scopes (all workloads, ladders,
-or arbitrary workload-id lists) and output directories per notebook.
+ladder aggregates, or arbitrary workload-id lists) and output directories
+per notebook.
 
 xz base corpora ``can``/``sil`` may be deduplicated in a local copy before
 correlation (same policy as RQ1.1 / RQ1.3 notebooks).
@@ -220,6 +222,105 @@ def build_pairwise_matrix(pairwise_df: pd.DataFrame, value_col: str) -> pd.DataF
     )
     matrix_df = matrix_df.sort_index(axis=0).sort_index(axis=1)
     return matrix_df
+
+
+def build_entity_metric_df(
+    sample_df: pd.DataFrame,
+    *,
+    group_col: str,
+    metric_col: str,
+    aggregate: bool,
+    selected_entities: list[str] | None = None,
+) -> pd.DataFrame:
+    """Build one metric table for Spearman entities matching a plot grouping.
+
+    When ``aggregate`` is True (RQ1.2 ladder plots), values are averaged per
+    ``(group_col, config_id)`` — the same aggregation as the line plots.
+    When False (per-workload plots), raw rows are kept.
+
+    The entity column is always renamed to ``workload_id`` so the shared
+    Spearman helpers can be reused.
+    """
+
+    required_cols = {group_col, "config_id", metric_col}
+    missing_cols = sorted(required_cols.difference(sample_df.columns))
+    if missing_cols:
+        raise ValueError(f"Missing columns for entity metric frame: {missing_cols}")
+
+    working = sample_df.copy()
+    if selected_entities is not None:
+        selected = {str(x) for x in selected_entities}
+        working = working.loc[working[group_col].astype(str).isin(selected)].copy()
+
+    if aggregate:
+        # Match RQ1.2 ladder line plots: mean over workloads in each ladder.
+        metric_df = (
+            working.groupby([group_col, "config_id"], dropna=False)[metric_col]
+            .mean()
+            .reset_index()
+        )
+    else:
+        metric_df = working[[group_col, "config_id", metric_col]].copy()
+
+    if group_col != "workload_id":
+        metric_df = metric_df.rename(columns={group_col: "workload_id"})
+
+    return metric_df
+
+
+def compute_spearman_corr_matrix(
+    entity_metric_df: pd.DataFrame,
+    *,
+    system: str,
+    run_info: dict[str, Any],
+    run_key: str,
+    scope_key: str,
+    analysis_scope: str,
+    analysis_scope_value: str,
+    metric_kind: str,
+    metric_col: str,
+) -> pd.DataFrame:
+    """Prepare entity metrics and return the square Spearman correlation matrix."""
+
+    prepared_metric_df = prepare_scope_metric_df(
+        entity_metric_df,
+        system=system,
+        metric_kind=metric_kind,
+        metric_col=metric_col,
+        run_key=run_key,
+        scope_key=scope_key,
+    )
+    pairwise_df = compute_pairwise_spearman(
+        prepared_metric_df,
+        run_info=run_info,
+        run_key=run_key,
+        scope_key=scope_key,
+        analysis_scope=analysis_scope,
+        analysis_scope_value=analysis_scope_value,
+        metric_kind=metric_kind,
+        metric_col=metric_col,
+    )
+    return build_pairwise_matrix(pairwise_df, "spearman_corr")
+
+
+def drop_incomplete_corr_entities(
+    corr_matrix_df: pd.DataFrame,
+) -> tuple[pd.DataFrame, list[str]]:
+    """Drop entities with any NaN correlation (Ward linkage needs a complete matrix)."""
+
+    if corr_matrix_df.empty:
+        return corr_matrix_df.copy(), []
+
+    nan_rows = set(corr_matrix_df.index[corr_matrix_df.isna().any(axis=1)].astype(str))
+    nan_cols = set(corr_matrix_df.columns[corr_matrix_df.isna().any(axis=0)].astype(str))
+    excluded = sorted(nan_rows.union(nan_cols))
+    if not excluded:
+        return corr_matrix_df.copy(), []
+
+    kept = [str(e) for e in corr_matrix_df.index.astype(str) if str(e) not in excluded]
+    if not kept:
+        return pd.DataFrame(), excluded
+    return corr_matrix_df.loc[kept, kept].copy(), excluded
 
 
 def persist_spearman_artifacts(
