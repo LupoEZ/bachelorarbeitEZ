@@ -528,6 +528,415 @@ def load_kld_manifest(output_root: Path) -> pd.DataFrame:
     return pd.read_csv(manifest_csv)
 
 
+def _load_json(path: Path) -> dict[str, Any]:
+    """Load one JSON file."""
+
+    with Path(path).open("r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _build_coverage_unit_label(row: pd.Series) -> str:
+    """Build the Dorn-analogue unit label for one KLD run combination."""
+
+    return (
+        f"{row['target_col']} | {row['model']} | {row['cp_method']}"
+    )
+
+
+def _extract_workload_ladder_map(
+    sample_csv: Path,
+    *,
+    system: str,
+    metric_col: str,
+    run_key: str,
+) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """Extract a workload -> analysis_workload_ladder map from one run input."""
+
+    sample_df = pd.read_csv(sample_csv)
+    prepared_df = prepare_workload_metric_df(
+        sample_df,
+        system=system,
+        metric_col=metric_col,
+        run_key=run_key,
+    )
+    if "analysis_workload_ladder" not in prepared_df.columns:
+        raise ValueError(
+            f"{run_key}: column 'analysis_workload_ladder' is required for ladder-aware "
+            "coverage-set building."
+        )
+
+    ladder_df = prepared_df.loc[:, ["workload_id", "analysis_workload_ladder"]].copy()
+    _ensure_no_nans(
+        ladder_df,
+        cols=["workload_id", "analysis_workload_ladder"],
+        label=f"{run_key} | workload-ladder-map",
+    )
+    ladder_df["workload_id"] = ladder_df["workload_id"].astype(str)
+    ladder_df["analysis_workload_ladder"] = ladder_df["analysis_workload_ladder"].astype(str)
+
+    ladder_values = ladder_df.groupby("workload_id")["analysis_workload_ladder"].unique()
+    workload_to_ladder: dict[str, str] = {}
+    ambiguous_workloads: dict[str, list[str]] = {}
+    for workload_id, values in ladder_values.items():
+        unique_values = sorted(str(value) for value in values)
+        if len(unique_values) == 1:
+            workload_to_ladder[str(workload_id)] = unique_values[0]
+        else:
+            ambiguous_workloads[str(workload_id)] = unique_values
+    return workload_to_ladder, ambiguous_workloads
+
+
+def load_system_kld_coverage_frame(
+    output_root: Path,
+    *,
+    system: str,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Load and combine persisted KLD artifacts for one system.
+
+    Each run combination (``target_col x model x cp_method``) acts like one
+    Dorn-style matrix/option. Workloads excluded in any combination are removed
+    globally from the combined coverage frame.
+    """
+
+    manifest_df = load_kld_manifest(output_root)
+    system_manifest_df = (
+        manifest_df.loc[manifest_df["system"].astype(str) == str(system)]
+        .copy()
+        .reset_index(drop=True)
+    )
+    if system_manifest_df.empty:
+        raise ValueError(f"No persisted KLD runs found for system={system!r}.")
+
+    pairwise_frames: list[pd.DataFrame] = []
+    metadata_by_unit: dict[str, dict[str, Any]] = {}
+    available_workload_sets: list[set[str]] = []
+    globally_excluded_workloads: set[str] = set()
+    workload_to_ladder: dict[str, str] = {}
+    ambiguous_ladder_workloads: dict[str, list[str]] = {}
+
+    for row in system_manifest_df.to_dict(orient="records"):
+        row_series = pd.Series(row)
+        coverage_unit = _build_coverage_unit_label(row_series)
+        metadata = _load_json(Path(row["metadata_json"]))
+        pairwise_df = pd.read_csv(Path(row["pairwise_csv"]))
+        run_key = str(row["run_key"])
+        unit_workload_to_ladder, unit_ambiguous_workloads = _extract_workload_ladder_map(
+            Path(metadata["source_run_dir"]) / "metrics_per_sample.csv",
+            system=str(system),
+            metric_col=str(metadata.get("metric_col", DEFAULT_METRIC_COL)),
+            run_key=run_key,
+        )
+
+        if pairwise_df.empty:
+            raise ValueError(
+                f"{system} | {coverage_unit}: persisted pairwise KLD table is empty."
+            )
+
+        excluded_here = {
+            str(workload_id)
+            for workload_id in metadata.get("excluded_constant_workloads", {}).keys()
+        }
+        globally_excluded_workloads.update(excluded_here)
+        for workload_id, ladder_values in unit_ambiguous_workloads.items():
+            ambiguous_ladder_workloads.setdefault(workload_id, [])
+            ambiguous_ladder_workloads[workload_id] = sorted(
+                set(ambiguous_ladder_workloads[workload_id]).union(ladder_values)
+            )
+        for workload_id, ladder_value in unit_workload_to_ladder.items():
+            previous = workload_to_ladder.get(workload_id)
+            if previous is None:
+                workload_to_ladder[workload_id] = ladder_value
+            elif previous != ladder_value:
+                ambiguous_ladder_workloads[workload_id] = sorted(
+                    {previous, ladder_value, *ambiguous_ladder_workloads.get(workload_id, [])}
+                )
+                workload_to_ladder.pop(workload_id, None)
+
+        workloads_here = (
+            set(pairwise_df["workload_a"].astype(str).unique())
+            .intersection(set(pairwise_df["workload_b"].astype(str).unique()))
+        )
+        available_workload_sets.append(workloads_here)
+
+        unit_df = pairwise_df.rename(
+            columns={
+                "workload_a": "workload_to_cover",
+                "workload_b": "candidate_workload",
+            }
+        ).copy()
+        unit_df["coverage_unit"] = coverage_unit
+        pairwise_frames.append(unit_df)
+        metadata_by_unit[coverage_unit] = metadata
+
+    shared_workloads = set.intersection(*available_workload_sets) if available_workload_sets else set()
+    ambiguous_workload_ids = set(ambiguous_ladder_workloads)
+    globally_excluded_workloads.update(ambiguous_workload_ids)
+    eligible_workloads = sorted(shared_workloads.difference(globally_excluded_workloads))
+    if len(eligible_workloads) < 2:
+        raise ValueError(
+            f"{system}: after global exclusion and workload intersection only "
+            f"{len(eligible_workloads)} workload(s) remain."
+        )
+
+    combined_df = pd.concat(pairwise_frames, ignore_index=True)
+    combined_df["workload_to_cover"] = combined_df["workload_to_cover"].astype(str)
+    combined_df["candidate_workload"] = combined_df["candidate_workload"].astype(str)
+    combined_df = combined_df.loc[
+        combined_df["workload_to_cover"].isin(eligible_workloads)
+        & combined_df["candidate_workload"].isin(eligible_workloads)
+    ].copy()
+
+    if combined_df.empty:
+        raise ValueError(f"{system}: combined coverage frame is empty after filtering.")
+
+    expected_rows = (
+        len(metadata_by_unit)
+        * len(eligible_workloads)
+        * len(eligible_workloads)
+    )
+    if len(combined_df) != expected_rows:
+        raise ValueError(
+            f"{system}: expected {expected_rows} rows after workload intersection, "
+            f"but found {len(combined_df)}."
+        )
+
+    meta = {
+        "system": str(system),
+        "coverage_units": sorted(metadata_by_unit),
+        "n_coverage_units": int(len(metadata_by_unit)),
+        "shared_workloads_before_global_exclusion": sorted(shared_workloads),
+        "n_shared_workloads_before_global_exclusion": int(len(shared_workloads)),
+        "globally_excluded_workloads": sorted(globally_excluded_workloads),
+        "n_globally_excluded_workloads": int(len(globally_excluded_workloads)),
+        "ambiguous_ladder_workloads": ambiguous_ladder_workloads,
+        "n_ambiguous_ladder_workloads": int(len(ambiguous_ladder_workloads)),
+        "eligible_workloads": eligible_workloads,
+        "n_eligible_workloads": int(len(eligible_workloads)),
+        "workload_to_ladder": {
+            workload_id: workload_to_ladder[workload_id]
+            for workload_id in eligible_workloads
+        },
+        "metadata_by_unit": metadata_by_unit,
+    }
+    return combined_df, meta
+
+
+def _coverage_remaining_loss(
+    coverage_df: pd.DataFrame,
+    *,
+    selected_workloads: list[str],
+) -> float:
+    """Sum the minimum KLD per coverage unit and covered workload."""
+
+    if not selected_workloads:
+        return float("inf")
+
+    selected_df = coverage_df.loc[
+        coverage_df["candidate_workload"].isin(selected_workloads)
+    ].copy()
+    if selected_df.empty:
+        return float("inf")
+
+    return float(
+        selected_df.groupby(["coverage_unit", "workload_to_cover"])["kld"].min().sum()
+    )
+
+
+def build_dorn_coverage_set(
+    coverage_df: pd.DataFrame,
+    *,
+    workload_to_ladder: dict[str, str],
+    threshold: float = DEFAULT_KLD_THRESHOLD,
+    max_set_size: int | None = None,
+) -> tuple[list[str], pd.DataFrame]:
+    """Build a Dorn-style greedy workload set from a combined coverage table."""
+
+    required_cols = {"coverage_unit", "workload_to_cover", "candidate_workload", "kld"}
+    _validate_required_columns(
+        coverage_df,
+        required_cols=required_cols,
+        label="build_dorn_coverage_set",
+    )
+    _ensure_no_nans(
+        coverage_df,
+        cols=["coverage_unit", "workload_to_cover", "candidate_workload", "kld"],
+        label="build_dorn_coverage_set",
+    )
+
+    all_workloads = sorted(coverage_df["candidate_workload"].astype(str).unique().tolist())
+    missing_ladders = sorted(set(all_workloads).difference(workload_to_ladder))
+    if missing_ladders:
+        raise ValueError(
+            "Missing analysis_workload_ladder mapping for candidate workloads: "
+            f"{missing_ladders}"
+        )
+    if max_set_size is None:
+        max_set_size = len(all_workloads)
+    if max_set_size < 1:
+        raise ValueError(f"max_set_size must be >= 1, got {max_set_size}")
+
+    remaining_df = coverage_df.copy()
+    selected_workloads: list[str] = []
+    results: list[dict[str, Any]] = [
+        {
+            "step": 0,
+            "selected_workload": "No workloads",
+            "n_selected_workloads": 0,
+            "n_covered_cells_this_step": None,
+            "information_loss": float("inf"),
+            "information_loss_reduction": None,
+            "unfinished_coverage_units": int(
+                remaining_df["coverage_unit"].astype(str).nunique()
+            ),
+            "unfinished_workloads": int(
+                remaining_df["workload_to_cover"].astype(str).nunique()
+            ),
+        }
+    ]
+    prev_loss = float("inf")
+    id_cols = ["coverage_unit", "workload_to_cover"]
+
+    while (not remaining_df.empty) and (len(selected_workloads) < max_set_size):
+        covered_ladders = {
+            workload_to_ladder[workload_id]
+            for workload_id in selected_workloads
+        }
+        remaining_losses: dict[str, float] = {}
+        for workload in all_workloads:
+            if workload in selected_workloads:
+                continue
+            if workload_to_ladder[workload] in covered_ladders:
+                continue
+            remaining_losses[workload] = _coverage_remaining_loss(
+                remaining_df,
+                selected_workloads=[*selected_workloads, workload],
+            )
+
+        if not remaining_losses:
+            break
+
+        best_workload = min(remaining_losses, key=remaining_losses.get)
+        selected_workloads.append(best_workload)
+
+        covered_df = remaining_df.loc[
+            (remaining_df["candidate_workload"].astype(str) == best_workload)
+            & (remaining_df["kld"] < threshold)
+        , id_cols].drop_duplicates()
+        n_covered = int(len(covered_df))
+
+        if not covered_df.empty:
+            merged = remaining_df.merge(
+                covered_df,
+                on=id_cols,
+                how="left",
+                indicator=True,
+            )
+            remaining_df = (
+                merged.loc[merged["_merge"] == "left_only"]
+                .drop(columns=["_merge"])
+                .reset_index(drop=True)
+            )
+
+        current_loss = _coverage_remaining_loss(
+            coverage_df,
+            selected_workloads=selected_workloads,
+        )
+        loss_reduction = None if prev_loss == float("inf") else float(prev_loss - current_loss)
+        prev_loss = current_loss
+
+        results.append(
+            {
+                "step": int(len(selected_workloads)),
+                "selected_workload": best_workload,
+                "selected_ladder": workload_to_ladder[best_workload],
+                "n_selected_workloads": int(len(selected_workloads)),
+                "n_covered_cells_this_step": n_covered,
+                "information_loss": current_loss,
+                "information_loss_reduction": loss_reduction,
+                "unfinished_coverage_units": int(
+                    remaining_df["coverage_unit"].astype(str).nunique()
+                ) if not remaining_df.empty else 0,
+                "unfinished_workloads": int(
+                    remaining_df["workload_to_cover"].astype(str).nunique()
+                ) if not remaining_df.empty else 0,
+            }
+        )
+
+    return selected_workloads, pd.DataFrame(results)
+
+
+def persist_system_coverage_set(
+    output_root: Path,
+    *,
+    system: str,
+    threshold: float = DEFAULT_KLD_THRESHOLD,
+    max_set_size: int | None = None,
+) -> dict[str, Any]:
+    """Build and persist one Dorn-style system coverage set from persisted KLD artifacts."""
+
+    coverage_df, coverage_meta = load_system_kld_coverage_frame(
+        output_root,
+        system=system,
+    )
+    selected_workloads, selection_log_df = build_dorn_coverage_set(
+        coverage_df,
+        workload_to_ladder=coverage_meta["workload_to_ladder"],
+        threshold=threshold,
+        max_set_size=max_set_size,
+    )
+
+    coverage_root = Path(output_root) / "coverage_sets" / slugify_path_part(system)
+    coverage_root.mkdir(parents=True, exist_ok=True)
+
+    coverage_csv = coverage_root / "coverage_input.csv"
+    selection_log_csv = coverage_root / "coverage_selection_log.csv"
+    selected_json = coverage_root / "coverage_selected_workloads.json"
+    metadata_json = coverage_root / "coverage_metadata.json"
+
+    coverage_df.to_csv(coverage_csv, index=False)
+    selection_log_df.to_csv(selection_log_csv, index=False)
+    with selected_json.open("w", encoding="utf-8") as handle:
+        json.dump(selected_workloads, handle, indent=2)
+
+    metadata = {
+        "system": str(system),
+        "threshold": float(threshold),
+        "max_set_size": (
+            int(max_set_size) if max_set_size is not None else None
+        ),
+        "selected_workloads": selected_workloads,
+        "selected_ladders": [
+            coverage_meta["workload_to_ladder"][workload_id]
+            for workload_id in selected_workloads
+        ],
+        "n_selected_workloads": int(len(selected_workloads)),
+        "coverage_completed": bool(
+            not selection_log_df.empty
+            and int(selection_log_df.iloc[-1]["unfinished_coverage_units"]) == 0
+        ),
+        **coverage_meta,
+        "coverage_input_csv": str(coverage_csv),
+        "coverage_selection_log_csv": str(selection_log_csv),
+        "coverage_selected_workloads_json": str(selected_json),
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
+    with metadata_json.open("w", encoding="utf-8") as handle:
+        json.dump(metadata, handle, indent=2)
+
+    return {
+        "system": str(system),
+        "selected_workloads": selected_workloads,
+        "selection_log_df": selection_log_df,
+        "coverage_df": coverage_df,
+        "metadata": metadata,
+        "coverage_root": coverage_root,
+        "coverage_csv": coverage_csv,
+        "selection_log_csv": selection_log_csv,
+        "selected_json": selected_json,
+        "metadata_json": metadata_json,
+    }
+
+
 def _dorn_style_kld_cmap() -> LinearSegmentedColormap:
     """Diverging red/blue colormap with white center, matching Dorn et al."""
 
