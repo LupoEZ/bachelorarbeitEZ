@@ -28,7 +28,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
-from matplotlib.colors import TwoSlopeNorm
+from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
 from scipy.spatial import cKDTree
 
 DEFAULT_METRIC_COL = "Inter"
@@ -528,6 +528,14 @@ def load_kld_manifest(output_root: Path) -> pd.DataFrame:
     return pd.read_csv(manifest_csv)
 
 
+def _dorn_style_kld_cmap() -> LinearSegmentedColormap:
+    """Diverging red/blue colormap with white center, matching Dorn et al."""
+
+    reds_blues = sns.diverging_palette(240, 10, n=5, as_cmap=False)
+    colors = [reds_blues[0], reds_blues[1], "white", reds_blues[3], reds_blues[4]]
+    return LinearSegmentedColormap.from_list("CustomRedBlue", colors)
+
+
 def plot_kld_heatmap(
     matrix_df: pd.DataFrame,
     *,
@@ -537,7 +545,12 @@ def plot_kld_heatmap(
     show: bool = True,
     dpi: int = 200,
 ) -> Path | None:
-    """Plot one workload KLD heatmap from a precomputed matrix."""
+    """Plot one workload KLD heatmap from a precomputed matrix.
+
+    Visual encoding follows Dorn et al. (threshold-centered TwoSlopeNorm with
+    saturated high values, annotated cells, custom diverging colormap). Row/column
+    order of ``matrix_df`` is left unchanged.
+    """
 
     if matrix_df.empty:
         raise ValueError("Cannot plot an empty KLD matrix.")
@@ -547,16 +560,18 @@ def plot_kld_heatmap(
 
     fig_width = max(7.0, 0.5 * matrix_df.shape[1])
     fig_height = max(6.0, 0.45 * matrix_df.shape[0])
-    vmax = float(np.max(matrix_df.to_numpy(dtype=float)))
-    vmax = max(vmax, threshold + 1e-9)
+    # Saturate all values above the threshold (Dorn et al. paper style).
+    vmax = threshold * (1 + 10**-10)
+    norm = TwoSlopeNorm(vmin=0.0, vcenter=threshold, vmax=vmax)
 
     plt.figure(figsize=(fig_width, fig_height))
     ax = sns.heatmap(
         matrix_df,
-        cmap="coolwarm",
-        norm=TwoSlopeNorm(vmin=0.0, vcenter=threshold, vmax=vmax),
-        annot=False,
-        linewidths=0.25,
+        cmap=_dorn_style_kld_cmap(),
+        norm=norm,
+        annot=True,
+        fmt=".1f",
+        linewidths=0.5,
         linecolor="white",
         cbar_kws={"label": "KLD"},
     )
