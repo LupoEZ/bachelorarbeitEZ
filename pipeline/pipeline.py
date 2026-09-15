@@ -28,7 +28,7 @@ from __future__ import annotations
 import json
 import platform
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -65,7 +65,7 @@ from utils.schema import (
 )
 
 
-CpMethod = Literal["cv_plus", "split_localized"]
+CpMethod = str
 
 
 @dataclass(frozen=True)
@@ -89,6 +89,7 @@ class RunSpec:
     split: SplitSpec = SplitSpec()
     cv_plus: CvPlusSpec = CvPlusSpec()
     split_localized: SplitLocalizedSpec = SplitLocalizedSpec()
+    split_localized_variants: dict[str, float] = field(default_factory=dict)
     tuning: TuningSpec = TuningSpec()
 
 
@@ -158,6 +159,97 @@ def _workload_context_row(
     return context
 
 
+def _prepare_shared_training_dir(model_out_dir: Path) -> Path:
+    """Create and return the shared ML-artifact directory for one model run."""
+
+    return ensure_dirs(model_out_dir / "_shared_training", create_figures_dir=False)
+
+
+def _build_lasso_artifact_rows(
+    *,
+    fitted_estimator: Any,
+    feature_cols: list[str],
+    system: str,
+    source: str,
+    workload_id: Any,
+    target_col: str,
+    model: ModelName,
+    tuning_result: dict[str, Any],
+    workload_context: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Build one row per transformed feature for a fitted Lasso model."""
+
+    regressor = fitted_estimator.regressor_
+    poly = regressor.named_steps["poly"]
+    lasso = regressor.named_steps["model"]
+    feature_names = poly.get_feature_names_out(feature_cols)
+    intercept = float(lasso.intercept_)
+
+    rows: list[dict[str, Any]] = []
+    for feature_name, coefficient in zip(feature_names, lasso.coef_, strict=True):
+        rows.append(
+            {
+                COL_SYSTEM: system,
+                COL_SOURCE: source,
+                COL_WORKLOAD_ID: workload_id,
+                "target_col": target_col,
+                "model": model,
+                "feature_name": str(feature_name),
+                "coefficient": float(coefficient),
+                "abs_coefficient": float(abs(coefficient)),
+                "is_nonzero": bool(coefficient != 0.0),
+                "intercept": intercept,
+                "n_input_features": int(len(feature_cols)),
+                "n_transformed_features": int(len(feature_names)),
+                "poly_degree": int(poly.degree),
+                "tuning_applied": tuning_result["applied"],
+                "tuning_best_score": tuning_result["best_score"],
+                "tuning_best_params_json": json.dumps(tuning_result["best_params"], sort_keys=True)
+                if tuning_result["best_params"] is not None
+                else None,
+                **workload_context,
+            }
+        )
+    return rows
+
+
+def _build_random_forest_artifact_rows(
+    *,
+    fitted_estimator: Any,
+    feature_cols: list[str],
+    system: str,
+    source: str,
+    workload_id: Any,
+    target_col: str,
+    model: ModelName,
+    tuning_result: dict[str, Any],
+    workload_context: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Build one row per feature for a fitted Random Forest model."""
+
+    forest = fitted_estimator.regressor_
+    rows: list[dict[str, Any]] = []
+    for feature_name, importance in zip(feature_cols, forest.feature_importances_, strict=True):
+        rows.append(
+            {
+                COL_SYSTEM: system,
+                COL_SOURCE: source,
+                COL_WORKLOAD_ID: workload_id,
+                "target_col": target_col,
+                "model": model,
+                "feature_name": str(feature_name),
+                "importance": float(importance),
+                "tuning_applied": tuning_result["applied"],
+                "tuning_best_score": tuning_result["best_score"],
+                "tuning_best_params_json": json.dumps(tuning_result["best_params"], sort_keys=True)
+                if tuning_result["best_params"] is not None
+                else None,
+                **workload_context,
+            }
+        )
+    return rows
+
+
 def run_pipeline(
     *,
     df: pd.DataFrame,
@@ -219,13 +311,16 @@ def run_pipeline(
         raise ValueError("At least one CP method is required.")
     if len(set(cp_methods)) != len(cp_methods):
         raise ValueError(f"Duplicate CP methods are not allowed: {cp_methods!r}")
-    unknown_cp_methods = [method for method in cp_methods if method not in ("cv_plus", "split_localized")]
+    unknown_cp_methods = [
+        method for method in cp_methods if method != "cv_plus" and method not in spec.split_localized_variants
+    ]
     if unknown_cp_methods:
         raise ValueError(f"Unknown CP methods: {unknown_cp_methods!r}")
 
     method_out_dirs = {method: model_out_dir / method for method in cp_methods}
     for method_out_dir in method_out_dirs.values():
         ensure_dirs(method_out_dir, create_figures_dir=True)
+    shared_training_dir = _prepare_shared_training_dir(model_out_dir)
 
     # Each workload gets its own model fit + prediction interval computation.
     workloads = sorted(df[COL_WORKLOAD_ID].unique())
@@ -247,6 +342,9 @@ def run_pipeline(
 
     pred_rows: dict[CpMethod, list[pd.DataFrame]] = {method: [] for method in cp_methods}
     experiment_rows: dict[CpMethod, list[dict[str, Any]]] = {method: [] for method in cp_methods}
+    shared_training_rows: list[dict[str, Any]] = []
+    lasso_artifact_rows: list[dict[str, Any]] = []
+    random_forest_artifact_rows: list[dict[str, Any]] = []
 
     for workload_id in workloads:
         # Workload-scoped slice; copied to avoid chained assignment pitfalls downstream.
@@ -314,6 +412,63 @@ def run_pipeline(
             "best_score": tuned.best_score,
             "best_params": tuned.best_params,
         }
+        inspection_estimator = tuned_estimator
+        if not tuning_result["applied"]:
+            inspection_estimator = clone(tuned_estimator)
+            inspection_estimator.fit(X_train, y_train)
+
+        source = str(df_workload[COL_SOURCE].iloc[0])
+        shared_training_rows.append(
+            {
+                COL_SYSTEM: spec.system,
+                COL_SOURCE: source,
+                COL_WORKLOAD_ID: workload_id,
+                "target_col": spec.target_col,
+                "model": model,
+                "n_total_before_dropna": n_rows,
+                "n_total_after_dropna": n_rows,
+                "n_train": int(len(train_df)),
+                "n_test": int(len(test_df)),
+                "feature_columns_json": json.dumps(feature_cols, sort_keys=True),
+                "context_columns_json": json.dumps(context_cols, sort_keys=True),
+                "tuning_applied": tuning_result["applied"],
+                "tuning_cv_folds": tuning_result["cv_folds"],
+                "tuning_n_iter": tuning_result["n_iter"],
+                "tuning_best_score": tuning_result["best_score"],
+                "tuning_best_params_json": json.dumps(tuning_result["best_params"], sort_keys=True)
+                if tuning_result["best_params"] is not None
+                else None,
+                **workload_context,
+            }
+        )
+        if model == "lasso_regression":
+            lasso_artifact_rows.extend(
+                _build_lasso_artifact_rows(
+                    fitted_estimator=inspection_estimator,
+                    feature_cols=feature_cols,
+                    system=spec.system,
+                    source=source,
+                    workload_id=workload_id,
+                    target_col=spec.target_col,
+                    model=model,
+                    tuning_result=tuning_result,
+                    workload_context=workload_context,
+                )
+            )
+        elif model == "random_forest":
+            random_forest_artifact_rows.extend(
+                _build_random_forest_artifact_rows(
+                    fitted_estimator=inspection_estimator,
+                    feature_cols=feature_cols,
+                    system=spec.system,
+                    source=source,
+                    workload_id=workload_id,
+                    target_col=spec.target_col,
+                    model=model,
+                    tuning_result=tuning_result,
+                    workload_context=workload_context,
+                )
+            )
 
         # Keep IDs to reattach configuration identifiers to test predictions.
         test_ids = test_df[[COL_CONFIG_ID]].reset_index(drop=True)
@@ -342,14 +497,21 @@ def run_pipeline(
                     X_test=X_test,
                     spec=cv_spec,
                 )
-            else:
+            elif cp_method in spec.split_localized_variants:
+                split_localized_spec = replace(
+                    spec.split_localized,
+                    alpha=spec.alpha,
+                    calibration_size=spec.split_localized_variants[cp_method],
+                )
                 y_pred, y_lower, y_upper = predict_intervals_split_localized(
                     estimator=cp_estimator,
                     X_train=X_train,
                     y_train=y_train,
                     X_test=X_test,
-                    spec=spec.split_localized,
+                    spec=split_localized_spec,
                 )
+            else:
+                raise ValueError(f"Unsupported cp_method during execution: {cp_method!r}")
 
             experiment_rows[cp_method].append(
                 {
@@ -397,6 +559,45 @@ def run_pipeline(
                 if col in test_df.columns:
                     pred_df[col] = test_df[col].reset_index(drop=True)
             pred_rows[cp_method].append(pred_df)
+
+    shared_training_paths: dict[str, str] = {}
+    shared_training_summary_df = pd.DataFrame(shared_training_rows)
+    shared_training_summary_path = shared_training_dir / "training_per_workload.csv"
+    shared_training_summary_df.to_csv(shared_training_summary_path, index=False)
+    shared_training_paths["training_per_workload"] = str(shared_training_summary_path)
+
+    if model == "lasso_regression":
+        lasso_artifacts_df = pd.DataFrame(lasso_artifact_rows)
+        lasso_artifacts_path = shared_training_dir / "lasso_coefficients_per_workload.csv"
+        lasso_artifacts_df.to_csv(lasso_artifacts_path, index=False)
+        shared_training_paths["lasso_coefficients_per_workload"] = str(lasso_artifacts_path)
+    elif model == "random_forest":
+        rf_artifacts_df = pd.DataFrame(random_forest_artifact_rows)
+        rf_artifacts_path = shared_training_dir / "random_forest_feature_importances_per_workload.csv"
+        rf_artifacts_df.to_csv(rf_artifacts_path, index=False)
+        shared_training_paths["random_forest_feature_importances_per_workload"] = str(rf_artifacts_path)
+
+    shared_training_metadata = {
+        "generated_at_utc": now_utc_iso(),
+        "system": spec.system,
+        "target_col": spec.target_col,
+        "model": model,
+        "shared_training": {
+            "cp_methods": list(cp_methods),
+            "split_seed": spec.split.random_state,
+            "tuning_seed": spec.tuning.random_state,
+            "model_seed": spec.model_random_state,
+        },
+        "feature_columns": feature_cols,
+        "context_columns": context_cols,
+        "paths": shared_training_paths,
+        "workloads": {
+            "total": len(workloads),
+            "recorded": len(shared_training_rows),
+        },
+        "env": _env_versions(),
+    }
+    write_json(shared_training_dir / "shared_training_metadata.json", shared_training_metadata)
 
     predictions_by_method: dict[CpMethod, pd.DataFrame] = {}
     for cp_method in cp_methods:

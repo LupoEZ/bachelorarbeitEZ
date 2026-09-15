@@ -46,7 +46,7 @@ class ParallelRunTask:
     split_mode: str
     cv_plus_n_splits: int
     cv_plus_random_state: int
-    split_localized_calibration_size: float
+    split_localized_variants: dict[str, float]
     split_localized_split_random_state: int
     split_localized_residual_split_random_state: int
     split_localized_residual_model_random_state: int
@@ -82,11 +82,12 @@ def run_parallel_task(task: ParallelRunTask) -> list[dict[str, Any]]:
         ),
         split_localized=SplitLocalizedSpec(
             alpha=task.alpha,
-            calibration_size=task.split_localized_calibration_size,
+            calibration_size=0.9,
             split_random_state=task.split_localized_split_random_state,
             residual_split_random_state=task.split_localized_residual_split_random_state,
             residual_model_random_state=task.split_localized_residual_model_random_state,
         ),
+        split_localized_variants=dict(task.split_localized_variants),
         tuning=TuningSpec(
             enabled=task.tuning_enabled,
             n_iter=task.tuning_n_iter,

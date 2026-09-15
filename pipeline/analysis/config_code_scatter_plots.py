@@ -19,7 +19,7 @@ Plotting is shown via Matplotlib; orchestration stays in the notebook.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal
 
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -27,6 +27,7 @@ import seaborn as sns
 from IPython.display import display
 
 LADDER_SYSTEMS = frozenset({"postgresql", "xz"})
+PlotXAxisMode = Literal["config_code", "observed_dense"]
 
 # Shared default across RQ2.3 / planned RQ1.2 / RQ2.1 callers.
 DEFAULT_SMOOTH_WINDOW_BY_SYSTEM: dict[str, int] = {
@@ -83,6 +84,104 @@ def attach_config_code(
     return merged
 
 
+def build_observed_config_order_lookup(
+    *frames: pd.DataFrame,
+    system_name: str = "",
+) -> pd.DataFrame:
+    """Build dense x-axis positions for observed configs ordered by ``config_code``."""
+
+    observed_parts: list[pd.DataFrame] = []
+    for df in frames:
+        required_cols = {"config_id", "config_code"}
+        missing_cols = sorted(required_cols.difference(df.columns))
+        if missing_cols:
+            label = system_name or "system"
+            raise ValueError(
+                f"{label}: missing columns for observed config order: {missing_cols}"
+            )
+        observed_parts.append(df.loc[:, ["config_id", "config_code"]].copy())
+
+    observed_df = pd.concat(observed_parts, ignore_index=True)
+    observed_df["config_id"] = observed_df["config_id"].astype(str)
+    observed_df = observed_df.dropna(subset=["config_code"]).drop_duplicates(
+        subset=["config_id"]
+    )
+    observed_df = observed_df.sort_values(["config_code", "config_id"]).reset_index(
+        drop=True
+    )
+    observed_df["observed_config_rank"] = range(len(observed_df))
+    return observed_df
+
+
+def attach_observed_config_rank(
+    df: pd.DataFrame,
+    observed_lookup_df: pd.DataFrame,
+    *,
+    system_name: str = "",
+) -> pd.DataFrame:
+    """Attach dense x positions for observed configs onto a plot dataframe."""
+
+    working = df.copy()
+    working["config_id"] = working["config_id"].astype(str)
+    merged = working.merge(
+        observed_lookup_df.loc[:, ["config_id", "observed_config_rank"]],
+        on="config_id",
+        how="left",
+        validate="many_to_one",
+    )
+    missing = int(merged["observed_config_rank"].isna().sum())
+    if missing:
+        preview = (
+            merged.loc[merged["observed_config_rank"].isna(), "config_id"]
+            .drop_duplicates()
+            .head(10)
+            .tolist()
+        )
+        label = system_name or "system"
+        raise ValueError(
+            f"{label}: {missing} rows without observed_config_rank "
+            f"(example config_ids: {preview})"
+        )
+    return merged
+
+
+def prepare_plot_x_axis(
+    performance_df: pd.DataFrame,
+    inter_df: pd.DataFrame,
+    *,
+    x_axis_mode: PlotXAxisMode,
+    system_name: str,
+) -> tuple[pd.DataFrame, pd.DataFrame, str, str]:
+    """Attach the selected x-axis representation to both plot dataframes."""
+
+    if x_axis_mode == "config_code":
+        return (
+            performance_df,
+            inter_df,
+            "config_code",
+            "config_code (Mixed-Radix, LSB = erste CSV-Stelle)",
+        )
+
+    if x_axis_mode == "observed_dense":
+        observed_lookup_df = build_observed_config_order_lookup(
+            performance_df,
+            inter_df,
+            system_name=system_name,
+        )
+        return (
+            attach_observed_config_rank(
+                performance_df, observed_lookup_df, system_name=system_name
+            ),
+            attach_observed_config_rank(
+                inter_df, observed_lookup_df, system_name=system_name
+            ),
+            "observed_config_rank",
+            "beobachtete Konfigurationen in Mixed-Radix-Reihenfolge (ohne Luecken)",
+        )
+
+    raise ValueError(f"Unknown x_axis_mode: {x_axis_mode}")
+
+
 def add_rolling_mean(
     df: pd.DataFrame,
     *,
@@ -114,6 +213,8 @@ def plot_scatter_performance_inter(
     legend_title: str,
     title: str,
     smooth_window: int,
+    x_col: str,
+    x_label: str,
 ) -> None:
     """Render dual-axis scatter + rolling-mean lines vs ``config_code``."""
 
@@ -123,6 +224,7 @@ def plot_scatter_performance_inter(
         value_col="y_value",
         out_col="y_value_smooth",
         window=smooth_window,
+        x_col=x_col,
     )
     inter_df = add_rolling_mean(
         inter_df,
@@ -130,6 +232,7 @@ def plot_scatter_performance_inter(
         value_col="inter_value",
         out_col="inter_value_smooth",
         window=smooth_window,
+        x_col=x_col,
     )
 
     n_groups = len(hue_order)
@@ -137,7 +240,7 @@ def plot_scatter_performance_inter(
 
     sns.scatterplot(
         data=performance_df,
-        x="config_code",
+        x=x_col,
         y="y_value",
         hue=hue_col,
         hue_order=list(hue_order),
@@ -148,7 +251,7 @@ def plot_scatter_performance_inter(
     )
     sns.lineplot(
         data=performance_df,
-        x="config_code",
+        x=x_col,
         y="y_value_smooth",
         hue=hue_col,
         hue_order=list(hue_order),
@@ -163,7 +266,7 @@ def plot_scatter_performance_inter(
 
     sns.scatterplot(
         data=inter_df,
-        x="config_code",
+        x=x_col,
         y="inter_value",
         hue=hue_col,
         hue_order=list(hue_order),
@@ -174,7 +277,7 @@ def plot_scatter_performance_inter(
     )
     sns.lineplot(
         data=inter_df,
-        x="config_code",
+        x=x_col,
         y="inter_value_smooth",
         hue=hue_col,
         hue_order=list(hue_order),
@@ -182,7 +285,7 @@ def plot_scatter_performance_inter(
         legend=False,
         ax=ax_bottom,
     )
-    ax_bottom.set_xlabel("config_code (Mixed-Radix, LSB = erste CSV-Stelle)")
+    ax_bottom.set_xlabel(x_label)
     ax_bottom.set_ylabel(inter_label)
     ax_bottom.grid(True, axis="y", alpha=0.3)
 
@@ -245,6 +348,7 @@ def plot_encoded_ladder_aggregate_for_sample(
     model: str,
     cp_method: str,
     smooth_window: int,
+    x_axis_mode: PlotXAxisMode = "observed_dense",
     run_key: str = "",
 ) -> bool:
     """Plot one ladder-aggregate encoded scatter for a single run sample frame.
@@ -283,6 +387,13 @@ def plot_encoded_ladder_aggregate_for_sample(
             print(f"Skipping empty run: {run_key}")
         return False
 
+    performance_df, inter_df, x_col, x_label = prepare_plot_x_axis(
+        performance_df,
+        inter_df,
+        x_axis_mode=x_axis_mode,
+        system_name=system_name,
+    )
+
     hue_order = sorted(
         performance_df["analysis_workload_ladder"].dropna().unique().tolist()
     )
@@ -305,10 +416,12 @@ def plot_encoded_ladder_aggregate_for_sample(
         title=(
             f"Mittlerer {target_col}-Wert und Inter | Mixed-Radix | "
             f"{system_name} | {target_col} | {cp_method} | {model}\n"
-            "x = config_code | Aggregation: analysis_workload_ladder × config_id | "
+            f"x = {x_col} | Aggregation: analysis_workload_ladder × config_id | "
             f"Rolling Mean (Fenster={smooth_window})"
         ),
         smooth_window=smooth_window,
+        x_col=x_col,
+        x_label=x_label,
     )
     return True
 
@@ -320,6 +433,7 @@ def run_encoded_ladder_aggregate_graphs(
     runs_summary_df: pd.DataFrame,
     config_code_lookup_by_system: Mapping[str, pd.DataFrame],
     smooth_window_by_system: Mapping[str, int] | None = None,
+    x_axis_mode: PlotXAxisMode = "observed_dense",
 ) -> None:
     """Scatter + smooth: mean Performance/Inter per ladder × config_id."""
 
@@ -345,6 +459,7 @@ def run_encoded_ladder_aggregate_graphs(
             model=combination.model,
             cp_method=combination.cp_method,
             smooth_window=smooth_window,
+            x_axis_mode=x_axis_mode,
             run_key=combination.run_key,
         )
 
@@ -356,6 +471,7 @@ def run_encoded_per_ladder_graphs(
     runs_summary_df: pd.DataFrame,
     config_code_lookup_by_system: Mapping[str, pd.DataFrame],
     smooth_window_by_system: Mapping[str, int] | None = None,
+    x_axis_mode: PlotXAxisMode = "observed_dense",
 ) -> None:
     """Scatter + smooth: one plot per ``analysis_workload_ladder``, hue = workload."""
 
@@ -453,6 +569,13 @@ def run_encoded_per_ladder_graphs(
             )
             continue
 
+        performance_df, inter_df, x_col, x_label = prepare_plot_x_axis(
+            performance_df,
+            inter_df,
+            x_axis_mode=x_axis_mode,
+            system_name=combination.system,
+        )
+
         hue_order = sorted(performance_df["workload_id"].dropna().unique().tolist())
         print()
         print(
@@ -477,10 +600,12 @@ def run_encoded_per_ladder_graphs(
                 f"{combination.system} | {combination.analysis_workload_ladder} | "
                 f"{combination.target_col} | {combination.cp_method} | "
                 f"{combination.model}\n"
-                "x = config_code | eine Farbe pro workload_id | "
+                f"x = {x_col} | eine Farbe pro workload_id | "
                 f"Rolling Mean (Fenster={smooth_window})"
             ),
             smooth_window=smooth_window,
+            x_col=x_col,
+            x_label=x_label,
         )
 
 
@@ -494,6 +619,7 @@ def plot_encoded_selected_workloads_for_sample(
     cp_method: str,
     selected_workloads: Sequence[str],
     smooth_window: int,
+    x_axis_mode: PlotXAxisMode = "observed_dense",
     run_key: str = "",
 ) -> bool:
     """Plot one selected-workload encoded scatter for a single run sample frame.
@@ -543,6 +669,13 @@ def plot_encoded_selected_workloads_for_sample(
             print(f"Skipping empty run: {run_key}")
         return False
 
+    performance_df, inter_df, x_col, x_label = prepare_plot_x_axis(
+        performance_df,
+        inter_df,
+        x_axis_mode=x_axis_mode,
+        system_name=system_name,
+    )
+
     print()
     print(
         f"Encoded Scatter (Selected): {system_name} | {target_col} | "
@@ -562,10 +695,12 @@ def plot_encoded_selected_workloads_for_sample(
         title=(
             f"{target_col}-Wert und Inter | Mixed-Radix | "
             f"{system_name} | {target_col} | {cp_method} | {model}\n"
-            "x = config_code | selected workloads | "
+            f"x = {x_col} | selected workloads | "
             f"Rolling Mean (Fenster={smooth_window})"
         ),
         smooth_window=smooth_window,
+        x_col=x_col,
+        x_label=x_label,
     )
     return True
 
@@ -579,6 +714,7 @@ def run_encoded_selected_workload_graphs(
     selected_workloads: Sequence[str] | None = None,
     selected_workloads_by_system: Mapping[str, Sequence[str]] | None = None,
     smooth_window_by_system: Mapping[str, int] | None = None,
+    x_axis_mode: PlotXAxisMode = "observed_dense",
 ) -> None:
     """Scatter + smooth for an explicit workload list (no aggregation).
 
@@ -620,5 +756,6 @@ def run_encoded_selected_workload_graphs(
             cp_method=combination.cp_method,
             selected_workloads=workloads,
             smooth_window=smooth_window,
+            x_axis_mode=x_axis_mode,
             run_key=combination.run_key,
         )
