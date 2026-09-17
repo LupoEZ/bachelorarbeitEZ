@@ -144,7 +144,7 @@ Importer:
 Ergebnis:
 
 - eine Zeile pro `(workload_id, config_id)`
-- `time` als Zielspalte
+- `time` als Zielspalte (Einheit: Sekunden / Wall-Clock)
 - Optionswerte als Features
 
 Beispiel aus `jump3r.csv`:

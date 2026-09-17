@@ -93,6 +93,7 @@ darauf vertrauen, dass die Importer diesen Vertrag eingehalten haben.
 Mühlbauer-Daten für `jump3r` (`source`: `muehlbauer`). Target: `time`.
 
 **Einheit von `time`:** Sekunden (Elapsed Real Time / Wall-Clock).
+In `jump3r_metadata.json` unter `notes.units.time`: `"second"` (wie bei xz).
 
 Beleg im Mühlbauer-Artefakt (nicht im Paper, sondern im Mess-Setup): Die
 Laufzeiten werden mit GNU `/usr/bin/time --format "%e,..."` erhoben; `%e` ist

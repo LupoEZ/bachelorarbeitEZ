@@ -2,7 +2,8 @@
 
 This module turns the two dashboard CSVs from the Mühlbauer reference artefact into a single
 processed dataset:
-- `measurements.csv`: runtime measurements per (workload, config_id)
+- `measurements.csv`: runtime measurements per (workload, config_id); `time` is in seconds
+  (GNU `/usr/bin/time` elapsed real time / wall-clock, format `%e`)
 - `sample.csv`: configuration option values per config_id
 
 The importer joins both tables on `config_id`, normalizes dtypes (e.g. bool options to 0/1),
@@ -252,7 +253,7 @@ def run_import(
         },
         "quality_checks": compute_quality_checks(df, filtering_metadata=filtering_metadata),
         "notes": {
-            "units": {"time": "unknown"},
+            "units": {"time": "second"},
         },
     }
     write_json(out_metadata_json, meta)
