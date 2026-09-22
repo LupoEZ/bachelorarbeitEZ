@@ -1008,10 +1008,30 @@ def plot_persisted_kld_heatmaps(
     threshold: float = DEFAULT_KLD_THRESHOLD,
     show: bool = True,
     save: bool = True,
+    figure_root: Path | None = None,
+    systems: list[str] | tuple[str, ...] | None = None,
 ) -> list[Path]:
-    """Load persisted KLD matrices from the manifest and render all heatmaps."""
+    """Load persisted KLD matrices from the manifest and render all heatmaps.
+
+    If ``figure_root`` is set, PNGs are written there with unique names
+    ``pairwise_kld_heatmap_{system}_{target_col}_{model}_{cp_method}.png``.
+    Otherwise (default) each figure is stored as ``pairwise_kld_heatmap.png``
+    inside the corresponding run ``output_dir``.
+
+    If ``systems`` is set, only matching manifest rows are plotted.
+    """
 
     manifest_df = load_kld_manifest(output_root)
+    if systems is not None:
+        allowed = {str(system) for system in systems}
+        manifest_df = manifest_df.loc[
+            manifest_df["system"].astype(str).isin(allowed)
+        ].copy()
+        if manifest_df.empty:
+            raise ValueError(
+                f"No persisted KLD runs found for systems={sorted(allowed)!r}."
+            )
+
     figure_paths: list[Path] = []
 
     for row in manifest_df.itertuples(index=False):
@@ -1025,7 +1045,16 @@ def plot_persisted_kld_heatmaps(
 
         figure_path = None
         if save:
-            figure_path = Path(row.output_dir) / "pairwise_kld_heatmap.png"
+            if figure_root is not None:
+                figure_path = (
+                    Path(figure_root)
+                    / (
+                        f"pairwise_kld_heatmap_{row.system}_{row.target_col}_"
+                        f"{row.model}_{row.cp_method}.png"
+                    )
+                )
+            else:
+                figure_path = Path(row.output_dir) / "pairwise_kld_heatmap.png"
 
         title = (
             "KLD Heatmap (Inter)\n"
