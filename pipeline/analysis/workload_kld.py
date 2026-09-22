@@ -13,6 +13,8 @@ Main features:
 - explicit xz base-corpora deduplication for duplicated ``can``/``sil`` rows
 - persisted artifacts per run combination (long CSV, matrix CSV, metadata JSON)
 - plotting from persisted matrices so recomputation is unnecessary
+- Dorn/HyPerf-companion coverage sets (complete S• and practical S◦), optionally
+  with BA ladder constraint or ``max_set_size`` cap
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ from scipy.spatial import cKDTree
 
 DEFAULT_METRIC_COL = "Inter"
 DEFAULT_KLD_THRESHOLD = 0.5
+DEFAULT_SATURATION_FRACTION = 0.10
 _XZ_BASE_CORPORA = frozenset({"can", "sil"})
 _RUN_META_KEYS = ("system", "target_col", "model", "cp_method")
 
@@ -549,6 +552,7 @@ def _extract_workload_ladder_map(
     system: str,
     metric_col: str,
     run_key: str,
+    required: bool = True,
 ) -> tuple[dict[str, str], dict[str, list[str]]]:
     """Extract a workload -> analysis_workload_ladder map from one run input."""
 
@@ -560,10 +564,12 @@ def _extract_workload_ladder_map(
         run_key=run_key,
     )
     if "analysis_workload_ladder" not in prepared_df.columns:
-        raise ValueError(
-            f"{run_key}: column 'analysis_workload_ladder' is required for ladder-aware "
-            "coverage-set building."
-        )
+        if required:
+            raise ValueError(
+                f"{run_key}: column 'analysis_workload_ladder' is required for ladder-aware "
+                "coverage-set building."
+            )
+        return {}, {}
 
     ladder_df = prepared_df.loc[:, ["workload_id", "analysis_workload_ladder"]].copy()
     _ensure_no_nans(
@@ -590,6 +596,7 @@ def load_system_kld_coverage_frame(
     output_root: Path,
     *,
     system: str,
+    require_ladder_map: bool = True,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Load and combine persisted KLD artifacts for one system.
 
@@ -625,6 +632,7 @@ def load_system_kld_coverage_frame(
             system=str(system),
             metric_col=str(metadata.get("metric_col", DEFAULT_METRIC_COL)),
             run_key=run_key,
+            required=require_ladder_map,
         )
 
         if pairwise_df.empty:
@@ -700,6 +708,11 @@ def load_system_kld_coverage_frame(
             f"but found {len(combined_df)}."
         )
 
+    ladder_map_for_eligible = {
+        workload_id: workload_to_ladder[workload_id]
+        for workload_id in eligible_workloads
+        if workload_id in workload_to_ladder
+    }
     meta = {
         "system": str(system),
         "coverage_units": sorted(metadata_by_unit),
@@ -712,10 +725,8 @@ def load_system_kld_coverage_frame(
         "n_ambiguous_ladder_workloads": int(len(ambiguous_ladder_workloads)),
         "eligible_workloads": eligible_workloads,
         "n_eligible_workloads": int(len(eligible_workloads)),
-        "workload_to_ladder": {
-            workload_id: workload_to_ladder[workload_id]
-            for workload_id in eligible_workloads
-        },
+        "workload_to_ladder": ladder_map_for_eligible,
+        "require_ladder_map": bool(require_ladder_map),
         "metadata_by_unit": metadata_by_unit,
     }
     return combined_df, meta
@@ -742,14 +753,78 @@ def _coverage_remaining_loss(
     )
 
 
+def coverage_frame_from_kld_matrix(
+    matrix_df: pd.DataFrame,
+    *,
+    coverage_unit: str = "matrix",
+) -> pd.DataFrame:
+    """Convert one square KLD matrix into a long Dorn-style coverage frame."""
+
+    if matrix_df.empty:
+        raise ValueError("Cannot build a coverage frame from an empty KLD matrix.")
+    if matrix_df.isna().any().any():
+        missing = int(matrix_df.isna().sum().sum())
+        raise ValueError(f"KLD matrix contains {missing} NaN cells.")
+
+    work_df = matrix_df.copy()
+    work_df.index = work_df.index.astype(str)
+    work_df.columns = work_df.columns.astype(str)
+    index_set = set(work_df.index)
+    column_set = set(work_df.columns)
+    if index_set != column_set:
+        raise ValueError(
+            "KLD matrix index/columns must contain the same workloads for coverage sets."
+        )
+
+    long_df = (
+        work_df.stack()
+        .rename("kld")
+        .rename_axis(index=["workload_to_cover", "candidate_workload"])
+        .reset_index()
+    )
+    long_df["coverage_unit"] = str(coverage_unit)
+    long_df["kld"] = long_df["kld"].astype(float)
+    return long_df.loc[
+        :,
+        ["coverage_unit", "workload_to_cover", "candidate_workload", "kld"],
+    ].copy()
+
+
 def build_dorn_coverage_set(
     coverage_df: pd.DataFrame,
     *,
-    workload_to_ladder: dict[str, str],
     threshold: float = DEFAULT_KLD_THRESHOLD,
     max_set_size: int | None = None,
-) -> tuple[list[str], pd.DataFrame]:
-    """Build a Dorn-style greedy workload set from a combined coverage table."""
+    workload_to_ladder: dict[str, str] | None = None,
+    use_ladder_constraint: bool = False,
+    saturation_fraction: float = DEFAULT_SATURATION_FRACTION,
+) -> dict[str, Any]:
+    """Build Dorn-style greedy coverage sets from a combined coverage table.
+
+    Mirrors ``greedy_representation_set_generation`` from the HyPerf companion
+    (Dorn et al.): greedily add the workload that minimizes remaining information
+    loss; remove cells covered at ``kld < threshold``; stop when nothing remains
+    coverable below the threshold.
+
+    Returns both:
+    - ``complete_set`` / ``S•``: full greedy sequence until stopping
+    - ``practical_set`` / ``S◦``: prefix whose size is set by the companion
+      saturation rule (reduction falls below ``saturation_fraction`` of the
+      remaining loss after the first selected workload)
+
+    Note: the companion sets the practical size to the iteration that *triggers*
+    saturation (including that workload), while the paper text says "previous
+    iteration". This implementation follows the companion code.
+
+    Parameters
+    ----------
+    max_set_size:
+        Optional hard cap (previous BA behaviour). ``None`` runs until the
+        companion stop condition.
+    use_ladder_constraint:
+        If True, at most one workload per ``analysis_workload_ladder`` may enter
+        the set (BA extension; not in the companion). Requires ``workload_to_ladder``.
+    """
 
     required_cols = {"coverage_unit", "workload_to_cover", "candidate_workload", "kld"}
     _validate_required_columns(
@@ -762,17 +837,31 @@ def build_dorn_coverage_set(
         cols=["coverage_unit", "workload_to_cover", "candidate_workload", "kld"],
         label="build_dorn_coverage_set",
     )
-
-    all_workloads = sorted(coverage_df["candidate_workload"].astype(str).unique().tolist())
-    missing_ladders = sorted(set(all_workloads).difference(workload_to_ladder))
-    if missing_ladders:
+    if saturation_fraction < 0:
         raise ValueError(
-            "Missing analysis_workload_ladder mapping for candidate workloads: "
-            f"{missing_ladders}"
+            f"saturation_fraction must be >= 0, got {saturation_fraction}"
         )
-    if max_set_size is None:
-        max_set_size = len(all_workloads)
-    if max_set_size < 1:
+
+    all_workloads = sorted(
+        coverage_df["candidate_workload"].astype(str).unique().tolist()
+    )
+    if use_ladder_constraint:
+        if not workload_to_ladder:
+            raise ValueError(
+                "use_ladder_constraint=True requires a non-empty workload_to_ladder map."
+            )
+        missing_ladders = sorted(set(all_workloads).difference(workload_to_ladder))
+        if missing_ladders:
+            raise ValueError(
+                "Missing analysis_workload_ladder mapping for candidate workloads: "
+                f"{missing_ladders}"
+            )
+        ladder_map = {str(k): str(v) for k, v in workload_to_ladder.items()}
+    else:
+        ladder_map = {}
+
+    effective_max = len(all_workloads) if max_set_size is None else int(max_set_size)
+    if effective_max < 1:
         raise ValueError(f"max_set_size must be >= 1, got {max_set_size}")
 
     remaining_df = coverage_df.copy()
@@ -781,10 +870,13 @@ def build_dorn_coverage_set(
         {
             "step": 0,
             "selected_workload": "No workloads",
+            "selected_ladder": None,
             "n_selected_workloads": 0,
             "n_covered_cells_this_step": None,
+            "information_loss_within_remaining": float("inf"),
             "information_loss": float("inf"),
             "information_loss_reduction": None,
+            "saturation_triggered": False,
             "unfinished_coverage_units": int(
                 remaining_df["coverage_unit"].astype(str).nunique()
             ),
@@ -793,19 +885,27 @@ def build_dorn_coverage_set(
             ),
         }
     ]
-    prev_loss = float("inf")
+    prev_remaining_loss = float("inf")
+    loss_after_first_env: float | None = None
+    practical_set_size: int | None = None
     id_cols = ["coverage_unit", "workload_to_cover"]
 
-    while (not remaining_df.empty) and (len(selected_workloads) < max_set_size):
+    while (not remaining_df.empty) and (len(selected_workloads) < effective_max):
+        # Companion early-stop: no remaining cell is coverable below threshold.
+        coverable = remaining_df.loc[remaining_df["kld"] < threshold]
+        if coverable.empty:
+            break
+
         covered_ladders = {
-            workload_to_ladder[workload_id]
+            ladder_map[workload_id]
             for workload_id in selected_workloads
+            if use_ladder_constraint
         }
         remaining_losses: dict[str, float] = {}
         for workload in all_workloads:
             if workload in selected_workloads:
                 continue
-            if workload_to_ladder[workload] in covered_ladders:
+            if use_ladder_constraint and ladder_map[workload] in covered_ladders:
                 continue
             remaining_losses[workload] = _coverage_remaining_loss(
                 remaining_df,
@@ -820,8 +920,9 @@ def build_dorn_coverage_set(
 
         covered_df = remaining_df.loc[
             (remaining_df["candidate_workload"].astype(str) == best_workload)
-            & (remaining_df["kld"] < threshold)
-        , id_cols].drop_duplicates()
+            & (remaining_df["kld"] < threshold),
+            id_cols,
+        ].drop_duplicates()
         n_covered = int(len(covered_df))
 
         if not covered_df.empty:
@@ -837,32 +938,138 @@ def build_dorn_coverage_set(
                 .reset_index(drop=True)
             )
 
-        current_loss = _coverage_remaining_loss(
+        if remaining_df.empty:
+            loss_within_remaining = 0.0
+        else:
+            loss_within_remaining = _coverage_remaining_loss(
+                remaining_df,
+                selected_workloads=selected_workloads,
+            )
+        loss_whole = _coverage_remaining_loss(
             coverage_df,
             selected_workloads=selected_workloads,
         )
-        loss_reduction = None if prev_loss == float("inf") else float(prev_loss - current_loss)
-        prev_loss = current_loss
+
+        saturation_triggered = False
+        if prev_remaining_loss == float("inf"):
+            loss_reduction = None
+            loss_after_first_env = float(loss_within_remaining)
+            practical_set_size = 1
+        else:
+            loss_reduction = float(prev_remaining_loss - loss_within_remaining)
+            # Companion: mark practical size on the triggering iteration (incl. that WL).
+            if (
+                practical_set_size == 1
+                and loss_after_first_env is not None
+                and loss_reduction < float(loss_after_first_env) * float(saturation_fraction)
+            ):
+                practical_set_size = int(len(selected_workloads))
+                saturation_triggered = True
+        prev_remaining_loss = float(loss_within_remaining)
 
         results.append(
             {
                 "step": int(len(selected_workloads)),
                 "selected_workload": best_workload,
-                "selected_ladder": workload_to_ladder[best_workload],
+                "selected_ladder": (
+                    ladder_map.get(best_workload) if use_ladder_constraint else None
+                ),
                 "n_selected_workloads": int(len(selected_workloads)),
                 "n_covered_cells_this_step": n_covered,
-                "information_loss": current_loss,
+                "information_loss_within_remaining": float(loss_within_remaining),
+                "information_loss": float(loss_whole),
                 "information_loss_reduction": loss_reduction,
+                "saturation_triggered": bool(saturation_triggered),
                 "unfinished_coverage_units": int(
                     remaining_df["coverage_unit"].astype(str).nunique()
-                ) if not remaining_df.empty else 0,
+                )
+                if not remaining_df.empty
+                else 0,
                 "unfinished_workloads": int(
                     remaining_df["workload_to_cover"].astype(str).nunique()
-                ) if not remaining_df.empty else 0,
+                )
+                if not remaining_df.empty
+                else 0,
             }
         )
 
-    return selected_workloads, pd.DataFrame(results)
+    if not selected_workloads:
+        practical_set_size = 0
+    elif practical_set_size is None:
+        practical_set_size = 1
+    practical_set_size = int(min(practical_set_size, len(selected_workloads)))
+
+    complete_set = list(selected_workloads)
+    practical_set = complete_set[:practical_set_size]
+    selection_log_df = pd.DataFrame(results)
+    coverage_completed = bool(
+        remaining_df.empty
+        or (
+            not selection_log_df.empty
+            and int(selection_log_df.iloc[-1]["unfinished_coverage_units"]) == 0
+        )
+    )
+
+    return {
+        "complete_set": complete_set,
+        "practical_set": practical_set,
+        "selected_workloads": complete_set,
+        "selection_log_df": selection_log_df,
+        "practical_set_size": int(practical_set_size),
+        "n_complete": int(len(complete_set)),
+        "n_practical": int(len(practical_set)),
+        "threshold": float(threshold),
+        "max_set_size": int(max_set_size) if max_set_size is not None else None,
+        "use_ladder_constraint": bool(use_ladder_constraint),
+        "saturation_fraction": float(saturation_fraction),
+        "coverage_completed": coverage_completed,
+    }
+
+
+def build_coverage_sets_from_kld_matrix(
+    matrix_df: pd.DataFrame,
+    *,
+    threshold: float = DEFAULT_KLD_THRESHOLD,
+    max_set_size: int | None = None,
+    workload_to_ladder: dict[str, str] | None = None,
+    use_ladder_constraint: bool = False,
+    saturation_fraction: float = DEFAULT_SATURATION_FRACTION,
+    coverage_unit: str = "matrix",
+) -> dict[str, Any]:
+    """Build Dorn-style coverage sets from one square KLD heatmap matrix."""
+
+    coverage_df = coverage_frame_from_kld_matrix(
+        matrix_df,
+        coverage_unit=coverage_unit,
+    )
+    result = build_dorn_coverage_set(
+        coverage_df,
+        threshold=threshold,
+        max_set_size=max_set_size,
+        workload_to_ladder=workload_to_ladder,
+        use_ladder_constraint=use_ladder_constraint,
+        saturation_fraction=saturation_fraction,
+    )
+    result["coverage_df"] = coverage_df
+    result["coverage_unit"] = str(coverage_unit)
+    return result
+
+
+def format_coverage_set_summary(
+    result: dict[str, Any],
+    *,
+    label: str | None = None,
+) -> str:
+    """Format complete/practical coverage sets for notebook printing."""
+
+    prefix = f"{label}: " if label else ""
+    complete = list(result.get("complete_set", result.get("selected_workloads", [])))
+    practical = list(result.get("practical_set", []))
+    lines = [
+        f"{prefix}S• complete (n={len(complete)}): {complete}",
+        f"{prefix}S◦ practical (n={len(practical)}): {practical}",
+    ]
+    return "\n".join(lines)
 
 
 def persist_system_coverage_set(
@@ -871,53 +1078,87 @@ def persist_system_coverage_set(
     system: str,
     threshold: float = DEFAULT_KLD_THRESHOLD,
     max_set_size: int | None = None,
+    use_ladder_constraint: bool = False,
+    saturation_fraction: float = DEFAULT_SATURATION_FRACTION,
+    require_ladder_map: bool | None = None,
+    artifact_tag: str | None = None,
 ) -> dict[str, Any]:
     """Build and persist one Dorn-style system coverage set from persisted KLD artifacts."""
+
+    if require_ladder_map is None:
+        require_ladder_map = bool(use_ladder_constraint)
 
     coverage_df, coverage_meta = load_system_kld_coverage_frame(
         output_root,
         system=system,
+        require_ladder_map=require_ladder_map,
     )
-    selected_workloads, selection_log_df = build_dorn_coverage_set(
+    coverage_result = build_dorn_coverage_set(
         coverage_df,
-        workload_to_ladder=coverage_meta["workload_to_ladder"],
         threshold=threshold,
         max_set_size=max_set_size,
+        workload_to_ladder=coverage_meta.get("workload_to_ladder") or None,
+        use_ladder_constraint=use_ladder_constraint,
+        saturation_fraction=saturation_fraction,
     )
+    complete_set = list(coverage_result["complete_set"])
+    practical_set = list(coverage_result["practical_set"])
+    selection_log_df = coverage_result["selection_log_df"]
 
     coverage_root = Path(output_root) / "coverage_sets" / slugify_path_part(system)
+    if artifact_tag:
+        coverage_root = coverage_root / slugify_path_part(artifact_tag)
     coverage_root.mkdir(parents=True, exist_ok=True)
 
     coverage_csv = coverage_root / "coverage_input.csv"
     selection_log_csv = coverage_root / "coverage_selection_log.csv"
     selected_json = coverage_root / "coverage_selected_workloads.json"
+    complete_json = coverage_root / "coverage_complete_set.json"
+    practical_json = coverage_root / "coverage_practical_set.json"
     metadata_json = coverage_root / "coverage_metadata.json"
 
     coverage_df.to_csv(coverage_csv, index=False)
     selection_log_df.to_csv(selection_log_csv, index=False)
     with selected_json.open("w", encoding="utf-8") as handle:
-        json.dump(selected_workloads, handle, indent=2)
+        json.dump(complete_set, handle, indent=2)
+    with complete_json.open("w", encoding="utf-8") as handle:
+        json.dump(complete_set, handle, indent=2)
+    with practical_json.open("w", encoding="utf-8") as handle:
+        json.dump(practical_set, handle, indent=2)
 
+    ladder_map = coverage_meta.get("workload_to_ladder", {})
     metadata = {
         "system": str(system),
+        "artifact_tag": str(artifact_tag) if artifact_tag is not None else None,
         "threshold": float(threshold),
         "max_set_size": (
             int(max_set_size) if max_set_size is not None else None
         ),
-        "selected_workloads": selected_workloads,
+        "use_ladder_constraint": bool(use_ladder_constraint),
+        "saturation_fraction": float(saturation_fraction),
+        "selected_workloads": complete_set,
+        "complete_set": complete_set,
+        "practical_set": practical_set,
+        "n_selected_workloads": int(len(complete_set)),
+        "n_complete": int(len(complete_set)),
+        "n_practical": int(len(practical_set)),
+        "practical_set_size": int(coverage_result["practical_set_size"]),
         "selected_ladders": [
-            coverage_meta["workload_to_ladder"][workload_id]
-            for workload_id in selected_workloads
+            ladder_map[workload_id]
+            for workload_id in complete_set
+            if workload_id in ladder_map
         ],
-        "n_selected_workloads": int(len(selected_workloads)),
-        "coverage_completed": bool(
-            not selection_log_df.empty
-            and int(selection_log_df.iloc[-1]["unfinished_coverage_units"]) == 0
-        ),
-        **coverage_meta,
+        "coverage_completed": bool(coverage_result["coverage_completed"]),
+        **{
+            key: value
+            for key, value in coverage_meta.items()
+            if key != "metadata_by_unit"
+        },
         "coverage_input_csv": str(coverage_csv),
         "coverage_selection_log_csv": str(selection_log_csv),
         "coverage_selected_workloads_json": str(selected_json),
+        "coverage_complete_set_json": str(complete_json),
+        "coverage_practical_set_json": str(practical_json),
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
     }
     with metadata_json.open("w", encoding="utf-8") as handle:
@@ -925,14 +1166,19 @@ def persist_system_coverage_set(
 
     return {
         "system": str(system),
-        "selected_workloads": selected_workloads,
+        "complete_set": complete_set,
+        "practical_set": practical_set,
+        "selected_workloads": complete_set,
         "selection_log_df": selection_log_df,
         "coverage_df": coverage_df,
+        "coverage_result": coverage_result,
         "metadata": metadata,
         "coverage_root": coverage_root,
         "coverage_csv": coverage_csv,
         "selection_log_csv": selection_log_csv,
         "selected_json": selected_json,
+        "complete_json": complete_json,
+        "practical_json": practical_json,
         "metadata_json": metadata_json,
     }
 
@@ -1010,7 +1256,11 @@ def plot_persisted_kld_heatmaps(
     save: bool = True,
     figure_root: Path | None = None,
     systems: list[str] | tuple[str, ...] | None = None,
-) -> list[Path]:
+    compute_coverage_sets: bool = False,
+    coverage_max_set_size: int | None = None,
+    coverage_use_ladder_constraint: bool = False,
+    coverage_saturation_fraction: float = DEFAULT_SATURATION_FRACTION,
+) -> list[Path] | tuple[list[Path], list[dict[str, Any]]]:
     """Load persisted KLD matrices from the manifest and render all heatmaps.
 
     If ``figure_root`` is set, PNGs are written there with unique names
@@ -1019,6 +1269,10 @@ def plot_persisted_kld_heatmaps(
     inside the corresponding run ``output_dir``.
 
     If ``systems`` is set, only matching manifest rows are plotted.
+
+    When ``compute_coverage_sets`` is True, Dorn-style S•/S◦ sets are computed
+    per heatmap matrix (no ladder constraint by default) and returned alongside
+    the figure paths. Summaries are printed after each plot.
     """
 
     manifest_df = load_kld_manifest(output_root)
@@ -1033,6 +1287,7 @@ def plot_persisted_kld_heatmaps(
             )
 
     figure_paths: list[Path] = []
+    coverage_results: list[dict[str, Any]] = []
 
     for row in manifest_df.itertuples(index=False):
         matrix_csv = Path(row.matrix_csv)
@@ -1070,4 +1325,30 @@ def plot_persisted_kld_heatmaps(
         if saved_path is not None:
             figure_paths.append(saved_path)
 
+        if compute_coverage_sets:
+            unit_label = (
+                f"{row.system} | {row.target_col} | {row.model} | {row.cp_method}"
+            )
+            coverage_result = build_coverage_sets_from_kld_matrix(
+                matrix_df,
+                threshold=threshold,
+                max_set_size=coverage_max_set_size,
+                use_ladder_constraint=coverage_use_ladder_constraint,
+                saturation_fraction=coverage_saturation_fraction,
+                coverage_unit=unit_label,
+            )
+            coverage_result["system"] = str(row.system)
+            coverage_result["target_col"] = str(row.target_col)
+            coverage_result["model"] = str(row.model)
+            coverage_result["cp_method"] = str(row.cp_method)
+            coverage_result["matrix_csv"] = str(matrix_csv)
+            coverage_result["figure_path"] = (
+                str(saved_path) if saved_path is not None else None
+            )
+            coverage_results.append(coverage_result)
+            print(format_coverage_set_summary(coverage_result, label=unit_label))
+            print()
+
+    if compute_coverage_sets:
+        return figure_paths, coverage_results
     return figure_paths
