@@ -5,6 +5,7 @@ and interval width (``Inter``). Supports:
 
 - Scatter + rolling-mean guide vs Mixed-Radix ``config_code`` / observed-dense rank
 - 2x2 comparison grids: ``config_rank`` (left) vs Mixed-Radix (right)
+- 2x2 model × CP grids for Inter vs Mixed-Radix (RQ1.1-style layout)
 
 Modes for Mixed-Radix data prep:
 
@@ -213,6 +214,205 @@ def add_rolling_mean(
     return result_df
 
 
+LOG_SCALE_PERFORMANCE_SYSTEMS = frozenset({"jump3r", "xz"})
+
+# RQ1.1-style model × CP grid layout (rows = models, cols = CP methods).
+MODEL_CP_GRID_MODEL_ROWS: tuple[tuple[str, str], ...] = (
+    ("lasso_regression", "Lasso-Regression"),
+    ("random_forest", "Random Forest"),
+)
+
+
+def resolve_split_localized_cp(cp_methods: Sequence[Any]) -> str:
+    """Pick the split-localized CP method key (unique or most frequent label)."""
+
+    split_methods = sorted(
+        {
+            str(method)
+            for method in cp_methods
+            if str(method) == "split_localized"
+            or str(method).startswith("split_localized_")
+        }
+    )
+    if not split_methods:
+        raise ValueError("No split_localized* cp_method found")
+    if len(split_methods) == 1:
+        return split_methods[0]
+    # Deterministic fallback when multiple variants appear in a summary table.
+    return split_methods[-1]
+
+
+def draw_line_smooth_panel(
+    ax: Any,
+    df: pd.DataFrame,
+    *,
+    x_col: str,
+    y_col: str,
+    y_smooth_col: str,
+    hue_col: str,
+    hue_order: Sequence[Any],
+    collect_legend: bool = False,
+) -> None:
+    """Draw raw (transparent) + smoothed line series onto ``ax``."""
+
+    hue_order_list = list(hue_order)
+    sns.lineplot(
+        data=df,
+        x=x_col,
+        y=y_col,
+        hue=hue_col,
+        hue_order=hue_order_list,
+        linewidth=0.8,
+        alpha=0.25,
+        legend=False,
+        ax=ax,
+    )
+    sns.lineplot(
+        data=df,
+        x=x_col,
+        y=y_smooth_col,
+        hue=hue_col,
+        hue_order=hue_order_list,
+        linewidth=2.0,
+        legend=collect_legend,
+        ax=ax,
+    )
+    ax.grid(True, axis="y", alpha=0.3)
+
+
+def draw_scatter_smooth_panel(
+    ax: Any,
+    df: pd.DataFrame,
+    *,
+    x_col: str,
+    y_col: str,
+    y_smooth_col: str,
+    hue_col: str,
+    hue_order: Sequence[Any],
+    collect_legend: bool = False,
+) -> None:
+    """Draw scatter points + smoothed guide line onto ``ax``."""
+
+    hue_order_list = list(hue_order)
+    sns.scatterplot(
+        data=df,
+        x=x_col,
+        y=y_col,
+        hue=hue_col,
+        hue_order=hue_order_list,
+        s=16,
+        alpha=0.25,
+        legend=False,
+        ax=ax,
+    )
+    sns.lineplot(
+        data=df,
+        x=x_col,
+        y=y_smooth_col,
+        hue=hue_col,
+        hue_order=hue_order_list,
+        linewidth=2.0,
+        legend=collect_legend,
+        ax=ax,
+    )
+    ax.grid(True, axis="y", alpha=0.3)
+
+
+def _show_figure_with_shared_legend(
+    fig: Any,
+    *,
+    legend_ax: Any,
+    legend_title: str,
+    n_groups: int,
+    title: str,
+    axes_to_clear: Sequence[Any],
+) -> None:
+    """Attach one shared legend and display the figure."""
+
+    handles, labels = legend_ax.get_legend_handles_labels()
+    for ax in axes_to_clear:
+        if ax.legend_ is not None:
+            ax.legend_.remove()
+    fig.legend(
+        handles,
+        labels,
+        title=legend_title,
+        bbox_to_anchor=(1.02, 0.98),
+        loc="upper left",
+        ncol=1 if n_groups <= 12 else 2,
+    )
+    fig.suptitle(title)
+    plt.tight_layout(rect=[0, 0, 0.88, 0.96])
+    plt.show()
+
+
+def attach_config_rank_by_reference_performance(
+    performance_df: pd.DataFrame,
+    inter_df: pd.DataFrame,
+    *,
+    group_col: str,
+) -> tuple[pd.DataFrame, pd.DataFrame, list[Any], str]:
+    """Order configs by ascending performance of the alphabetically first group."""
+
+    group_values = sorted(performance_df[group_col].dropna().unique().tolist())
+    if not group_values:
+        raise ValueError("No valid groups for config_rank ordering.")
+
+    reference_group = group_values[0]
+    reference_df = (
+        performance_df.loc[
+            performance_df[group_col] == reference_group,
+            ["config_id", "y_value"],
+        ]
+        .drop_duplicates(subset=["config_id"])
+        .sort_values(["y_value", "config_id"])
+        .reset_index(drop=True)
+    )
+    config_order = reference_df["config_id"].tolist()
+    remaining_configs = sorted(
+        set(performance_df["config_id"].unique()).difference(config_order)
+    )
+    config_order.extend(remaining_configs)
+    config_rank = {config_id: rank for rank, config_id in enumerate(config_order)}
+
+    performance_ranked = performance_df.copy()
+    performance_ranked["config_rank"] = performance_ranked["config_id"].map(config_rank)
+    performance_ranked = performance_ranked.sort_values([group_col, "config_rank"])
+
+    inter_ranked = inter_df.copy()
+    inter_ranked["config_rank"] = inter_ranked["config_id"].map(config_rank)
+    inter_ranked = inter_ranked.sort_values([group_col, "config_rank"])
+    return performance_ranked, inter_ranked, group_values, reference_group
+
+
+def filter_excluded_analysis_ladders(
+    sample_df: pd.DataFrame,
+    *,
+    excluded_ladders: frozenset[str] | set[str] | Sequence[str],
+    run_key: str = "",
+) -> pd.DataFrame:
+    """Drop rows whose ``analysis_workload_ladder`` is in ``excluded_ladders``."""
+
+    excluded = frozenset(excluded_ladders)
+    if not excluded:
+        return sample_df
+    if "analysis_workload_ladder" not in sample_df.columns:
+        raise ValueError(
+            f"{run_key or 'sample'}: cannot exclude ladders without "
+            "analysis_workload_ladder column"
+        )
+    n_before = len(sample_df)
+    filtered = sample_df[
+        ~sample_df["analysis_workload_ladder"].isin(excluded)
+    ].copy()
+    label = run_key or "sample"
+    print(
+        f"{label}: schliesse Ladders aus {sorted(excluded)} "
+        f"({n_before} -> {len(filtered)} Zeilen)"
+    )
+    return filtered
+
+
 def plot_scatter_performance_inter(
     *,
     performance_df: pd.DataFrame,
@@ -228,8 +428,9 @@ def plot_scatter_performance_inter(
     x_col: str,
     x_label: str,
 ) -> None:
-    """Render dual-axis scatter + rolling-mean lines vs ``config_code``."""
+    """Render dual-axis scatter + rolling-mean lines vs Mixed-Radix x."""
 
+    hue_order_list = list(hue_order)
     performance_df = add_rolling_mean(
         performance_df,
         group_col=hue_col,
@@ -247,75 +448,41 @@ def plot_scatter_performance_inter(
         x_col=x_col,
     )
 
-    n_groups = len(hue_order)
     fig, (ax_top, ax_bottom) = plt.subplots(2, 1, sharex=True, figsize=(14, 12))
-
-    sns.scatterplot(
-        data=performance_df,
-        x=x_col,
-        y="y_value",
-        hue=hue_col,
-        hue_order=list(hue_order),
-        s=16,
-        alpha=0.25,
-        legend=False,
-        ax=ax_top,
+    draw_scatter_smooth_panel(
+        ax_top,
+        performance_df,
+        x_col=x_col,
+        y_col="y_value",
+        y_smooth_col="y_value_smooth",
+        hue_col=hue_col,
+        hue_order=hue_order_list,
+        collect_legend=True,
     )
-    sns.lineplot(
-        data=performance_df,
-        x=x_col,
-        y="y_value_smooth",
-        hue=hue_col,
-        hue_order=list(hue_order),
-        linewidth=2.0,
-        ax=ax_top,
+    draw_scatter_smooth_panel(
+        ax_bottom,
+        inter_df,
+        x_col=x_col,
+        y_col="inter_value",
+        y_smooth_col="inter_value_smooth",
+        hue_col=hue_col,
+        hue_order=hue_order_list,
+        collect_legend=False,
     )
-    if system_name in {"jump3r", "xz"}:
+    if system_name in LOG_SCALE_PERFORMANCE_SYSTEMS:
         ax_top.set_yscale("log")
     ax_top.set_ylabel(performance_label)
     ax_top.set_xlabel("")
-    ax_top.grid(True, axis="y", alpha=0.3)
-
-    sns.scatterplot(
-        data=inter_df,
-        x=x_col,
-        y="inter_value",
-        hue=hue_col,
-        hue_order=list(hue_order),
-        s=16,
-        alpha=0.25,
-        legend=False,
-        ax=ax_bottom,
-    )
-    sns.lineplot(
-        data=inter_df,
-        x=x_col,
-        y="inter_value_smooth",
-        hue=hue_col,
-        hue_order=list(hue_order),
-        linewidth=2.0,
-        legend=False,
-        ax=ax_bottom,
-    )
     ax_bottom.set_xlabel(x_label)
     ax_bottom.set_ylabel(inter_label)
-    ax_bottom.grid(True, axis="y", alpha=0.3)
-
-    handles, labels = ax_top.get_legend_handles_labels()
-    if ax_top.legend_ is not None:
-        ax_top.legend_.remove()
-
-    fig.legend(
-        handles,
-        labels,
-        title=legend_title,
-        bbox_to_anchor=(1.02, 0.98),
-        loc="upper left",
-        ncol=1 if n_groups <= 12 else 2,
+    _show_figure_with_shared_legend(
+        fig,
+        legend_ax=ax_top,
+        legend_title=legend_title,
+        n_groups=len(hue_order_list),
+        title=title,
+        axes_to_clear=(ax_top, ax_bottom),
     )
-    fig.suptitle(title)
-    plt.tight_layout(rect=[0, 0, 0.88, 0.96])
-    plt.show()
 
 
 def plot_rank_and_encoded_comparison_grid(
@@ -350,8 +517,6 @@ def plot_rank_and_encoded_comparison_grid(
     """
 
     hue_order_list = list(hue_order)
-    n_groups = len(hue_order_list)
-
     rank_performance_df = add_rolling_mean(
         rank_performance_df,
         group_col=hue_col,
@@ -396,94 +561,48 @@ def plot_rank_and_encoded_comparison_grid(
     ax_perf_rank, ax_perf_enc = axes[0]
     ax_inter_rank, ax_inter_enc = axes[1]
 
-    # Left column: config_rank lineplots (transparent raw + bold smooth).
-    sns.lineplot(
-        data=rank_performance_df,
-        x=rank_x_col,
-        y="y_value",
-        hue=hue_col,
+    draw_line_smooth_panel(
+        ax_perf_rank,
+        rank_performance_df,
+        x_col=rank_x_col,
+        y_col="y_value",
+        y_smooth_col="y_value_smooth",
+        hue_col=hue_col,
         hue_order=hue_order_list,
-        linewidth=0.8,
-        alpha=0.25,
-        legend=False,
-        ax=ax_perf_rank,
+        collect_legend=True,
     )
-    sns.lineplot(
-        data=rank_performance_df,
-        x=rank_x_col,
-        y="y_value_smooth",
-        hue=hue_col,
+    draw_line_smooth_panel(
+        ax_inter_rank,
+        rank_inter_df,
+        x_col=rank_x_col,
+        y_col="inter_value",
+        y_smooth_col="inter_value_smooth",
+        hue_col=hue_col,
         hue_order=hue_order_list,
-        linewidth=2.0,
-        ax=ax_perf_rank,
+        collect_legend=False,
     )
-    sns.lineplot(
-        data=rank_inter_df,
-        x=rank_x_col,
-        y="inter_value",
-        hue=hue_col,
+    draw_scatter_smooth_panel(
+        ax_perf_enc,
+        encoded_performance_df,
+        x_col=encoded_x_col,
+        y_col="y_value",
+        y_smooth_col="y_value_smooth",
+        hue_col=hue_col,
         hue_order=hue_order_list,
-        linewidth=0.8,
-        alpha=0.25,
-        legend=False,
-        ax=ax_inter_rank,
+        collect_legend=False,
     )
-    sns.lineplot(
-        data=rank_inter_df,
-        x=rank_x_col,
-        y="inter_value_smooth",
-        hue=hue_col,
+    draw_scatter_smooth_panel(
+        ax_inter_enc,
+        encoded_inter_df,
+        x_col=encoded_x_col,
+        y_col="inter_value",
+        y_smooth_col="inter_value_smooth",
+        hue_col=hue_col,
         hue_order=hue_order_list,
-        linewidth=2.0,
-        legend=False,
-        ax=ax_inter_rank,
+        collect_legend=False,
     )
 
-    # Right column: Mixed-Radix scatter + smooth guide.
-    sns.scatterplot(
-        data=encoded_performance_df,
-        x=encoded_x_col,
-        y="y_value",
-        hue=hue_col,
-        hue_order=hue_order_list,
-        s=16,
-        alpha=0.25,
-        legend=False,
-        ax=ax_perf_enc,
-    )
-    sns.lineplot(
-        data=encoded_performance_df,
-        x=encoded_x_col,
-        y="y_value_smooth",
-        hue=hue_col,
-        hue_order=hue_order_list,
-        linewidth=2.0,
-        legend=False,
-        ax=ax_perf_enc,
-    )
-    sns.scatterplot(
-        data=encoded_inter_df,
-        x=encoded_x_col,
-        y="inter_value",
-        hue=hue_col,
-        hue_order=hue_order_list,
-        s=16,
-        alpha=0.25,
-        legend=False,
-        ax=ax_inter_enc,
-    )
-    sns.lineplot(
-        data=encoded_inter_df,
-        x=encoded_x_col,
-        y="inter_value_smooth",
-        hue=hue_col,
-        hue_order=hue_order_list,
-        linewidth=2.0,
-        legend=False,
-        ax=ax_inter_enc,
-    )
-
-    if system_name in {"jump3r", "xz"}:
+    if system_name in LOG_SCALE_PERFORMANCE_SYSTEMS:
         ax_perf_rank.set_yscale("log")
 
     ax_perf_rank.set_title("config_rank")
@@ -497,25 +616,114 @@ def plot_rank_and_encoded_comparison_grid(
     ax_inter_rank.set_xlabel(rank_x_label)
     ax_inter_enc.set_xlabel(encoded_x_label)
 
-    for ax in (ax_perf_rank, ax_perf_enc, ax_inter_rank, ax_inter_enc):
-        ax.grid(True, axis="y", alpha=0.3)
-
-    handles, labels = ax_perf_rank.get_legend_handles_labels()
-    for ax in (ax_perf_rank, ax_perf_enc, ax_inter_rank, ax_inter_enc):
-        if ax.legend_ is not None:
-            ax.legend_.remove()
-
-    fig.legend(
-        handles,
-        labels,
-        title=legend_title,
-        bbox_to_anchor=(1.02, 0.98),
-        loc="upper left",
-        ncol=1 if n_groups <= 12 else 2,
+    _show_figure_with_shared_legend(
+        fig,
+        legend_ax=ax_perf_rank,
+        legend_title=legend_title,
+        n_groups=len(hue_order_list),
+        title=title,
+        axes_to_clear=(ax_perf_rank, ax_perf_enc, ax_inter_rank, ax_inter_enc),
     )
-    fig.suptitle(title)
-    plt.tight_layout(rect=[0, 0, 0.88, 0.96])
-    plt.show()
+
+
+def plot_encoded_inter_model_cp_grid(
+    *,
+    panel_by_model_cp: Mapping[tuple[str, str], pd.DataFrame],
+    hue_col: str,
+    hue_order: Sequence[Any],
+    x_col: str,
+    x_label: str,
+    inter_label: str,
+    legend_title: str,
+    title: str,
+    smooth_window: int,
+    model_rows: Sequence[tuple[str, str]] | None = None,
+    cp_cols: Sequence[tuple[str, str]] | None = None,
+) -> None:
+    """Render Inter vs Mixed-Radix for all model × CP combinations (RQ1.1 layout).
+
+    Layout:
+        CV+ (left) | Split-Localized (right)
+        Lasso (top), Random Forest (bottom)
+
+    All panels share one y-axis and one x-axis; one shared legend.
+    """
+
+    rows = list(model_rows or MODEL_CP_GRID_MODEL_ROWS)
+    if cp_cols is None:
+        split_method = resolve_split_localized_cp(
+            [cp_method for _, cp_method in panel_by_model_cp]
+        )
+        cp_cols = [
+            ("cv_plus", "CV+"),
+            (split_method, "Split-Localized"),
+        ]
+    else:
+        cp_cols = list(cp_cols)
+
+    hue_order_list = list(hue_order)
+    fig, axes = plt.subplots(
+        len(rows),
+        len(cp_cols),
+        sharex=True,
+        sharey=True,
+        figsize=(18, 12),
+        constrained_layout=False,
+    )
+    if len(rows) == 1 and len(cp_cols) == 1:
+        axes = [[axes]]
+    elif len(rows) == 1:
+        axes = [list(axes)]
+    elif len(cp_cols) == 1:
+        axes = [[ax] for ax in axes]
+
+    legend_ax = axes[0][0]
+    flat_axes: list[Any] = []
+    for row_idx, (model_key, model_label) in enumerate(rows):
+        for col_idx, (cp_key, cp_label) in enumerate(cp_cols):
+            ax = axes[row_idx][col_idx]
+            flat_axes.append(ax)
+            panel_key = (model_key, cp_key)
+            if panel_key not in panel_by_model_cp:
+                ax.set_visible(False)
+                continue
+            panel_df = add_rolling_mean(
+                panel_by_model_cp[panel_key],
+                group_col=hue_col,
+                value_col="inter_value",
+                out_col="inter_value_smooth",
+                window=smooth_window,
+                x_col=x_col,
+            )
+            draw_scatter_smooth_panel(
+                ax,
+                panel_df,
+                x_col=x_col,
+                y_col="inter_value",
+                y_smooth_col="inter_value_smooth",
+                hue_col=hue_col,
+                hue_order=hue_order_list,
+                collect_legend=(row_idx == 0 and col_idx == 0),
+            )
+            if row_idx == 0:
+                ax.set_title(cp_label)
+            if col_idx == 0:
+                ax.set_ylabel(f"{inter_label}\n{model_label}")
+            else:
+                ax.set_ylabel("")
+            if row_idx == len(rows) - 1:
+                ax.set_xlabel(x_label)
+            else:
+                ax.set_xlabel("")
+
+    _show_figure_with_shared_legend(
+        fig,
+        legend_ax=legend_ax,
+        legend_title=legend_title,
+        n_groups=len(hue_order_list),
+        title=title,
+        axes_to_clear=flat_axes,
+    )
 
 
 def build_encoded_ladder_aggregate_plot_frames(
