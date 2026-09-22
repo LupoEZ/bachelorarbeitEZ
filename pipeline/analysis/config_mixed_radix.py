@@ -9,8 +9,11 @@ Encoding places follow the column order in the system config CSVs
 - ``binary``: single 0/1 column (base 2)
 - ``numeric_levels``: value mapped to index in ``levels`` (base = len(levels))
 - ``xor_group``: exactly one active column among a group (base = group size)
+- ``at_most_one``: zero or one active column among a group
+  (digit 0 = none; otherwise index+1; base = group size + 1)
 
-Inputs: config CSVs under ``ba_root`` (see ``default_config_csv_paths``).
+Inputs: config CSVs under ``ba_root`` for postgresql/xz, or the jump3r
+``sample.csv`` under the pipeline data tree (see ``default_config_csv_paths``).
 Outputs: DataFrame with columns ``config_id``, ``config_code``.
 
 Used by RQ notebooks (e.g. ``RQ2_3_uq_local_effetcs.ipynb``).
@@ -24,7 +27,9 @@ from typing import Literal
 
 import pandas as pd
 
-PlaceKind = Literal["binary", "numeric_levels", "xor_group"]
+from utils.project_paths import pipeline_root_from_ba_root
+
+PlaceKind = Literal["binary", "numeric_levels", "xor_group", "at_most_one"]
 
 
 @dataclass(frozen=True)
@@ -105,12 +110,51 @@ ENCODING_PLACES_BY_SYSTEM: dict[str, tuple[EncodingPlace, ...]] = {
         EncodingPlace("deltaDist64", "binary", ("deltaDist64",)),
         EncodingPlace("flushTimeout1500", "binary", ("flushTimeout1500",)),
     ),
+    # Places roughly follow sample.csv option order; mutually exclusive
+    # option groups are collapsed into xor_group / at_most_one digits.
+    "jump3r": (
+        EncodingPlace("NoRes", "binary", ("NoRes",)),
+        EncodingPlace("Downmix", "binary", ("Downmix",)),
+        EncodingPlace("MidSideStereo", "binary", ("MidSideStereo",)),
+        EncodingPlace("Freeformat", "binary", ("Freeformat",)),
+        EncodingPlace("CRC", "binary", ("CRC",)),
+        EncodingPlace("SwapBytes", "binary", ("SwapBytes",)),
+        EncodingPlace(
+            "replay_gain",
+            "xor_group",
+            ("NoReplayGain", "ReplayGainFast", "ReplayGainAccurate"),
+        ),
+        EncodingPlace(
+            "channel_mode",
+            "at_most_one",
+            ("Mono", "DualChannels", "Stereo", "JointStereo"),
+        ),
+        EncodingPlace(
+            "Resampling",
+            "numeric_levels",
+            ("Resampling",),
+            levels=(8.0, 22.0, 44.0, 48.0),
+        ),
+        EncodingPlace(
+            "CBR",
+            "numeric_levels",
+            ("CBR",),
+            levels=(8.0, 160.0, 320.0),
+        ),
+        EncodingPlace(
+            "VBRRange",
+            "numeric_levels",
+            ("VBRRange",),
+            levels=(0.0, 1.0, 2.0),
+        ),
+    ),
 }
 
 
 def default_config_csv_paths(ba_root: Path) -> dict[str, Path]:
-    """Return default config CSV paths relative to the BA measurement root."""
+    """Return default config CSV paths relative to the BA / pipeline roots."""
 
+    pipeline_root = pipeline_root_from_ba_root(ba_root)
     return {
         "postgresql": (
             ba_root
@@ -127,6 +171,8 @@ def default_config_csv_paths(ba_root: Path) -> dict[str, Path]:
             / "xz-configs"
             / "xz-configs-all.csv"
         ),
+        # jump3r options live in the Mühlbauer sample table (not under ba_root).
+        "jump3r": pipeline_root / "data" / "raw" / "jump3r" / "sample.csv",
     }
 
 
@@ -139,6 +185,9 @@ def place_base(place: EncodingPlace) -> int:
         return len(place.levels)
     if place.kind == "xor_group":
         return len(place.columns)
+    if place.kind == "at_most_one":
+        # Digit 0 = no option active; digits 1..n map to columns[0..n-1].
+        return len(place.columns) + 1
     raise ValueError(f"Unknown PlaceKind: {place.kind}")
 
 
@@ -170,6 +219,17 @@ def digit_from_row(row: pd.Series, place: EncodingPlace) -> int:
                 f"{place.name}: expected exactly one active option, active={active}"
             )
         return active[0]
+
+    if place.kind == "at_most_one":
+        # Zero or one option may be active; digit 0 encodes the empty selection.
+        active = [idx for idx, col in enumerate(place.columns) if int(row[col]) == 1]
+        if len(active) > 1:
+            raise ValueError(
+                f"{place.name}: expected at most one active option, active={active}"
+            )
+        if not active:
+            return 0
+        return active[0] + 1
 
     raise ValueError(f"Unknown PlaceKind: {place.kind}")
 
@@ -205,18 +265,21 @@ def build_config_code_lookup(
     """Build a unique ``config_id`` -> ``config_code`` lookup for one system.
 
     Args:
-        system_name: Software system key (e.g. ``postgresql``, ``xz``).
+        system_name: Software system key (e.g. ``postgresql``, ``xz``, ``jump3r``).
         ba_root: BA measurement root; required when ``config_csv`` is omitted.
         config_csv: Optional explicit path to the config CSV.
         places: Optional encoding places; defaults to ``ENCODING_PLACES_BY_SYSTEM``.
 
     Returns:
         DataFrame with columns ``config_id``, ``config_code``, sorted by code.
+        Multiple ``config_id`` values may share one ``config_code`` when the
+        config CSV repeats identical option combinations.
 
     Raises:
         KeyError: Unknown system without explicit ``places`` / ``config_csv``.
         FileNotFoundError: Config CSV missing.
-        ValueError: Missing columns, duplicate ids/codes, or invalid place values.
+        ValueError: Missing columns, duplicate ids, colliding feature encodings,
+            or invalid place values.
     """
 
     if places is None:
@@ -244,9 +307,8 @@ def build_config_code_lookup(
     if missing_cols:
         raise ValueError(f"{system_name}: config CSV missing columns: {missing_cols}")
 
-    lookup_df = config_df.loc[
-        :, ["config_id", *(col for place in places for col in place.columns)]
-    ].copy()
+    feature_cols = [col for place in places for col in place.columns]
+    lookup_df = config_df.loc[:, ["config_id", *feature_cols]].copy()
     lookup_df["config_id"] = lookup_df["config_id"].astype(str)
     lookup_df["config_code"] = lookup_df.apply(
         lambda row: encode_config_row(row, places), axis=1
@@ -254,8 +316,17 @@ def build_config_code_lookup(
 
     if lookup_df["config_id"].duplicated().any():
         raise ValueError(f"{system_name}: duplicate config_id in config CSV")
-    if lookup_df["config_code"].duplicated().any():
-        raise ValueError(f"{system_name}: config_code is not unique")
+
+    # Codes must be injective over feature vectors. Duplicate codes are allowed
+    # when the CSV repeats the same option combination under different config_ids
+    # (observed for jump3r sample.csv).
+    n_unique_codes = int(lookup_df["config_code"].nunique())
+    n_unique_feature_vectors = int(lookup_df[feature_cols].drop_duplicates().shape[0])
+    if n_unique_codes != n_unique_feature_vectors:
+        raise ValueError(
+            f"{system_name}: config_code collides across distinct feature vectors "
+            f"(n_codes={n_unique_codes}, n_feature_vectors={n_unique_feature_vectors})"
+        )
 
     return (
         lookup_df[["config_id", "config_code"]]

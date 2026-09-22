@@ -31,12 +31,21 @@ PlotXAxisMode = Literal["config_code", "observed_dense"]
 
 # Shared default across RQ2.3 / planned RQ1.2 / RQ2.1 callers.
 DEFAULT_SMOOTH_WINDOW_BY_SYSTEM: dict[str, int] = {
+    "jump3r": 25,
     "postgresql": 10,
     "xz": 50,
 }
 
 # Default selection used by RQ1.2 random-workload plots (encoded variant).
 DEFAULT_SELECTED_WORKLOADS_BY_SYSTEM: dict[str, tuple[str, ...]] = {
+    "jump3r": (
+        "beethoven.wav",
+        "dual-channel.wav",
+        "helix.wav",
+        "single-channel.wav",
+        "speech.wav",
+        "sweep.wav",
+    ),
     "postgresql": (
         "smallbank_weights_balance_mix09",
         "tpcc_scalefactor_sf16",
@@ -258,7 +267,7 @@ def plot_scatter_performance_inter(
         linewidth=2.0,
         ax=ax_top,
     )
-    if system_name == "xz":
+    if system_name in {"jump3r", "xz"}:
         ax_top.set_yscale("log")
     ax_top.set_ylabel(performance_label)
     ax_top.set_xlabel("")
