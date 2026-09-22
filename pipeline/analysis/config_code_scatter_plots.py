@@ -5,7 +5,7 @@ and interval width (``Inter``). Supports:
 
 - Scatter + rolling-mean guide vs Mixed-Radix ``config_code`` / observed-dense rank
 - 2x2 comparison grids: ``config_rank`` (left) vs Mixed-Radix (right)
-- 2x2 model × CP grids for Inter vs Mixed-Radix (RQ1.1-style layout)
+- Stacked model × CP panels for Inter vs Mixed-Radix (shared x for visual comparison)
 
 Modes for Mixed-Radix data prep:
 
@@ -22,6 +22,7 @@ Plotting is shown via Matplotlib; orchestration stays in the notebook.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
@@ -216,7 +217,10 @@ def add_rolling_mean(
 
 LOG_SCALE_PERFORMANCE_SYSTEMS = frozenset({"jump3r", "xz"})
 
-# RQ1.1-style model × CP grid layout (rows = models, cols = CP methods).
+# Relative padding around smooth-based y-limits (linear or log space).
+SMOOTH_YLIM_PAD_FRACTION = 0.05
+
+# Model × CP panel order: stacked top → bottom (model major, then CP).
 MODEL_CP_GRID_MODEL_ROWS: tuple[tuple[str, str], ...] = (
     ("lasso_regression", "Lasso-Regression"),
     ("random_forest", "Random Forest"),
@@ -240,6 +244,69 @@ def resolve_split_localized_cp(cp_methods: Sequence[Any]) -> str:
         return split_methods[0]
     # Deterministic fallback when multiple variants appear in a summary table.
     return split_methods[-1]
+
+
+def ylim_from_smooth_values(
+    *series: pd.Series,
+    pad_fraction: float = SMOOTH_YLIM_PAD_FRACTION,
+    log_scale: bool = False,
+) -> tuple[float, float] | None:
+    """Compute y-limits from smooth-series values plus padding (ignore raw outliers)."""
+
+    parts = [s.dropna() for s in series if s is not None and len(s)]
+    if not parts:
+        return None
+    values = pd.concat(parts, ignore_index=True)
+    if values.empty:
+        return None
+
+    if log_scale:
+        values = values[values > 0]
+        if values.empty:
+            return None
+        y_min = float(values.min())
+        y_max = float(values.max())
+        if y_min == y_max:
+            return (y_min / (1.0 + pad_fraction), y_max * (1.0 + pad_fraction))
+        log_min = math.log(y_min)
+        log_max = math.log(y_max)
+        span = log_max - log_min
+        return (
+            float(math.exp(log_min - pad_fraction * span)),
+            float(math.exp(log_max + pad_fraction * span)),
+        )
+
+    y_min = float(values.min())
+    y_max = float(values.max())
+    if y_min == y_max:
+        delta = abs(y_min) * pad_fraction if y_min != 0 else pad_fraction
+        return (y_min - delta, y_max + delta)
+    span = y_max - y_min
+    return (y_min - pad_fraction * span, y_max + pad_fraction * span)
+
+
+def apply_ylim_from_smooth(
+    axes: Sequence[Any],
+    dataframes: Sequence[pd.DataFrame],
+    *,
+    y_smooth_col: str,
+    pad_fraction: float = SMOOTH_YLIM_PAD_FRACTION,
+    log_scale: bool = False,
+) -> None:
+    """Set shared y-limits on ``axes`` from the union of smooth columns."""
+
+    series = [
+        df[y_smooth_col]
+        for df in dataframes
+        if y_smooth_col in df.columns and not df[y_smooth_col].isna().all()
+    ]
+    limits = ylim_from_smooth_values(
+        *series, pad_fraction=pad_fraction, log_scale=log_scale
+    )
+    if limits is None:
+        return
+    for ax in axes:
+        ax.set_ylim(*limits)
 
 
 def draw_line_smooth_panel(
@@ -469,8 +536,21 @@ def plot_scatter_performance_inter(
         hue_order=hue_order_list,
         collect_legend=False,
     )
-    if system_name in LOG_SCALE_PERFORMANCE_SYSTEMS:
+    use_log = system_name in LOG_SCALE_PERFORMANCE_SYSTEMS
+    if use_log:
         ax_top.set_yscale("log")
+    apply_ylim_from_smooth(
+        [ax_top],
+        [performance_df],
+        y_smooth_col="y_value_smooth",
+        log_scale=use_log,
+    )
+    apply_ylim_from_smooth(
+        [ax_bottom],
+        [inter_df],
+        y_smooth_col="inter_value_smooth",
+        log_scale=False,
+    )
     ax_top.set_ylabel(performance_label)
     ax_top.set_xlabel("")
     ax_bottom.set_xlabel(x_label)
@@ -514,6 +594,7 @@ def plot_rank_and_encoded_comparison_grid(
         right column: Mixed-Radix scatter + smooth (``encoded_x_col``)
 
     Rows share a y-axis; each column shares its x-axis. One figure legend.
+    Y-limits follow the smooth curves (plus padding), not raw/scatter outliers.
     """
 
     hue_order_list = list(hue_order)
@@ -602,8 +683,21 @@ def plot_rank_and_encoded_comparison_grid(
         collect_legend=False,
     )
 
-    if system_name in LOG_SCALE_PERFORMANCE_SYSTEMS:
+    use_log = system_name in LOG_SCALE_PERFORMANCE_SYSTEMS
+    if use_log:
         ax_perf_rank.set_yscale("log")
+    apply_ylim_from_smooth(
+        [ax_perf_rank, ax_perf_enc],
+        [rank_performance_df, encoded_performance_df],
+        y_smooth_col="y_value_smooth",
+        log_scale=use_log,
+    )
+    apply_ylim_from_smooth(
+        [ax_inter_rank, ax_inter_enc],
+        [rank_inter_df, encoded_inter_df],
+        y_smooth_col="inter_value_smooth",
+        log_scale=False,
+    )
 
     ax_perf_rank.set_title("config_rank")
     ax_perf_enc.set_title("Mixed-Radix (beobachtete Configs)")
@@ -640,13 +734,12 @@ def plot_encoded_inter_model_cp_grid(
     model_rows: Sequence[tuple[str, str]] | None = None,
     cp_cols: Sequence[tuple[str, str]] | None = None,
 ) -> None:
-    """Render Inter vs Mixed-Radix for all model × CP combinations (RQ1.1 layout).
+    """Render Inter vs Mixed-Radix for all model × CP combinations (stacked).
 
-    Layout:
-        CV+ (left) | Split-Localized (right)
-        Lasso (top), Random Forest (bottom)
+    Layout (top → bottom):
+        Lasso × CV+, Lasso × Split-Localized, RF × CV+, RF × Split-Localized
 
-    All panels share one y-axis and one x-axis; one shared legend.
+    All panels share x and y; y-limits follow the smooth curves (plus padding).
     """
 
     rows = list(model_rows or MODEL_CP_GRID_MODEL_ROWS)
@@ -661,60 +754,63 @@ def plot_encoded_inter_model_cp_grid(
     else:
         cp_cols = list(cp_cols)
 
+    panel_specs: list[tuple[str, str, str, str]] = []
+    for model_key, model_label in rows:
+        for cp_key, cp_label in cp_cols:
+            panel_specs.append((model_key, cp_key, model_label, cp_label))
+
     hue_order_list = list(hue_order)
+    n_panels = len(panel_specs)
     fig, axes = plt.subplots(
-        len(rows),
-        len(cp_cols),
+        n_panels,
+        1,
         sharex=True,
         sharey=True,
-        figsize=(18, 12),
+        figsize=(14, max(3.2 * n_panels, 10)),
         constrained_layout=False,
     )
-    if len(rows) == 1 and len(cp_cols) == 1:
-        axes = [[axes]]
-    elif len(rows) == 1:
-        axes = [list(axes)]
-    elif len(cp_cols) == 1:
-        axes = [[ax] for ax in axes]
+    if n_panels == 1:
+        axes = [axes]
 
-    legend_ax = axes[0][0]
-    flat_axes: list[Any] = []
-    for row_idx, (model_key, model_label) in enumerate(rows):
-        for col_idx, (cp_key, cp_label) in enumerate(cp_cols):
-            ax = axes[row_idx][col_idx]
-            flat_axes.append(ax)
-            panel_key = (model_key, cp_key)
-            if panel_key not in panel_by_model_cp:
-                ax.set_visible(False)
-                continue
-            panel_df = add_rolling_mean(
-                panel_by_model_cp[panel_key],
-                group_col=hue_col,
-                value_col="inter_value",
-                out_col="inter_value_smooth",
-                window=smooth_window,
-                x_col=x_col,
-            )
-            draw_scatter_smooth_panel(
-                ax,
-                panel_df,
-                x_col=x_col,
-                y_col="inter_value",
-                y_smooth_col="inter_value_smooth",
-                hue_col=hue_col,
-                hue_order=hue_order_list,
-                collect_legend=(row_idx == 0 and col_idx == 0),
-            )
-            if row_idx == 0:
-                ax.set_title(cp_label)
-            if col_idx == 0:
-                ax.set_ylabel(f"{inter_label}\n{model_label}")
-            else:
-                ax.set_ylabel("")
-            if row_idx == len(rows) - 1:
-                ax.set_xlabel(x_label)
-            else:
-                ax.set_xlabel("")
+    legend_ax = axes[0]
+    prepared_frames: list[pd.DataFrame] = []
+    visible_axes: list[Any] = []
+    for ax, (model_key, cp_key, model_label, cp_label) in zip(axes, panel_specs):
+        panel_key = (model_key, cp_key)
+        if panel_key not in panel_by_model_cp:
+            ax.set_visible(False)
+            continue
+        panel_df = add_rolling_mean(
+            panel_by_model_cp[panel_key],
+            group_col=hue_col,
+            value_col="inter_value",
+            out_col="inter_value_smooth",
+            window=smooth_window,
+            x_col=x_col,
+        )
+        prepared_frames.append(panel_df)
+        visible_axes.append(ax)
+        draw_scatter_smooth_panel(
+            ax,
+            panel_df,
+            x_col=x_col,
+            y_col="inter_value",
+            y_smooth_col="inter_value_smooth",
+            hue_col=hue_col,
+            hue_order=hue_order_list,
+            collect_legend=(ax is legend_ax),
+        )
+        ax.set_ylabel(f"{inter_label}\n{model_label} | {cp_label}")
+        ax.set_xlabel("")
+
+    if visible_axes:
+        visible_axes[-1].set_xlabel(x_label)
+        apply_ylim_from_smooth(
+            visible_axes,
+            prepared_frames,
+            y_smooth_col="inter_value_smooth",
+            log_scale=False,
+        )
 
     _show_figure_with_shared_legend(
         fig,
@@ -722,7 +818,7 @@ def plot_encoded_inter_model_cp_grid(
         legend_title=legend_title,
         n_groups=len(hue_order_list),
         title=title,
-        axes_to_clear=flat_axes,
+        axes_to_clear=list(axes),
     )
 
 
