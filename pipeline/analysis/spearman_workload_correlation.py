@@ -7,6 +7,8 @@ Reusable helpers for RQ notebooks under ``analysis_notebooks/``:
 - Compute pairwise Spearman correlations (and p-values)
 - Rebuild symmetric entity x entity matrices
 - Optionally persist pairwise tables, matrices, and run metadata
+- Filter incomplete correlation matrices for Ward clustermaps
+  (aggressive any-NaN drop vs. diagonal-first for uncertainty)
 
 Inputs are in-memory DataFrames from the shared notebook ``runs`` object
 (``metrics_per_sample_df``). Callers choose scopes (all workloads, ladders,
@@ -26,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 from scipy.stats import spearmanr
 
@@ -306,7 +309,13 @@ def compute_spearman_corr_matrix(
 def drop_incomplete_corr_entities(
     corr_matrix_df: pd.DataFrame,
 ) -> tuple[pd.DataFrame, list[str]]:
-    """Drop entities with any NaN correlation (Ward linkage needs a complete matrix)."""
+    """Drop entities with any NaN correlation (Ward linkage needs a complete matrix).
+
+    Caution: if some entities are NaN against *everyone* (e.g. constant Inter →
+    NaN self-correlation), every other row also contains those NaNs and this
+    helper excludes the full matrix. Prefer
+    ``drop_nan_corr_entities_diagonal_first`` for uncertainty clustermaps.
+    """
 
     if corr_matrix_df.empty:
         return corr_matrix_df.copy(), []
@@ -321,6 +330,60 @@ def drop_incomplete_corr_entities(
     if not kept:
         return pd.DataFrame(), excluded
     return corr_matrix_df.loc[kept, kept].copy(), excluded
+
+
+def drop_nan_corr_entities_diagonal_first(
+    corr_matrix_df: pd.DataFrame,
+) -> tuple[pd.DataFrame, list[str]]:
+    """Drop NaN-inducing entities, starting with NaN self-correlations.
+
+    Primary rule (RQ1.3 uncertainty plots): exclude entities whose diagonal
+    entry is NaN (typical for constant Inter / no rank variation). Variable
+    entities often only have pairwise NaNs against those; after removing the
+    diagonal-NaN set the remaining matrix is usually complete.
+
+    Fallback: if NaNs remain, also drop any still-affected entities.
+    """
+
+    if corr_matrix_df.empty:
+        return corr_matrix_df.copy(), []
+
+    labeled_matrix_df = corr_matrix_df.copy()
+    labeled_matrix_df.index = labeled_matrix_df.index.astype(str)
+    labeled_matrix_df.columns = labeled_matrix_df.columns.astype(str)
+
+    diagonal_values = pd.Series(
+        np.diag(labeled_matrix_df.values),
+        index=labeled_matrix_df.index,
+    )
+    excluded = sorted(
+        str(entity_id)
+        for entity_id, diag_value in diagonal_values.items()
+        if pd.isna(diag_value)
+    )
+
+    # After removing constant / self-NaN entities, drop any remaining NaN rows.
+    provisional_keep = [
+        entity_id
+        for entity_id in labeled_matrix_df.index
+        if entity_id not in set(excluded)
+    ]
+    provisional_df = labeled_matrix_df.loc[provisional_keep, provisional_keep]
+    if provisional_df.isna().any().any():
+        extra_excluded = sorted(
+            str(entity_id)
+            for entity_id in provisional_df.index[provisional_df.isna().any(axis=1)]
+        )
+        excluded = sorted(set(excluded).union(extra_excluded))
+
+    kept = [
+        entity_id
+        for entity_id in labeled_matrix_df.index
+        if entity_id not in set(excluded)
+    ]
+    if not kept:
+        return pd.DataFrame(), excluded
+    return labeled_matrix_df.loc[kept, kept].copy(), excluded
 
 
 def persist_spearman_artifacts(
