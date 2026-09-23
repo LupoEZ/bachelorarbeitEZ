@@ -151,17 +151,20 @@ def _draw_ward_heatmap_panel(
     links=None,
     show_yticklabels: bool = True,
 ) -> Any:
-    """Draw one Ward dendrogram + masked heatmap into a subplot spec."""
+    """Draw one Ward dendrogram (left) + masked heatmap; labels optional on right."""
 
     if links is None:
         links = build_ward_linkage(corr_matrix_df)
 
+    # Dendrogram left of the heatmap; workload names (if shown) sit on the right
+    # so they do not cover the clustering branches.
+    dend_ratio = 0.22 if show_yticklabels else 0.14
     inner = gridspec.GridSpecFromSubplotSpec(
         1,
         2,
         subplot_spec=subplot_spec,
-        width_ratios=(0.18, 1.0),
-        wspace=0.05,
+        width_ratios=(dend_ratio, 1.0),
+        wspace=0.08 if show_yticklabels else 0.04,
     )
     ax_dend = fig.add_subplot(inner[0, 0])
     ax_heat = fig.add_subplot(inner[0, 1])
@@ -203,7 +206,12 @@ def _draw_ward_heatmap_panel(
     ax_heat.set_ylabel("")
     ax_heat.set_title(panel_title, fontsize=11)
     if show_yticklabels:
-        plt.setp(ax_heat.get_yticklabels(), rotation=0)
+        ax_heat.yaxis.tick_right()
+        ax_heat.tick_params(axis="y", which="both", length=0, pad=2)
+        plt.setp(ax_heat.get_yticklabels(), rotation=0, ha="left")
+    else:
+        ax_heat.tick_params(axis="y", which="both", length=0, labelleft=False)
+        ax_heat.set_yticklabels([])
     return ax_heat
 
 
@@ -213,6 +221,7 @@ def plot_spearman_clustermap_grid(
     nrows: int,
     ncols: int,
     context: str | None = None,
+    show_yticklabels: bool = True,
     save_path: Path | None = None,
     show: bool = True,
     dpi: int = 200,
@@ -221,8 +230,10 @@ def plot_spearman_clustermap_grid(
 
     Each ``panels`` entry needs ``corr_matrix_df`` and ``panel_title``.
     Optional ``links`` reuses a precomputed Ward tree. Empty / missing panels
-    leave the cell blank. Y-ticklabels are shown on every panel (leaf orders
-    differ). X-ticklabels are always hidden.
+    leave the cell blank. Per panel: dendrogram left; workload names (if
+    ``show_yticklabels``) on the right of the heatmap. X-ticklabels are always
+    hidden. Without labels, cells are more compact (for large all_workloads
+    matrices).
     """
 
     if nrows < 1 or ncols < 1:
@@ -235,16 +246,37 @@ def plot_spearman_clustermap_grid(
     if context:
         print(f"Spearman-Clustermaps | {context}")
 
-    cell_w = 4.2
-    cell_h = 3.8
-    fig = plt.figure(figsize=(cell_w * ncols + 0.8, cell_h * nrows))
+    max_n = 0
+    for panel in panels:
+        corr_matrix_df = panel.get("corr_matrix_df")
+        if corr_matrix_df is not None and not corr_matrix_df.empty:
+            max_n = max(max_n, int(corr_matrix_df.shape[0]))
+
+    if show_yticklabels:
+        # Wide cells + large wspace: right-side labels must clear the next dendrogram.
+        cell_w = 6.0
+        cell_h = 3.8
+        fig_w_pad = 2.4
+        wspace = 1.05
+        hspace = 0.45
+        cbar_ratio = 0.05
+    else:
+        # Compact unlabeled layout; grow slightly with matrix size.
+        cell_w = min(5.5, max(3.6, 0.035 * max_n + 3.2))
+        cell_h = cell_w
+        fig_w_pad = 1.0
+        wspace = 0.35
+        hspace = 0.35
+        cbar_ratio = 0.04
+
+    fig = plt.figure(figsize=(cell_w * ncols + fig_w_pad, cell_h * nrows))
     outer = gridspec.GridSpec(
         nrows,
         ncols + 1,
         figure=fig,
-        width_ratios=[1.0] * ncols + [0.06],
-        wspace=0.35,
-        hspace=0.35,
+        width_ratios=[1.0] * ncols + [cbar_ratio],
+        wspace=wspace,
+        hspace=hspace,
     )
 
     for idx, panel in enumerate(panels):
@@ -259,7 +291,7 @@ def plot_spearman_clustermap_grid(
             corr_matrix_df,
             panel_title=str(panel.get("panel_title", "")),
             links=panel.get("links"),
-            show_yticklabels=True,
+            show_yticklabels=show_yticklabels,
         )
 
     cax = fig.add_subplot(outer[:, -1])
@@ -506,6 +538,99 @@ def show_spearman_clustermaps_for_plot(
     return display_spearman_summary_table(summary_rows, context=context)
 
 
+def show_spearman_model_cp_grid_from_matrices(
+    jobs: Sequence[Mapping[str, Any]],
+    *,
+    system: str,
+    target_col: str,
+    metric_label: str = "Inter",
+    scope_key: str = "all_workloads",
+    show_yticklabels: bool = False,
+    save_path: Path | None = None,
+    model_rows: Sequence[tuple[str, str]] | None = None,
+) -> pd.DataFrame | None:
+    """Show a 2x2 Model×CP Spearman grid from precomputed corr/pvalue matrices.
+
+    ``jobs`` entries need ``corr_matrix_df``, ``pvalue_matrix_df``, ``model``,
+    ``cp_method``. Panel order matches Lasso/RF × CV+/Split. Useful for large
+    all_workloads matrices (typically ``show_yticklabels=False``).
+    """
+
+    if not jobs:
+        print(
+            f"Ueberspringe Model×CP-Spearman-Grid: keine Jobs | "
+            f"{system} | {target_col}"
+        )
+        return None
+
+    rows = list(model_rows or MODEL_CP_GRID_MODEL_ROWS)
+    split_method = resolve_split_localized_cp([job["cp_method"] for job in jobs])
+    cp_cols = [
+        ("cv_plus", "CV+"),
+        (split_method, "Split-Localized"),
+    ]
+    job_by_key = {(str(j["model"]), str(j["cp_method"])): j for j in jobs}
+
+    panels: list[dict[str, Any]] = []
+    summary_rows: list[dict[str, Any]] = []
+    context = f"{system} | {target_col} | {metric_label} | Model×CP | {scope_key}"
+
+    for model_key, model_label in rows:
+        for cp_key, cp_label in cp_cols:
+            job = job_by_key.get((model_key, cp_key))
+            panel_title = f"{model_label} | {cp_label}"
+            if job is None:
+                panels.append(
+                    {"corr_matrix_df": pd.DataFrame(), "panel_title": panel_title}
+                )
+                continue
+
+            corr_matrix_df = job["corr_matrix_df"]
+            pvalue_matrix_df = job["pvalue_matrix_df"]
+            if corr_matrix_df is None or corr_matrix_df.empty or corr_matrix_df.shape[0] < 2:
+                panels.append(
+                    {"corr_matrix_df": pd.DataFrame(), "panel_title": panel_title}
+                )
+                continue
+
+            n_entities = int(corr_matrix_df.shape[0])
+            panels.append(
+                {
+                    "corr_matrix_df": corr_matrix_df,
+                    "panel_title": f"{panel_title} (n={n_entities})",
+                }
+            )
+            summary_rows.append(
+                build_spearman_summary_row(
+                    system=system,
+                    target_col=target_col,
+                    model=str(job["model"]),
+                    cp_method=str(job["cp_method"]),
+                    metric_label=metric_label,
+                    corr_matrix_df=corr_matrix_df,
+                    pvalue_matrix_df=pvalue_matrix_df,
+                )
+            )
+
+    plotable = [p for p in panels if not p["corr_matrix_df"].empty]
+    if not plotable:
+        print(f"Ueberspringe Model×CP-Spearman-Grid: keine Matrizen | {context}")
+        return None
+
+    plot_spearman_clustermap_grid(
+        panels,
+        nrows=2,
+        ncols=2,
+        context=context,
+        show_yticklabels=show_yticklabels,
+        save_path=save_path,
+        show=True,
+    )
+    if not summary_rows:
+        return None
+    return display_spearman_summary_table(summary_rows, context=context)
+
+
 def show_spearman_uncertainty_model_cp_grid(
     jobs: Sequence[Mapping[str, Any]],
     *,
@@ -518,6 +643,7 @@ def show_spearman_uncertainty_model_cp_grid(
     analysis_scope_value: str,
     selected_entities: list[str] | None = None,
     model_rows: Sequence[tuple[str, str]] | None = None,
+    show_yticklabels: bool = True,
 ) -> pd.DataFrame | None:
     """Show 2x2 Inter Spearman clustermaps (Model×CP) plus a 4-row summary table.
 
@@ -532,92 +658,48 @@ def show_spearman_uncertainty_model_cp_grid(
         )
         return None
 
-    rows = list(model_rows or MODEL_CP_GRID_MODEL_ROWS)
-    split_method = resolve_split_localized_cp([job["cp_method"] for job in jobs])
-    cp_cols = [
-        ("cv_plus", "CV+"),
-        (split_method, "Split-Localized"),
-    ]
-    job_by_key = {(str(j["model"]), str(j["cp_method"])): j for j in jobs}
-
     metric_kind = "uncertainty"
     metric_col = DEFAULT_METRIC_COLUMNS[metric_kind]
-    panels: list[dict[str, Any]] = []
-    summary_rows: list[dict[str, Any]] = []
-    context = f"{system} | {target_col} | Inter | Model×CP | {scope_key}"
+    matrix_jobs: list[dict[str, Any]] = []
 
-    for model_key, model_label in rows:
-        for cp_key, cp_label in cp_cols:
-            job = job_by_key.get((model_key, cp_key))
-            panel_title = f"{model_label} | {cp_label}"
-            if job is None:
-                panels.append(
-                    {
-                        "corr_matrix_df": pd.DataFrame(),
-                        "panel_title": panel_title,
-                    }
-                )
-                continue
+    for job in jobs:
+        result = _compute_filtered_spearman_matrices(
+            job["sample_df"],
+            system=system,
+            run_info=job["run_info"],
+            run_key=str(job["run_key"]),
+            scope_key=scope_key,
+            analysis_scope=analysis_scope,
+            analysis_scope_value=analysis_scope_value,
+            metric_kind=metric_kind,
+            metric_col=metric_col,
+            group_col=group_col,
+            aggregate=aggregate,
+            selected_entities=(
+                list(job["selected_entities"])
+                if job.get("selected_entities") is not None
+                else selected_entities
+            ),
+            drop_nan_mode="diagonal_first",
+        )
+        if result is None:
+            continue
+        corr_matrix_df, pvalue_matrix_df = result
+        matrix_jobs.append(
+            {
+                "corr_matrix_df": corr_matrix_df,
+                "pvalue_matrix_df": pvalue_matrix_df,
+                "model": job["model"],
+                "cp_method": job["cp_method"],
+            }
+        )
 
-            result = _compute_filtered_spearman_matrices(
-                job["sample_df"],
-                system=system,
-                run_info=job["run_info"],
-                run_key=str(job["run_key"]),
-                scope_key=scope_key,
-                analysis_scope=analysis_scope,
-                analysis_scope_value=analysis_scope_value,
-                metric_kind=metric_kind,
-                metric_col=metric_col,
-                group_col=group_col,
-                aggregate=aggregate,
-                selected_entities=(
-                    list(job["selected_entities"])
-                    if job.get("selected_entities") is not None
-                    else selected_entities
-                ),
-                drop_nan_mode="diagonal_first",
-            )
-            if result is None:
-                panels.append(
-                    {
-                        "corr_matrix_df": pd.DataFrame(),
-                        "panel_title": panel_title,
-                    }
-                )
-                continue
-
-            corr_matrix_df, pvalue_matrix_df = result
-            panels.append(
-                {
-                    "corr_matrix_df": corr_matrix_df,
-                    "panel_title": panel_title,
-                }
-            )
-            summary_rows.append(
-                build_spearman_summary_row(
-                    system=system,
-                    target_col=target_col,
-                    model=str(job["model"]),
-                    cp_method=str(job["cp_method"]),
-                    metric_label=_metric_label(metric_kind),
-                    corr_matrix_df=corr_matrix_df,
-                    pvalue_matrix_df=pvalue_matrix_df,
-                )
-            )
-
-    plotable = [p for p in panels if not p["corr_matrix_df"].empty]
-    if not plotable:
-        print(f"Ueberspringe Inter Model×CP-Spearman-Grid: keine Matrizen | {context}")
-        return None
-
-    plot_spearman_clustermap_grid(
-        panels,
-        nrows=2,
-        ncols=2,
-        context=context,
-        show=True,
+    return show_spearman_model_cp_grid_from_matrices(
+        matrix_jobs,
+        system=system,
+        target_col=target_col,
+        metric_label=_metric_label(metric_kind),
+        scope_key=scope_key,
+        show_yticklabels=show_yticklabels,
+        model_rows=model_rows,
     )
-    if not summary_rows:
-        return None
-    return display_spearman_summary_table(summary_rows, context=context)
