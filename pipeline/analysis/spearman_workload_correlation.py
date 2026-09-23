@@ -6,6 +6,7 @@ Reusable helpers for RQ notebooks under ``analysis_notebooks/``:
 - Build entity frames that match line-plot grouping (raw or ladder means)
 - Compute pairwise Spearman correlations (and p-values)
 - Rebuild symmetric entity x entity matrices
+- Summarize off-diagonal correlation distributions (Lesoil RQ1-style)
 - Optionally persist pairwise tables, matrices, and run metadata
 - Filter incomplete correlation matrices for Ward clustermaps
   (aggressive any-NaN drop vs. diagonal-first for uncertainty)
@@ -227,6 +228,131 @@ def build_pairwise_matrix(pairwise_df: pd.DataFrame, value_col: str) -> pd.DataF
     return matrix_df
 
 
+def extract_strict_upper_triangle_values(matrix_df: pd.DataFrame) -> pd.Series:
+    """Return off-diagonal upper-triangle entries (row index > column index).
+
+    Matches Lesoil RQ1 ``describe(corr)``: diagonals excluded, each pair once.
+    """
+
+    if matrix_df.empty:
+        return pd.Series(dtype=float)
+
+    # Align to a common label order so (i, j) indexing is unambiguous.
+    labels = [str(x) for x in matrix_df.index.astype(str)]
+    aligned = matrix_df.copy()
+    aligned.index = aligned.index.astype(str)
+    aligned.columns = aligned.columns.astype(str)
+    aligned = aligned.loc[labels, labels]
+
+    values: list[float] = []
+    for i, row_label in enumerate(labels):
+        for j, col_label in enumerate(labels):
+            if i <= j:
+                continue
+            value = aligned.loc[row_label, col_label]
+            if pd.isna(value):
+                continue
+            values.append(float(value))
+    return pd.Series(values, dtype=float)
+
+
+def summarize_spearman_corr_distribution(
+    corr_matrix_df: pd.DataFrame,
+    *,
+    round_digits: int = 2,
+) -> pd.Series:
+    """Summarize pairwise Spearman correlations like Lesoil et al. RQ1.
+
+    Metrics (from ``Series.describe`` on the strict upper triangle):
+    ``count``, ``mean`` (Average), ``std``, ``min``, ``Q1``, ``Q2``, ``Q3``, ``max``.
+    """
+
+    offdiag = extract_strict_upper_triangle_values(corr_matrix_df)
+    if offdiag.empty:
+        return pd.Series(
+            {
+                "count": 0.0,
+                "mean": float("nan"),
+                "std": float("nan"),
+                "min": float("nan"),
+                "Q1": float("nan"),
+                "Q2": float("nan"),
+                "Q3": float("nan"),
+                "max": float("nan"),
+            },
+            dtype=float,
+        )
+
+    desc = offdiag.describe()
+    summary = pd.Series(
+        {
+            "count": float(desc["count"]),
+            "mean": float(desc["mean"]),
+            "std": float(desc["std"]),
+            "min": float(desc["min"]),
+            "Q1": float(desc["25%"]),
+            "Q2": float(desc["50%"]),
+            "Q3": float(desc["75%"]),
+            "max": float(desc["max"]),
+        },
+        dtype=float,
+    )
+    return np.round(summary, round_digits)
+
+
+def pct_spearman_p_above_threshold(
+    pvalue_matrix_df: pd.DataFrame,
+    *,
+    threshold: float = 0.05,
+) -> float:
+    """Share of off-diagonal Spearman p-values strictly greater than ``threshold``.
+
+    Lesoil RQ1 reports this as the proportion of "bad" p-values.
+    """
+
+    offdiag = extract_strict_upper_triangle_values(pvalue_matrix_df)
+    if offdiag.empty:
+        return float("nan")
+    return float((offdiag > threshold).sum() / len(offdiag))
+
+
+def compute_spearman_pairwise_and_matrices(
+    entity_metric_df: pd.DataFrame,
+    *,
+    system: str,
+    run_info: dict[str, Any],
+    run_key: str,
+    scope_key: str,
+    analysis_scope: str,
+    analysis_scope_value: str,
+    metric_kind: str,
+    metric_col: str,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Prepare metrics and return pairwise table plus corr/pvalue matrices."""
+
+    prepared_metric_df = prepare_scope_metric_df(
+        entity_metric_df,
+        system=system,
+        metric_kind=metric_kind,
+        metric_col=metric_col,
+        run_key=run_key,
+        scope_key=scope_key,
+    )
+    pairwise_df = compute_pairwise_spearman(
+        prepared_metric_df,
+        run_info=run_info,
+        run_key=run_key,
+        scope_key=scope_key,
+        analysis_scope=analysis_scope,
+        analysis_scope_value=analysis_scope_value,
+        metric_kind=metric_kind,
+        metric_col=metric_col,
+    )
+    corr_matrix_df = build_pairwise_matrix(pairwise_df, "spearman_corr")
+    pvalue_matrix_df = build_pairwise_matrix(pairwise_df, "spearman_p")
+    return pairwise_df, corr_matrix_df, pvalue_matrix_df
+
+
 def build_entity_metric_df(
     sample_df: pd.DataFrame,
     *,
@@ -285,16 +411,9 @@ def compute_spearman_corr_matrix(
 ) -> pd.DataFrame:
     """Prepare entity metrics and return the square Spearman correlation matrix."""
 
-    prepared_metric_df = prepare_scope_metric_df(
+    _, corr_matrix_df, _ = compute_spearman_pairwise_and_matrices(
         entity_metric_df,
         system=system,
-        metric_kind=metric_kind,
-        metric_col=metric_col,
-        run_key=run_key,
-        scope_key=scope_key,
-    )
-    pairwise_df = compute_pairwise_spearman(
-        prepared_metric_df,
         run_info=run_info,
         run_key=run_key,
         scope_key=scope_key,
@@ -303,7 +422,7 @@ def compute_spearman_corr_matrix(
         metric_kind=metric_kind,
         metric_col=metric_col,
     )
-    return build_pairwise_matrix(pairwise_df, "spearman_corr")
+    return corr_matrix_df
 
 
 def drop_incomplete_corr_entities(

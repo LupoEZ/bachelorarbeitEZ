@@ -6,6 +6,7 @@ Reusable plotting helpers for correlation matrices produced by
 - Lesoil-style upper-triangle mask in Ward leaf order
 - Generic ``sns.clustermap`` rendering (optional save + show)
 - Thin RQ1.3 wrappers for performance / uncertainty figure paths
+- Lesoil RQ1-style off-diagonal correlation distribution summaries
 
 Inputs are in-memory square correlation DataFrames. Linkage can be passed
 in (to reuse the same Ward tree as group cuts) or is built via
@@ -21,15 +22,18 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
+from IPython.display import display
 from scipy.cluster.hierarchy import leaves_list
 
 from analysis.rq1_3_performance_groups import build_ward_linkage
 from analysis.spearman_workload_correlation import (
     DEFAULT_METRIC_COLUMNS,
     build_entity_metric_df,
-    compute_spearman_corr_matrix,
+    compute_spearman_pairwise_and_matrices,
     drop_incomplete_corr_entities,
+    pct_spearman_p_above_threshold,
     slugify_path_part,
+    summarize_spearman_corr_distribution,
 )
 
 
@@ -100,6 +104,26 @@ def plot_spearman_clustermap(
         plt.show()
     plt.close(cg.fig)
     return cg
+
+
+def display_spearman_offdiag_summary(
+    *,
+    corr_matrix_df: pd.DataFrame,
+    pvalue_matrix_df: pd.DataFrame,
+    label: str,
+    context: str,
+    p_threshold: float = 0.05,
+) -> None:
+    """Show Lesoil-style off-diagonal Spearman distribution + bad-p share."""
+
+    corr_summary = summarize_spearman_corr_distribution(corr_matrix_df)
+    pct_bad_p = pct_spearman_p_above_threshold(
+        pvalue_matrix_df,
+        threshold=p_threshold,
+    )
+    print(f"Spearman-Korrelationsverteilung ({label}, Off-Diagonal) | {context}")
+    display(corr_summary.to_frame(name="value"))
+    print(f"Anteil p-Werte > {p_threshold:.2f} (bad p): {pct_bad_p:.4f}")
 
 
 def plot_performance_clustermap(
@@ -183,7 +207,8 @@ def show_spearman_clustermaps_for_plot(
 
     Entity definition follows the companion line plot: optional aggregation by
     ``group_col`` (ladder means) or raw ``workload_id`` rows / selected subset.
-    No group-character tables are produced.
+    After each clustermap, prints Lesoil-style off-diagonal correlation
+    distribution stats (mean/std/min/Q1/Q2/Q3/max) and the share of p > 0.05.
     """
 
     for metric_kind, metric_col in DEFAULT_METRIC_COLUMNS.items():
@@ -198,7 +223,7 @@ def show_spearman_clustermaps_for_plot(
             print(f"Ueberspringe Spearman ({metric_kind}): leerer Entity-Frame.")
             continue
 
-        corr_matrix_df = compute_spearman_corr_matrix(
+        _, corr_matrix_df, pvalue_matrix_df = compute_spearman_pairwise_and_matrices(
             entity_metric_df,
             system=system,
             run_info=run_info,
@@ -215,6 +240,11 @@ def show_spearman_clustermaps_for_plot(
                 f"Hinweis Spearman ({metric_kind}): "
                 f"{len(excluded)} Entities wegen NaN ausgeschlossen: {excluded}"
             )
+            kept = [str(e) for e in corr_matrix_df.index.astype(str)]
+            if kept:
+                pvalue_matrix_df = pvalue_matrix_df.loc[kept, kept].copy()
+            else:
+                pvalue_matrix_df = pd.DataFrame()
         if corr_matrix_df.shape[0] < 2:
             print(
                 f"Ueberspringe Spearman-Clustermap ({metric_kind}): "
@@ -232,4 +262,11 @@ def show_spearman_clustermaps_for_plot(
             axis_label=group_col,
             save_path=None,
             show=True,
+        )
+
+        display_spearman_offdiag_summary(
+            corr_matrix_df=corr_matrix_df,
+            pvalue_matrix_df=pvalue_matrix_df,
+            label=label,
+            context=f"{system} | {target_col} | {model} | {cp_method} | {scope_key}",
         )
