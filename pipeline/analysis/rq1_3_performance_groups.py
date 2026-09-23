@@ -230,7 +230,15 @@ def mean_performance_ratio(
     ratio_max: float = DEFAULT_RATIO_MAX,
     rng: np.random.Generator | None = None,
 ) -> float:
-    """Lesoil-style mean transfer ratio inside a group."""
+    """Lesoil-style mean transfer ratio inside a group.
+
+    Valid ratios are ``>= 1`` (perfect transfer included). Zero/NaN divisions
+    are skipped. There is no upper cap: large ratios stay in the mean so
+    homogeneous groups do not collapse to ``NaN``.
+    """
+
+    # ``ratio_max`` kept for call-site compatibility; upper bound is not applied.
+    _ = ratio_max
 
     if len(members) < 2:
         return 1.0
@@ -268,7 +276,8 @@ def mean_performance_ratio(
             else:
                 ratio = transferred / best_target
 
-            if ratio > 1.0 and ratio <= ratio_max:
+            # Perfect transfer (1.0) and large ratios are informative; keep both.
+            if np.isfinite(ratio) and ratio >= 1.0:
                 draw_ratios.append(float(ratio))
 
         if draw_ratios:
@@ -333,7 +342,7 @@ def build_fixed_k_group_table(
 ) -> pd.DataFrame:
     """Cut Ward tree into a fixed ``k`` and return a display-ready group table.
 
-    Columns: ``group_id``, ``n_workloads``, ``workloads``, ``C_G``, ``L_G``, ``R_G``.
+    Columns: ``group_id``, ``n_workloads``, ``C_G``, ``L_G``, ``R_G``.
     """
 
     workloads = [str(w) for w in corr_matrix_df.index.tolist()]
@@ -356,13 +365,10 @@ def build_fixed_k_group_table(
 
     rows: list[dict[str, Any]] = []
     for _, row in metrics_df.iterrows():
-        group_id = int(row["group_id"])
-        members = group_to_members[group_id]
         rows.append(
             {
-                "group_id": group_id,
+                "group_id": int(row["group_id"]),
                 "n_workloads": int(row["n_workloads"]),
-                "workloads": ", ".join(members),
                 "C_G": float(row["C_G"]),
                 "L_G": float(row["L_G"]),
                 "R_G": float(row["R_G"]),
@@ -390,6 +396,9 @@ def build_fixed_k_uncertainty_group_table(
     groups. All excluded workloads form one additional common group with
     ``C_G = NaN`` (correlation undefined / unreliable) while ``L_G`` / ``R_G``
     are still computed from the ``Inter`` profile.
+
+    Columns: ``group_id``, ``n_workloads``, ``C_G``, ``L_G``, ``R_G``,
+    ``is_excluded_group``.
     """
 
     excluded = [str(w) for w in (excluded_workloads or [])]
@@ -428,13 +437,10 @@ def build_fixed_k_uncertainty_group_table(
 
     rows: list[dict[str, Any]] = []
     for _, row in metrics_df.iterrows():
-        group_id = int(row["group_id"])
-        members = group_to_members[group_id]
         rows.append(
             {
-                "group_id": group_id,
+                "group_id": int(row["group_id"]),
                 "n_workloads": int(row["n_workloads"]),
-                "workloads": ", ".join(members),
                 "C_G": float(row["C_G"]),
                 "L_G": float(row["L_G"]),
                 "R_G": float(row["R_G"]),
@@ -458,7 +464,6 @@ def build_fixed_k_uncertainty_group_table(
             {
                 "group_id": int(exclusion_group_id),
                 "n_workloads": len(excluded),
-                "workloads": ", ".join(excluded),
                 "C_G": c_g,
                 "L_G": l_g,
                 "R_G": r_g,
