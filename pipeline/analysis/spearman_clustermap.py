@@ -31,9 +31,9 @@ from analysis.spearman_workload_correlation import (
     build_entity_metric_df,
     compute_spearman_pairwise_and_matrices,
     drop_incomplete_corr_entities,
-    pct_spearman_p_above_threshold,
     slugify_path_part,
     summarize_spearman_corr_distribution,
+    summarize_spearman_p_buckets,
 )
 
 
@@ -112,18 +112,15 @@ def display_spearman_offdiag_summary(
     pvalue_matrix_df: pd.DataFrame,
     label: str,
     context: str,
-    p_threshold: float = 0.05,
 ) -> None:
-    """Show Lesoil-style off-diagonal Spearman distribution + bad-p share."""
+    """Show Lesoil-style off-diagonal Spearman distribution + p-value buckets."""
 
     corr_summary = summarize_spearman_corr_distribution(corr_matrix_df)
-    pct_bad_p = pct_spearman_p_above_threshold(
-        pvalue_matrix_df,
-        threshold=p_threshold,
-    )
+    p_buckets = summarize_spearman_p_buckets(pvalue_matrix_df)
     print(f"Spearman-Korrelationsverteilung ({label}, Off-Diagonal) | {context}")
     display(corr_summary.to_frame(name="value"))
-    print(f"Anteil p-Werte > {p_threshold:.2f} (bad p): {pct_bad_p:.4f}")
+    print(f"p-Wert-Anteile (Off-Diagonal) | {context}")
+    display(p_buckets.to_frame(name="share"))
 
 
 def plot_performance_clustermap(

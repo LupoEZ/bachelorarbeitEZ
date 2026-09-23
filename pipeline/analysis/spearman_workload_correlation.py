@@ -316,6 +316,44 @@ def pct_spearman_p_above_threshold(
     return float((offdiag > threshold).sum() / len(offdiag))
 
 
+def summarize_spearman_p_buckets(
+    pvalue_matrix_df: pd.DataFrame,
+    *,
+    round_digits: int = 4,
+) -> pd.Series:
+    """Share of off-diagonal Spearman p-values in fixed significance buckets.
+
+    Buckets partition ``p > 0.05`` without gaps (right-closed interiors):
+
+    - ``p > 0.05`` (all "bad" p, Lesoil-style)
+    - ``0.05 < p <= 0.10``
+    - ``0.10 < p <= 0.20``
+    - ``0.20 < p <= 0.50``
+    - ``p > 0.50``
+    """
+
+    offdiag = extract_strict_upper_triangle_values(pvalue_matrix_df)
+    empty = {
+        "p > 0.05": float("nan"),
+        "0.05 < p <= 0.10": float("nan"),
+        "0.10 < p <= 0.20": float("nan"),
+        "0.20 < p <= 0.50": float("nan"),
+        "p > 0.50": float("nan"),
+    }
+    if offdiag.empty:
+        return pd.Series(empty, dtype=float)
+
+    n = len(offdiag)
+    shares = {
+        "p > 0.05": float((offdiag > 0.05).sum() / n),
+        "0.05 < p <= 0.10": float(((offdiag > 0.05) & (offdiag <= 0.10)).sum() / n),
+        "0.10 < p <= 0.20": float(((offdiag > 0.10) & (offdiag <= 0.20)).sum() / n),
+        "0.20 < p <= 0.50": float(((offdiag > 0.20) & (offdiag <= 0.50)).sum() / n),
+        "p > 0.50": float((offdiag > 0.50).sum() / n),
+    }
+    return np.round(pd.Series(shares, dtype=float), round_digits)
+
+
 def compute_spearman_pairwise_and_matrices(
     entity_metric_df: pd.DataFrame,
     *,
