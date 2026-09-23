@@ -4,9 +4,8 @@ Reusable plotting helpers for correlation matrices produced by
 ``analysis.spearman_workload_correlation``:
 
 - Lesoil-style upper-triangle mask in Ward leaf order
-- Generic ``sns.clustermap`` rendering (optional save + show)
-- Thin RQ1.3 wrappers for performance / uncertainty figure paths
-- Lesoil RQ1-style off-diagonal correlation distribution summaries
+- Single clustermaps (RQ1.3 save/show) and multi-panel grids (RQ1.2)
+- Horizontal Lesoil-style correlation + p-value summary tables
 
 Inputs are in-memory square correlation DataFrames. Linkage can be passed
 in (to reuse the same Ward tree as group cuts) or is built via
@@ -16,25 +15,38 @@ in (to reuse the same Ward tree as group cuts) or is built via
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping, Sequence
 
 import matplotlib.pyplot as plt
+import matplotlib.gridspec as gridspec
 import numpy as np
 import pandas as pd
 import seaborn as sns
 from IPython.display import display
-from scipy.cluster.hierarchy import leaves_list
+from matplotlib.colors import Normalize
+from matplotlib.cm import ScalarMappable
+from scipy.cluster.hierarchy import dendrogram, leaves_list
 
+from analysis.config_code_scatter_plots import (
+    MODEL_CP_GRID_MODEL_ROWS,
+    resolve_split_localized_cp,
+)
 from analysis.rq1_3_performance_groups import build_ward_linkage
 from analysis.spearman_workload_correlation import (
     DEFAULT_METRIC_COLUMNS,
     build_entity_metric_df,
+    build_spearman_summary_row,
+    build_spearman_summary_table,
     compute_spearman_pairwise_and_matrices,
     drop_incomplete_corr_entities,
+    drop_nan_corr_entities_diagonal_first,
     slugify_path_part,
-    summarize_spearman_corr_distribution,
-    summarize_spearman_p_buckets,
 )
+
+METRIC_KIND_LABELS: dict[str, str] = {
+    "performance": "Performance",
+    "uncertainty": "Inter",
+}
 
 
 def build_leaf_order_triangle_mask(
@@ -57,6 +69,216 @@ def build_leaf_order_triangle_mask(
     return clustermap_mask
 
 
+def _metric_label(metric_kind: str) -> str:
+    return METRIC_KIND_LABELS.get(metric_kind, metric_kind)
+
+
+def _compute_filtered_spearman_matrices(
+    sample_df: pd.DataFrame,
+    *,
+    system: str,
+    run_info: dict[str, Any],
+    run_key: str,
+    scope_key: str,
+    analysis_scope: str,
+    analysis_scope_value: str,
+    metric_kind: str,
+    metric_col: str,
+    group_col: str,
+    aggregate: bool,
+    selected_entities: list[str] | None,
+    drop_nan_mode: str,
+) -> tuple[pd.DataFrame, pd.DataFrame] | None:
+    """Return filtered (corr, pvalue) matrices, or None if not plotable."""
+
+    entity_metric_df = build_entity_metric_df(
+        sample_df,
+        group_col=group_col,
+        metric_col=metric_col,
+        aggregate=aggregate,
+        selected_entities=selected_entities,
+    )
+    if entity_metric_df.empty:
+        print(f"Ueberspringe Spearman ({metric_kind}): leerer Entity-Frame.")
+        return None
+
+    _, corr_matrix_df, pvalue_matrix_df = compute_spearman_pairwise_and_matrices(
+        entity_metric_df,
+        system=system,
+        run_info=run_info,
+        run_key=run_key,
+        scope_key=scope_key,
+        analysis_scope=analysis_scope,
+        analysis_scope_value=analysis_scope_value,
+        metric_kind=metric_kind,
+        metric_col=metric_col,
+    )
+
+    if drop_nan_mode == "diagonal_first":
+        corr_matrix_df, excluded = drop_nan_corr_entities_diagonal_first(corr_matrix_df)
+    else:
+        corr_matrix_df, excluded = drop_incomplete_corr_entities(corr_matrix_df)
+
+    if excluded:
+        print(
+            f"Hinweis Spearman ({metric_kind}): "
+            f"{len(excluded)} Entities wegen NaN ausgeschlossen: {excluded}"
+        )
+        kept = [str(e) for e in corr_matrix_df.index.astype(str)]
+        if kept:
+            pvalue_matrix_df = pvalue_matrix_df.copy()
+            pvalue_matrix_df.index = pvalue_matrix_df.index.astype(str)
+            pvalue_matrix_df.columns = pvalue_matrix_df.columns.astype(str)
+            pvalue_matrix_df = pvalue_matrix_df.loc[kept, kept]
+        else:
+            pvalue_matrix_df = pd.DataFrame()
+
+    if corr_matrix_df.shape[0] < 2:
+        print(
+            f"Ueberspringe Spearman-Clustermap ({metric_kind}): "
+            f"weniger als 2 Entities (shape={corr_matrix_df.shape})."
+        )
+        return None
+    return corr_matrix_df, pvalue_matrix_df
+
+
+def _draw_ward_heatmap_panel(
+    fig: Any,
+    subplot_spec: Any,
+    corr_matrix_df: pd.DataFrame,
+    *,
+    panel_title: str,
+    links=None,
+    show_yticklabels: bool = True,
+) -> Any:
+    """Draw one Ward dendrogram + masked heatmap into a subplot spec."""
+
+    if links is None:
+        links = build_ward_linkage(corr_matrix_df)
+
+    inner = gridspec.GridSpecFromSubplotSpec(
+        1,
+        2,
+        subplot_spec=subplot_spec,
+        width_ratios=(0.18, 1.0),
+        wspace=0.05,
+    )
+    ax_dend = fig.add_subplot(inner[0, 0])
+    ax_heat = fig.add_subplot(inner[0, 1])
+
+    dendro = dendrogram(
+        links,
+        ax=ax_dend,
+        orientation="left",
+        no_labels=True,
+        color_threshold=0,
+        above_threshold_color="0.3",
+    )
+    ax_dend.set_axis_off()
+
+    # Dendrogram leaves are bottom→top for orientation='left'; heatmap row 0 is top.
+    leaf_order = list(reversed(dendro["leaves"]))
+    labels = [str(x) for x in corr_matrix_df.index.astype(str)]
+    ordered_labels = [labels[i] for i in leaf_order]
+    ordered = corr_matrix_df.copy()
+    ordered.index = ordered.index.astype(str)
+    ordered.columns = ordered.columns.astype(str)
+    ordered = ordered.loc[ordered_labels, ordered_labels]
+    mask = np.triu(np.ones(ordered.shape, dtype=bool), k=1)
+
+    sns.heatmap(
+        ordered,
+        ax=ax_heat,
+        mask=mask,
+        cmap="vlag",
+        vmin=-1.0,
+        vmax=1.0,
+        center=0.0,
+        xticklabels=False,
+        yticklabels=show_yticklabels,
+        cbar=False,
+        linewidths=0.0,
+    )
+    ax_heat.set_xlabel("")
+    ax_heat.set_ylabel("")
+    ax_heat.set_title(panel_title, fontsize=11)
+    if show_yticklabels:
+        plt.setp(ax_heat.get_yticklabels(), rotation=0)
+    return ax_heat
+
+
+def plot_spearman_clustermap_grid(
+    panels: Sequence[Mapping[str, Any]],
+    *,
+    nrows: int,
+    ncols: int,
+    context: str | None = None,
+    save_path: Path | None = None,
+    show: bool = True,
+    dpi: int = 200,
+) -> Any:
+    """Plot a grid of Ward Spearman heatmaps with one shared colorbar.
+
+    Each ``panels`` entry needs ``corr_matrix_df`` and ``panel_title``.
+    Optional ``links`` reuses a precomputed Ward tree. Empty / missing panels
+    leave the cell blank. Y-ticklabels are shown on every panel (leaf orders
+    differ). X-ticklabels are always hidden.
+    """
+
+    if nrows < 1 or ncols < 1:
+        raise ValueError(f"Invalid grid shape: nrows={nrows}, ncols={ncols}")
+    if len(panels) > nrows * ncols:
+        raise ValueError(
+            f"Need at most {nrows * ncols} panels, got {len(panels)}"
+        )
+
+    if context:
+        print(f"Spearman-Clustermaps | {context}")
+
+    cell_w = 4.2
+    cell_h = 3.8
+    fig = plt.figure(figsize=(cell_w * ncols + 0.8, cell_h * nrows))
+    outer = gridspec.GridSpec(
+        nrows,
+        ncols + 1,
+        figure=fig,
+        width_ratios=[1.0] * ncols + [0.06],
+        wspace=0.35,
+        hspace=0.35,
+    )
+
+    for idx, panel in enumerate(panels):
+        row = idx // ncols
+        col = idx % ncols
+        corr_matrix_df = panel["corr_matrix_df"]
+        if corr_matrix_df is None or corr_matrix_df.empty:
+            continue
+        _draw_ward_heatmap_panel(
+            fig,
+            outer[row, col],
+            corr_matrix_df,
+            panel_title=str(panel.get("panel_title", "")),
+            links=panel.get("links"),
+            show_yticklabels=True,
+        )
+
+    cax = fig.add_subplot(outer[:, -1])
+    sm = ScalarMappable(norm=Normalize(vmin=-1.0, vmax=1.0), cmap="vlag")
+    sm.set_array([])
+    fig.colorbar(sm, cax=cax)
+    cax.set_ylabel("Spearman corr", rotation=90)
+
+    if save_path is not None:
+        save_path = Path(save_path)
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(save_path, dpi=dpi, bbox_inches="tight")
+
+    if show:
+        plt.show()
+    plt.close(fig)
+    return fig
+
+
 def plot_spearman_clustermap(
     corr_matrix_df: pd.DataFrame,
     *,
@@ -67,7 +289,11 @@ def plot_spearman_clustermap(
     show: bool = True,
     dpi: int = 200,
 ) -> Any:
-    """Plot one Ward Spearman clustermap; optionally save to ``save_path``."""
+    """Plot one Ward Spearman clustermap; optionally save to ``save_path``.
+
+    Kept for RQ1.3 single-figure exports (full title + axis labels via
+    ``sns.clustermap``).
+    """
 
     if links is None:
         links = build_ward_linkage(corr_matrix_df)
@@ -106,21 +332,43 @@ def plot_spearman_clustermap(
     return cg
 
 
+def display_spearman_summary_table(
+    rows: list[dict[str, Any]],
+    *,
+    context: str | None = None,
+) -> pd.DataFrame:
+    """Build and display one horizontal Spearman summary table."""
+
+    table_df = build_spearman_summary_table(rows)
+    if context:
+        print(f"Spearman-Summary | {context}")
+    display(table_df)
+    return table_df
+
+
 def display_spearman_offdiag_summary(
     *,
     corr_matrix_df: pd.DataFrame,
     pvalue_matrix_df: pd.DataFrame,
     label: str,
     context: str,
-) -> None:
-    """Show Lesoil-style off-diagonal Spearman distribution + p-value buckets."""
+    system: str = "",
+    target_col: str = "",
+    model: str = "",
+    cp_method: str = "",
+) -> pd.DataFrame:
+    """Show one-row horizontal Spearman summary (compat wrapper)."""
 
-    corr_summary = summarize_spearman_corr_distribution(corr_matrix_df)
-    p_buckets = summarize_spearman_p_buckets(pvalue_matrix_df)
-    print(f"Spearman-Korrelationsverteilung ({label}, Off-Diagonal) | {context}")
-    display(corr_summary.to_frame(name="value"))
-    print(f"p-Wert-Anteile (Off-Diagonal) | {context}")
-    display(p_buckets.to_frame(name="share"))
+    row = build_spearman_summary_row(
+        system=system,
+        target_col=target_col,
+        model=model,
+        cp_method=cp_method,
+        metric_label=label,
+        corr_matrix_df=corr_matrix_df,
+        pvalue_matrix_df=pvalue_matrix_df,
+    )
+    return display_spearman_summary_table([row], context=context)
 
 
 def plot_performance_clustermap(
@@ -199,29 +447,16 @@ def show_spearman_clustermaps_for_plot(
     analysis_scope: str,
     analysis_scope_value: str,
     selected_entities: list[str] | None = None,
-) -> None:
-    """Compute and display performance + uncertainty Spearman clustermaps for one plot.
+) -> pd.DataFrame | None:
+    """Show Performance|Inter Spearman pair (1x2) plus a 2-row summary table."""
 
-    Entity definition follows the companion line plot: optional aggregation by
-    ``group_col`` (ladder means) or raw ``workload_id`` rows / selected subset.
-    After each clustermap, prints Lesoil-style off-diagonal correlation
-    distribution stats (mean/std/min/Q1/Q2/Q3/max) and the share of p > 0.05.
-    """
+    context = f"{system} | {target_col} | {model} | {cp_method} | {scope_key}"
+    panels: list[dict[str, Any]] = []
+    summary_rows: list[dict[str, Any]] = []
 
     for metric_kind, metric_col in DEFAULT_METRIC_COLUMNS.items():
-        entity_metric_df = build_entity_metric_df(
+        result = _compute_filtered_spearman_matrices(
             sample_df,
-            group_col=group_col,
-            metric_col=metric_col,
-            aggregate=aggregate,
-            selected_entities=selected_entities,
-        )
-        if entity_metric_df.empty:
-            print(f"Ueberspringe Spearman ({metric_kind}): leerer Entity-Frame.")
-            continue
-
-        _, corr_matrix_df, pvalue_matrix_df = compute_spearman_pairwise_and_matrices(
-            entity_metric_df,
             system=system,
             run_info=run_info,
             run_key=run_key,
@@ -230,40 +465,159 @@ def show_spearman_clustermaps_for_plot(
             analysis_scope_value=analysis_scope_value,
             metric_kind=metric_kind,
             metric_col=metric_col,
+            group_col=group_col,
+            aggregate=aggregate,
+            selected_entities=selected_entities,
+            drop_nan_mode="incomplete",
         )
-        corr_matrix_df, excluded = drop_incomplete_corr_entities(corr_matrix_df)
-        if excluded:
-            print(
-                f"Hinweis Spearman ({metric_kind}): "
-                f"{len(excluded)} Entities wegen NaN ausgeschlossen: {excluded}"
-            )
-            kept = [str(e) for e in corr_matrix_df.index.astype(str)]
-            if kept:
-                pvalue_matrix_df = pvalue_matrix_df.loc[kept, kept].copy()
-            else:
-                pvalue_matrix_df = pd.DataFrame()
-        if corr_matrix_df.shape[0] < 2:
-            print(
-                f"Ueberspringe Spearman-Clustermap ({metric_kind}): "
-                f"weniger als 2 Entities (shape={corr_matrix_df.shape})."
-            )
+        if result is None:
             continue
-
-        label = "Performance" if metric_kind == "performance" else "Uncertainty"
-        plot_spearman_clustermap(
-            corr_matrix_df,
-            title=(
-                f"Spearman-Clustermap ({label} / Ward)\n"
-                f"{system} | {target_col} | {model} | {cp_method} | {scope_key}"
-            ),
-            axis_label=group_col,
-            save_path=None,
-            show=True,
+        corr_matrix_df, pvalue_matrix_df = result
+        label = _metric_label(metric_kind)
+        panels.append(
+            {
+                "corr_matrix_df": corr_matrix_df,
+                "panel_title": label,
+            }
+        )
+        summary_rows.append(
+            build_spearman_summary_row(
+                system=system,
+                target_col=target_col,
+                model=model,
+                cp_method=cp_method,
+                metric_label=label,
+                corr_matrix_df=corr_matrix_df,
+                pvalue_matrix_df=pvalue_matrix_df,
+            )
         )
 
-        display_spearman_offdiag_summary(
-            corr_matrix_df=corr_matrix_df,
-            pvalue_matrix_df=pvalue_matrix_df,
-            label=label,
-            context=f"{system} | {target_col} | {model} | {cp_method} | {scope_key}",
+    if not panels:
+        print(f"Ueberspringe Spearman-Grid: keine plotbaren Matrizen | {context}")
+        return None
+
+    plot_spearman_clustermap_grid(
+        panels,
+        nrows=1,
+        ncols=len(panels),
+        context=context,
+        show=True,
+    )
+    return display_spearman_summary_table(summary_rows, context=context)
+
+
+def show_spearman_uncertainty_model_cp_grid(
+    jobs: Sequence[Mapping[str, Any]],
+    *,
+    system: str,
+    target_col: str,
+    group_col: str,
+    aggregate: bool,
+    scope_key: str,
+    analysis_scope: str,
+    analysis_scope_value: str,
+    selected_entities: list[str] | None = None,
+    model_rows: Sequence[tuple[str, str]] | None = None,
+) -> pd.DataFrame | None:
+    """Show 2x2 Inter Spearman clustermaps (Model×CP) plus a 4-row summary table.
+
+    ``jobs`` entries need ``sample_df``, ``run_info``, ``run_key``, ``model``,
+    ``cp_method``. Panel order matches the Model×CP Inter line-plot grid.
+    """
+
+    if not jobs:
+        print(
+            f"Ueberspringe Inter Model×CP-Spearman-Grid: keine Jobs | "
+            f"{system} | {target_col}"
         )
+        return None
+
+    rows = list(model_rows or MODEL_CP_GRID_MODEL_ROWS)
+    split_method = resolve_split_localized_cp([job["cp_method"] for job in jobs])
+    cp_cols = [
+        ("cv_plus", "CV+"),
+        (split_method, "Split-Localized"),
+    ]
+    job_by_key = {(str(j["model"]), str(j["cp_method"])): j for j in jobs}
+
+    metric_kind = "uncertainty"
+    metric_col = DEFAULT_METRIC_COLUMNS[metric_kind]
+    panels: list[dict[str, Any]] = []
+    summary_rows: list[dict[str, Any]] = []
+    context = f"{system} | {target_col} | Inter | Model×CP | {scope_key}"
+
+    for model_key, model_label in rows:
+        for cp_key, cp_label in cp_cols:
+            job = job_by_key.get((model_key, cp_key))
+            panel_title = f"{model_label} | {cp_label}"
+            if job is None:
+                panels.append(
+                    {
+                        "corr_matrix_df": pd.DataFrame(),
+                        "panel_title": panel_title,
+                    }
+                )
+                continue
+
+            result = _compute_filtered_spearman_matrices(
+                job["sample_df"],
+                system=system,
+                run_info=job["run_info"],
+                run_key=str(job["run_key"]),
+                scope_key=scope_key,
+                analysis_scope=analysis_scope,
+                analysis_scope_value=analysis_scope_value,
+                metric_kind=metric_kind,
+                metric_col=metric_col,
+                group_col=group_col,
+                aggregate=aggregate,
+                selected_entities=(
+                    list(job["selected_entities"])
+                    if job.get("selected_entities") is not None
+                    else selected_entities
+                ),
+                drop_nan_mode="diagonal_first",
+            )
+            if result is None:
+                panels.append(
+                    {
+                        "corr_matrix_df": pd.DataFrame(),
+                        "panel_title": panel_title,
+                    }
+                )
+                continue
+
+            corr_matrix_df, pvalue_matrix_df = result
+            panels.append(
+                {
+                    "corr_matrix_df": corr_matrix_df,
+                    "panel_title": panel_title,
+                }
+            )
+            summary_rows.append(
+                build_spearman_summary_row(
+                    system=system,
+                    target_col=target_col,
+                    model=str(job["model"]),
+                    cp_method=str(job["cp_method"]),
+                    metric_label=_metric_label(metric_kind),
+                    corr_matrix_df=corr_matrix_df,
+                    pvalue_matrix_df=pvalue_matrix_df,
+                )
+            )
+
+    plotable = [p for p in panels if not p["corr_matrix_df"].empty]
+    if not plotable:
+        print(f"Ueberspringe Inter Model×CP-Spearman-Grid: keine Matrizen | {context}")
+        return None
+
+    plot_spearman_clustermap_grid(
+        panels,
+        nrows=2,
+        ncols=2,
+        context=context,
+        show=True,
+    )
+    if not summary_rows:
+        return None
+    return display_spearman_summary_table(summary_rows, context=context)

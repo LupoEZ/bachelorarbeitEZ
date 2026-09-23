@@ -354,6 +354,71 @@ def summarize_spearman_p_buckets(
     return np.round(pd.Series(shares, dtype=float), round_digits)
 
 
+SPEARMAN_SUMMARY_META_COLUMNS: tuple[str, ...] = (
+    "System",
+    "Target",
+    "ML-Modell",
+    "CP-Method",
+    "Metrik",
+)
+
+
+def build_spearman_summary_row(
+    *,
+    system: str,
+    target_col: str,
+    model: str,
+    cp_method: str,
+    metric_label: str,
+    corr_matrix_df: pd.DataFrame,
+    pvalue_matrix_df: pd.DataFrame,
+) -> dict[str, Any]:
+    """Build one horizontal Spearman summary row (meta + corr stats + p buckets)."""
+
+    corr_summary = summarize_spearman_corr_distribution(corr_matrix_df)
+    p_buckets = summarize_spearman_p_buckets(pvalue_matrix_df)
+    row: dict[str, Any] = {
+        "System": system,
+        "Target": target_col,
+        "ML-Modell": model,
+        "CP-Method": cp_method,
+        "Metrik": metric_label,
+    }
+    for key, value in corr_summary.items():
+        row[str(key)] = value
+    for key, value in p_buckets.items():
+        row[str(key)] = value
+    return row
+
+
+def build_spearman_summary_table(rows: list[dict[str, Any]]) -> pd.DataFrame:
+    """Stack Spearman summary rows into one display DataFrame."""
+
+    if not rows:
+        return pd.DataFrame(columns=list(SPEARMAN_SUMMARY_META_COLUMNS))
+
+    table_df = pd.DataFrame(rows)
+    preferred = list(SPEARMAN_SUMMARY_META_COLUMNS)
+    metric_cols = [
+        "count",
+        "mean",
+        "std",
+        "min",
+        "Q1",
+        "Q2",
+        "Q3",
+        "max",
+        "p > 0.05",
+        "0.05 < p <= 0.10",
+        "0.10 < p <= 0.20",
+        "0.20 < p <= 0.50",
+        "p > 0.50",
+    ]
+    ordered = [c for c in preferred + metric_cols if c in table_df.columns]
+    remaining = [c for c in table_df.columns if c not in ordered]
+    return table_df.loc[:, ordered + remaining].reset_index(drop=True)
+
+
 def compute_spearman_pairwise_and_matrices(
     entity_metric_df: pd.DataFrame,
     *,
