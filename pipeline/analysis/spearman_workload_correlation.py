@@ -316,41 +316,43 @@ def pct_spearman_p_above_threshold(
     return float((offdiag > threshold).sum() / len(offdiag))
 
 
-def summarize_spearman_p_buckets(
-    pvalue_matrix_df: pd.DataFrame,
+# Evans (1996) absolute-correlation labels used by Lesoil et al. RQ1.
+# Partition covers [0, 1] without gaps (half-open except the top bin).
+EVANS_CORR_BINS: tuple[tuple[str, float, float], ...] = (
+    ("very low (|0|-|0.19|)", 0.0, 0.2),
+    ("low (|0.2|-|0.39|)", 0.2, 0.4),
+    ("moderate (|0.4|-|0.59|)", 0.4, 0.6),
+    ("strong (|0.6|-|0.79|)", 0.6, 0.8),
+    ("very strong (|0.8|-|1.00|)", 0.8, 1.0),
+)
+
+
+def summarize_spearman_evans_shares(
+    corr_matrix_df: pd.DataFrame,
     *,
     round_digits: int = 4,
 ) -> pd.Series:
-    """Share of off-diagonal Spearman p-values in fixed significance buckets.
+    """Share of off-diagonal |Spearman| correlations in Evans (1996) bins.
 
-    Buckets partition ``p > 0.05`` without gaps (right-closed interiors):
-
-    - ``p > 0.05`` (all "bad" p, Lesoil-style)
-    - ``0.05 < p <= 0.10``
-    - ``0.10 < p <= 0.20``
-    - ``0.20 < p <= 0.50``
-    - ``p > 0.50``
+    Bins (absolute value, Lesoil wording; continuous partition):
+    very low [0, 0.2), low [0.2, 0.4), moderate [0.4, 0.6),
+    strong [0.6, 0.8), very strong [0.8, 1.0].
     """
 
-    offdiag = extract_strict_upper_triangle_values(pvalue_matrix_df)
-    empty = {
-        "p > 0.05": float("nan"),
-        "0.05 < p <= 0.10": float("nan"),
-        "0.10 < p <= 0.20": float("nan"),
-        "0.20 < p <= 0.50": float("nan"),
-        "p > 0.50": float("nan"),
-    }
+    empty = {label: float("nan") for label, _, _ in EVANS_CORR_BINS}
+    offdiag = extract_strict_upper_triangle_values(corr_matrix_df)
     if offdiag.empty:
         return pd.Series(empty, dtype=float)
 
-    n = len(offdiag)
-    shares = {
-        "p > 0.05": float((offdiag > 0.05).sum() / n),
-        "0.05 < p <= 0.10": float(((offdiag > 0.05) & (offdiag <= 0.10)).sum() / n),
-        "0.10 < p <= 0.20": float(((offdiag > 0.10) & (offdiag <= 0.20)).sum() / n),
-        "0.20 < p <= 0.50": float(((offdiag > 0.20) & (offdiag <= 0.50)).sum() / n),
-        "p > 0.50": float((offdiag > 0.50).sum() / n),
-    }
+    abs_corr = offdiag.abs()
+    n = len(abs_corr)
+    shares: dict[str, float] = {}
+    for index, (label, low, high) in enumerate(EVANS_CORR_BINS):
+        if index == len(EVANS_CORR_BINS) - 1:
+            mask = (abs_corr >= low) & (abs_corr <= high)
+        else:
+            mask = (abs_corr >= low) & (abs_corr < high)
+        shares[label] = float(mask.sum() / n)
     return np.round(pd.Series(shares, dtype=float), round_digits)
 
 
@@ -360,6 +362,23 @@ SPEARMAN_SUMMARY_META_COLUMNS: tuple[str, ...] = (
     "ML-Modell",
     "CP-Method",
     "Metrik",
+)
+
+SPEARMAN_SUMMARY_CORR_COLUMNS: tuple[str, ...] = (
+    "count",
+    "mean",
+    "std",
+    "min",
+    "Q1",
+    "Q2",
+    "Q3",
+    "max",
+)
+
+SPEARMAN_SUMMARY_P_COLUMNS: tuple[str, ...] = ("p > 0.05",)
+
+SPEARMAN_SUMMARY_EVANS_COLUMNS: tuple[str, ...] = tuple(
+    label for label, _, _ in EVANS_CORR_BINS
 )
 
 
@@ -373,10 +392,14 @@ def build_spearman_summary_row(
     corr_matrix_df: pd.DataFrame,
     pvalue_matrix_df: pd.DataFrame,
 ) -> dict[str, Any]:
-    """Build one horizontal Spearman summary row (meta + corr stats + p buckets)."""
+    """Build one horizontal Spearman summary row.
+
+    Columns: meta + Lesoil ``describe`` stats + ``p > 0.05`` + Evans |ρ| shares.
+    """
 
     corr_summary = summarize_spearman_corr_distribution(corr_matrix_df)
-    p_buckets = summarize_spearman_p_buckets(pvalue_matrix_df)
+    evans_shares = summarize_spearman_evans_shares(corr_matrix_df)
+    pct_bad_p = pct_spearman_p_above_threshold(pvalue_matrix_df)
     row: dict[str, Any] = {
         "System": system,
         "Target": target_col,
@@ -386,7 +409,12 @@ def build_spearman_summary_row(
     }
     for key, value in corr_summary.items():
         row[str(key)] = value
-    for key, value in p_buckets.items():
+    row["p > 0.05"] = (
+        float("nan")
+        if pd.isna(pct_bad_p)
+        else float(np.round(pct_bad_p, 4))
+    )
+    for key, value in evans_shares.items():
         row[str(key)] = value
     return row
 
@@ -398,23 +426,13 @@ def build_spearman_summary_table(rows: list[dict[str, Any]]) -> pd.DataFrame:
         return pd.DataFrame(columns=list(SPEARMAN_SUMMARY_META_COLUMNS))
 
     table_df = pd.DataFrame(rows)
-    preferred = list(SPEARMAN_SUMMARY_META_COLUMNS)
-    metric_cols = [
-        "count",
-        "mean",
-        "std",
-        "min",
-        "Q1",
-        "Q2",
-        "Q3",
-        "max",
-        "p > 0.05",
-        "0.05 < p <= 0.10",
-        "0.10 < p <= 0.20",
-        "0.20 < p <= 0.50",
-        "p > 0.50",
-    ]
-    ordered = [c for c in preferred + metric_cols if c in table_df.columns]
+    preferred = (
+        list(SPEARMAN_SUMMARY_META_COLUMNS)
+        + list(SPEARMAN_SUMMARY_CORR_COLUMNS)
+        + list(SPEARMAN_SUMMARY_P_COLUMNS)
+        + list(SPEARMAN_SUMMARY_EVANS_COLUMNS)
+    )
+    ordered = [c for c in preferred if c in table_df.columns]
     remaining = [c for c in table_df.columns if c not in ordered]
     return table_df.loc[:, ordered + remaining].reset_index(drop=True)
 
