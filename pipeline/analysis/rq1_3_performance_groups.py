@@ -47,7 +47,7 @@ FIXED_K_CONFIG: dict[str, dict[str, int]] = {
         "ladder": 2,
     },
     "postgresql": {
-        "all_workloads": 6,
+        "all_workloads": 7,
         "ladder": 3,
     },
 }
