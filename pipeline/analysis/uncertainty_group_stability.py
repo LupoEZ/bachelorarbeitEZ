@@ -297,20 +297,31 @@ def plot_co_membership_heatmap(
     show: bool = True,
     dpi: int = 200,
     max_labeled: int = 40,
+    cmap: str = "Reds",
 ) -> Any:
-    """Plot the co-membership matrix; hide tick labels when ``n`` is large."""
+    """Plot the co-membership matrix; hide tick labels when ``n`` is large.
+
+    Uses a strict upper-triangle mask (same convention as the Spearman
+    clustermaps): only the lower triangle including the diagonal is drawn.
+    Default colormap is sequential ``Reds`` (white/light → red) for
+    ``m_ij`` in ``[0, 1]`` — analogous to the positive half of the Spearman
+    ``vlag`` scale, without a negative direction.
+    """
 
     n = int(mij_df.shape[0])
     show_labels = n <= int(max_labeled)
     fig_w = min(14.0, max(5.0, 0.12 * n + 3.0))
     fig_h = fig_w
     fig, ax = plt.subplots(figsize=(fig_w, fig_h))
+    # Hide redundant upper triangle of the symmetric matrix.
+    mask = np.triu(np.ones((n, n), dtype=bool), k=1)
     sns.heatmap(
         mij_df,
         ax=ax,
+        mask=mask,
         vmin=0.0,
         vmax=1.0,
-        cmap="viridis",
+        cmap=cmap,
         square=True,
         xticklabels=show_labels,
         yticklabels=show_labels,
