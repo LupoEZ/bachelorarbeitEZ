@@ -13,6 +13,7 @@ Main features:
 - explicit xz base-corpora deduplication for duplicated ``can``/``sil`` rows
 - persisted artifacts per run combination (long CSV, matrix CSV, metadata JSON)
 - plotting from persisted matrices so recomputation is unnecessary
+- single heatmaps and 2x2 Model×CP grids for all-workload matrices
 - Dorn/HyPerf-companion coverage sets (complete S• and practical S◦), optionally
   with BA ladder constraint or ``max_set_size`` cap
 """
@@ -38,6 +39,11 @@ DEFAULT_KLD_THRESHOLD = 0.5
 DEFAULT_SATURATION_FRACTION = 0.10
 _XZ_BASE_CORPORA = frozenset({"can", "sil"})
 _RUN_META_KEYS = ("system", "target_col", "model", "cp_method")
+# 2x2 grid layout: rows = model, cols = CP (CV+ | Split-Localized).
+_KLD_GRID_MODEL_ROWS: tuple[tuple[str, str], ...] = (
+    ("lasso_regression", "Lasso-Regression"),
+    ("random_forest", "Random Forest"),
+)
 
 
 def slugify_path_part(value: str) -> str:
@@ -1348,6 +1354,275 @@ def plot_persisted_kld_heatmaps(
             coverage_results.append(coverage_result)
             print(format_coverage_set_summary(coverage_result, label=unit_label))
             print()
+
+    if compute_coverage_sets:
+        return figure_paths, coverage_results
+    return figure_paths
+
+
+def _resolve_split_localized_cp(cp_methods: pd.Series) -> str:
+    """Pick the dominant ``split_localized*`` label from a manifest subset."""
+
+    split_methods = sorted(
+        {
+            str(method)
+            for method in cp_methods.dropna().astype(str)
+            if str(method) == "split_localized"
+            or str(method).startswith("split_localized_")
+        }
+    )
+    if not split_methods:
+        raise ValueError("No split_localized* cp_method found in KLD manifest subset")
+    if len(split_methods) == 1:
+        return split_methods[0]
+
+    chosen = max(
+        split_methods,
+        key=lambda method: int((cp_methods.astype(str) == method).sum()),
+    )
+    print(
+        f"Mehrere split_localized-Varianten gefunden: {split_methods}. "
+        f"Verwende: {chosen}"
+    )
+    return chosen
+
+
+def _load_kld_matrix_csv(matrix_csv: Path) -> pd.DataFrame:
+    """Load one persisted KLD matrix with string index/columns."""
+
+    if not matrix_csv.exists():
+        raise FileNotFoundError(f"Missing persisted KLD matrix: {matrix_csv}")
+    matrix_df = pd.read_csv(matrix_csv, index_col=0)
+    if matrix_df.empty:
+        raise ValueError(f"Persisted KLD matrix is empty: {matrix_csv}")
+    matrix_df.index = matrix_df.index.astype(str)
+    matrix_df.columns = matrix_df.columns.astype(str)
+    return matrix_df
+
+
+def plot_persisted_kld_heatmap_grids(
+    output_root: Path,
+    *,
+    threshold: float = DEFAULT_KLD_THRESHOLD,
+    show: bool = True,
+    save: bool = True,
+    figure_root: Path | None = None,
+    systems: list[str] | tuple[str, ...] | None = None,
+    compute_coverage_sets: bool = False,
+    coverage_max_set_size: int | None = None,
+    coverage_use_ladder_constraint: bool = False,
+    coverage_saturation_fraction: float = DEFAULT_SATURATION_FRACTION,
+    dpi: int = 200,
+) -> list[Path] | tuple[list[Path], list[dict[str, Any]]]:
+    """Render 2x2 Model×CP KLD grids for all workloads from persisted matrices.
+
+    Layout per ``system × target_col`` figure:
+    - rows: Lasso-Regression (top), Random Forest (bottom)
+    - cols: CV+ (left), Split-Localized (right)
+
+    Cells have no numeric annotations and axes omit workload names (dense
+    all-workload matrices are not readable otherwise). One shared colorbar is
+    attached per figure.
+
+    If ``figure_root`` is set, PNGs are written there as
+    ``pairwise_kld_heatmap_grid_{system}_{target_col}.png``. Otherwise they are
+    written under ``output_root``.
+
+    When ``compute_coverage_sets`` is True, Dorn-style S•/S◦ sets are computed
+    per panel matrix and returned alongside the figure paths.
+    """
+
+    manifest_df = load_kld_manifest(output_root)
+    if systems is not None:
+        allowed = {str(system) for system in systems}
+        manifest_df = manifest_df.loc[
+            manifest_df["system"].astype(str).isin(allowed)
+        ].copy()
+        if manifest_df.empty:
+            raise ValueError(
+                f"No persisted KLD runs found for systems={sorted(allowed)!r}."
+            )
+
+    out_dir = Path(figure_root) if figure_root is not None else Path(output_root)
+    if save:
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+    cmap = _dorn_style_kld_cmap()
+    vmax = threshold * (1 + 10**-10)
+    norm = TwoSlopeNorm(vmin=0.0, vcenter=threshold, vmax=vmax)
+
+    figure_paths: list[Path] = []
+    coverage_results: list[dict[str, Any]] = []
+
+    system_values = sorted(manifest_df["system"].dropna().astype(str).unique())
+    for system in system_values:
+        system_manifest_df = manifest_df[
+            manifest_df["system"].astype(str) == system
+        ].copy()
+        target_cols = sorted(
+            system_manifest_df["target_col"].dropna().astype(str).unique()
+        )
+
+        for target_col in target_cols:
+            target_manifest_df = system_manifest_df[
+                system_manifest_df["target_col"].astype(str) == target_col
+            ].copy()
+            split_localized_method = _resolve_split_localized_cp(
+                target_manifest_df["cp_method"]
+            )
+            cp_cols = [
+                ("cv_plus", "CV+"),
+                (split_localized_method, "Split-Localized"),
+            ]
+
+            panel_matrices: dict[tuple[str, str], pd.DataFrame | None] = {}
+            common_workloads: list[str] | None = None
+
+            for model_key, _model_label in _KLD_GRID_MODEL_ROWS:
+                for cp_key, _cp_label in cp_cols:
+                    match_df = target_manifest_df[
+                        (target_manifest_df["model"].astype(str) == model_key)
+                        & (target_manifest_df["cp_method"].astype(str) == cp_key)
+                    ]
+                    if match_df.empty:
+                        panel_matrices[(model_key, cp_key)] = None
+                        continue
+
+                    matrix_df = _load_kld_matrix_csv(Path(match_df.iloc[0].matrix_csv))
+                    if matrix_df.shape[0] < 2:
+                        panel_matrices[(model_key, cp_key)] = None
+                        continue
+
+                    panel_matrices[(model_key, cp_key)] = matrix_df
+                    available = list(matrix_df.index)
+                    if common_workloads is None:
+                        common_workloads = available
+                    else:
+                        # Keep intersection so all panels share the same order.
+                        common_workloads = [
+                            w for w in common_workloads if w in available
+                        ]
+
+            print(f"{system} | {target_col}")
+            print(f"  Split-Localized-Variante: {split_localized_method}")
+            if common_workloads is None or len(common_workloads) < 2:
+                print(
+                    "  Uebersprungen: weniger als 2 gemeinsame Workloads "
+                    "ueber alle Panel-Kombinationen."
+                )
+                print()
+                continue
+
+            for key, matrix_df in list(panel_matrices.items()):
+                if matrix_df is None:
+                    continue
+                panel_matrices[key] = matrix_df.loc[
+                    common_workloads, common_workloads
+                ].copy()
+
+            n_wl = len(common_workloads)
+            # Dense matrices without labels: keep panels compact.
+            fig_width = max(10.0, min(0.35 * n_wl * 2, 22.0))
+            fig_height = max(8.0, min(0.3 * n_wl * 2, 20.0))
+            fig, axes = plt.subplots(
+                nrows=2,
+                ncols=2,
+                figsize=(fig_width, fig_height),
+                constrained_layout=True,
+            )
+            fig.suptitle(
+                f"KLD Heatmap (Inter / alle Workloads) | {system} | {target_col}",
+                fontsize=14,
+            )
+
+            heatmap_mappable = None
+            panel_coverage_results: list[dict[str, Any]] = []
+            for row_idx, (model_key, model_label) in enumerate(_KLD_GRID_MODEL_ROWS):
+                for col_idx, (cp_key, cp_label) in enumerate(cp_cols):
+                    ax = axes[row_idx, col_idx]
+                    ax.set_title(f"{model_label} | {cp_label}")
+                    matrix_df = panel_matrices.get((model_key, cp_key))
+
+                    if matrix_df is None or matrix_df.empty:
+                        ax.text(
+                            0.5,
+                            0.5,
+                            "Keine Daten",
+                            ha="center",
+                            va="center",
+                            transform=ax.transAxes,
+                        )
+                        ax.set_xticks([])
+                        ax.set_yticks([])
+                        continue
+
+                    hm = sns.heatmap(
+                        matrix_df,
+                        cmap=cmap,
+                        norm=norm,
+                        annot=False,
+                        xticklabels=False,
+                        yticklabels=False,
+                        linewidths=0.0,
+                        cbar=False,
+                        ax=ax,
+                    )
+                    heatmap_mappable = hm.collections[0]
+                    ax.set_xlabel("")
+                    ax.set_ylabel("")
+
+                    if compute_coverage_sets:
+                        coverage_result = build_coverage_sets_from_kld_matrix(
+                            matrix_df,
+                            threshold=threshold,
+                            max_set_size=coverage_max_set_size,
+                            use_ladder_constraint=coverage_use_ladder_constraint,
+                            saturation_fraction=coverage_saturation_fraction,
+                            coverage_unit=(
+                                f"{system} | {target_col} | {model_key} | {cp_key}"
+                            ),
+                        )
+                        coverage_result["system"] = system
+                        coverage_result["target_col"] = target_col
+                        coverage_result["model"] = model_key
+                        coverage_result["cp_method"] = cp_key
+                        panel_coverage_results.append(coverage_result)
+                        print(
+                            format_coverage_set_summary(
+                                coverage_result,
+                                label=f"  {model_label} | {cp_label}",
+                            )
+                        )
+
+            if heatmap_mappable is not None:
+                cbar = fig.colorbar(
+                    heatmap_mappable,
+                    ax=axes,
+                    fraction=0.046,
+                    pad=0.04,
+                )
+                cbar.set_label("KLD")
+
+            saved_path: Path | None = None
+            if save:
+                saved_path = (
+                    out_dir / f"pairwise_kld_heatmap_grid_{system}_{target_col}.png"
+                )
+                fig.savefig(saved_path, dpi=dpi, bbox_inches="tight")
+                figure_paths.append(saved_path)
+                print(f"  Plot gespeichert unter: {saved_path}")
+
+            for coverage_result in panel_coverage_results:
+                coverage_result["figure_path"] = (
+                    str(saved_path) if saved_path is not None else None
+                )
+            coverage_results.extend(panel_coverage_results)
+
+            print(f"  Gemeinsame Workloads: {n_wl}")
+            print()
+            if show:
+                plt.show()
+            plt.close(fig)
 
     if compute_coverage_sets:
         return figure_paths, coverage_results
