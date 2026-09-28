@@ -14,6 +14,7 @@ Main features:
 - persisted artifacts per run combination (long CSV, matrix CSV, metadata JSON)
 - plotting from persisted matrices so recomputation is unnecessary
 - single heatmaps and 2x2 Model×CP grids for all-workload matrices
+- systematic summary tables over persisted KLD matrices (bin shares + pair symmetry)
 - Dorn/HyPerf-companion coverage sets (complete S• and practical S◦), optionally
   with BA ladder constraint or ``max_set_size`` cap
 """
@@ -535,6 +536,153 @@ def load_kld_manifest(output_root: Path) -> pd.DataFrame:
     if not manifest_csv.exists():
         raise FileNotFoundError(f"Missing KLD manifest: {manifest_csv}")
     return pd.read_csv(manifest_csv)
+
+
+def _round_pct(value: float) -> int | float:
+    """Round a percentage to a whole number; keep NaN unchanged."""
+
+    if value != value:  # NaN
+        return value
+    return int(round(float(value)))
+
+
+def summarize_kld_matrix(
+    matrix_df: pd.DataFrame,
+    *,
+    symmetry_tolerance: float = 0.2,
+) -> dict[str, Any]:
+    """Summarize one asymmetric KLD matrix (bins + pair symmetry).
+
+    Directed off-diagonal entries (``n*(n-1)``) feed the KLD bins:
+    ``<= 0.5``, ``(0.5, 1.0]``, and ``> 1.0``.
+
+    Unordered workload pairs (``n*(n-1)/2``) are classified as symmetric when
+    ``|KLD(A→B) - KLD(B→A)| <= symmetry_tolerance``, otherwise asymmetric.
+    The diagonal is excluded from both analyses.
+    """
+
+    if matrix_df.empty:
+        raise ValueError("Cannot summarize an empty KLD matrix.")
+    if matrix_df.shape[0] != matrix_df.shape[1]:
+        raise ValueError(
+            f"KLD matrix is not square: shape={matrix_df.shape}."
+        )
+    if list(matrix_df.index.astype(str)) != list(matrix_df.columns.astype(str)):
+        raise ValueError("KLD matrix index and columns do not match.")
+    if matrix_df.isna().any().any():
+        missing = int(matrix_df.isna().sum().sum())
+        raise ValueError(f"Cannot summarize KLD matrix with {missing} NaN cells.")
+    if symmetry_tolerance < 0:
+        raise ValueError(
+            f"symmetry_tolerance must be >= 0, got {symmetry_tolerance}."
+        )
+
+    values = matrix_df.to_numpy(dtype=float)
+    n_workloads = int(values.shape[0])
+    off_diag_mask = ~np.eye(n_workloads, dtype=bool)
+    directed = values[off_diag_mask]
+    n_directed = int(directed.size)
+
+    if n_directed == 0:
+        pct_le_0_5 = float("nan")
+        pct_gt_0_5_le_1_0 = float("nan")
+        pct_gt_1_0 = float("nan")
+    else:
+        pct_le_0_5 = 100.0 * float(np.mean(directed <= 0.5))
+        pct_gt_0_5_le_1_0 = 100.0 * float(
+            np.mean((directed > 0.5) & (directed <= 1.0))
+        )
+        pct_gt_1_0 = 100.0 * float(np.mean(directed > 1.0))
+
+    # Upper triangle: one unordered pair {i, j} per (i < j).
+    iu, ju = np.triu_indices(n_workloads, k=1)
+    n_pairs = int(iu.size)
+    if n_pairs == 0:
+        pct_symmetric = float("nan")
+        pct_asymmetric = float("nan")
+    else:
+        abs_diff = np.abs(values[iu, ju] - values[ju, iu])
+        is_symmetric = abs_diff <= symmetry_tolerance
+        pct_symmetric = 100.0 * float(np.mean(is_symmetric))
+        pct_asymmetric = 100.0 * float(np.mean(~is_symmetric))
+
+    return {
+        "n_workloads": n_workloads,
+        "n_directed_off_diag": n_directed,
+        "n_unordered_pairs": n_pairs,
+        "pct_kld_le_0_5": pct_le_0_5,
+        "pct_kld_gt_0_5_le_1_0": pct_gt_0_5_le_1_0,
+        "pct_kld_gt_1_0": pct_gt_1_0,
+        "pct_symmetric_pairs": pct_symmetric,
+        "pct_asymmetric_pairs": pct_asymmetric,
+        "symmetry_tolerance": float(symmetry_tolerance),
+    }
+
+
+def summarize_persisted_kld_matrices(
+    output_root: Path,
+    *,
+    symmetry_tolerance: float = 0.2,
+    systems: list[str] | tuple[str, ...] | None = None,
+    save_path: Path | None = None,
+) -> pd.DataFrame:
+    """Build a systematic KLD summary table from persisted matrix CSVs.
+
+    One row per manifest combination ``system × target_col × model × cp_method``.
+    Percentage columns are rounded to whole percentages. If ``save_path`` is set,
+    the table is written as CSV.
+    """
+
+    manifest_df = load_kld_manifest(output_root)
+    if systems is not None:
+        allowed = {str(system) for system in systems}
+        manifest_df = manifest_df.loc[
+            manifest_df["system"].astype(str).isin(allowed)
+        ].copy()
+        if manifest_df.empty:
+            raise ValueError(
+                f"No persisted KLD runs found for systems={sorted(allowed)!r}."
+            )
+
+    sort_cols = ["system", "target_col", "model", "cp_method"]
+    manifest_df = manifest_df.sort_values(sort_cols).reset_index(drop=True)
+
+    records: list[dict[str, Any]] = []
+    for row in manifest_df.itertuples(index=False):
+        matrix_df = _load_kld_matrix_csv(Path(row.matrix_csv))
+        summary = summarize_kld_matrix(
+            matrix_df,
+            symmetry_tolerance=symmetry_tolerance,
+        )
+        records.append(
+            {
+                "system": str(row.system),
+                "target_col": str(row.target_col),
+                "model": str(row.model),
+                "cp_method": str(row.cp_method),
+                "n_workloads": summary["n_workloads"],
+                "pct_kld_le_0_5": _round_pct(summary["pct_kld_le_0_5"]),
+                "pct_kld_gt_0_5_le_1_0": _round_pct(
+                    summary["pct_kld_gt_0_5_le_1_0"]
+                ),
+                "pct_kld_gt_1_0": _round_pct(summary["pct_kld_gt_1_0"]),
+                "pct_asymmetric_pairs": _round_pct(
+                    summary["pct_asymmetric_pairs"]
+                ),
+                "pct_symmetric_pairs": _round_pct(
+                    summary["pct_symmetric_pairs"]
+                ),
+                "n_directed_off_diag": summary["n_directed_off_diag"],
+                "n_unordered_pairs": summary["n_unordered_pairs"],
+            }
+        )
+
+    summary_df = pd.DataFrame.from_records(records)
+    if save_path is not None:
+        save_path = Path(save_path)
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        summary_df.to_csv(save_path, index=False)
+    return summary_df
 
 
 def _load_json(path: Path) -> dict[str, Any]:
