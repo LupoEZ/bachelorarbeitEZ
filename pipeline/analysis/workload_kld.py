@@ -15,6 +15,7 @@ Main features:
 - plotting from persisted matrices so recomputation is unnecessary
 - single heatmaps and 2x2 Model×CP grids for all-workload matrices
 - systematic summary tables over persisted KLD matrices (bin shares + pair symmetry)
+- mean bin-share aggregations by CP method, model, system×target, and system
 - Dorn/HyPerf-companion coverage sets (complete S• and practical S◦), optionally
   with BA ladder constraint or ``max_set_size`` cap
 """
@@ -683,6 +684,179 @@ def summarize_persisted_kld_matrices(
         save_path.parent.mkdir(parents=True, exist_ok=True)
         summary_df.to_csv(save_path, index=False)
     return summary_df
+
+
+_KLD_BIN_PCT_COLS: tuple[str, ...] = (
+    "pct_kld_le_0_5",
+    "pct_kld_gt_0_5_le_1_0",
+    "pct_kld_gt_1_0",
+)
+
+
+def _cp_method_group_label(cp_method: str) -> str:
+    """Collapse split_localized* variants into one display label."""
+
+    method = str(cp_method)
+    if method == "cv_plus":
+        return "CV+"
+    if method == "split_localized" or method.startswith("split_localized_"):
+        return "Split-Localized"
+    return method
+
+
+def _model_group_label(model: str) -> str:
+    """Map model keys to short display labels."""
+
+    labels = {
+        "lasso_regression": "Lasso-Regression",
+        "random_forest": "Random Forest",
+    }
+    return labels.get(str(model), str(model))
+
+
+def aggregate_kld_bin_shares(
+    summary_df: pd.DataFrame,
+    *,
+    group_cols: list[str] | tuple[str, ...],
+) -> pd.DataFrame:
+    """Mean KLD bin shares over summary rows, grouped by ``group_cols``.
+
+    Means are rounded to whole percentages. Adds ``n_combinations`` for the
+    number of summarized rows in each group.
+    """
+
+    if summary_df.empty:
+        raise ValueError("Cannot aggregate an empty KLD summary table.")
+    missing_group = [c for c in group_cols if c not in summary_df.columns]
+    if missing_group:
+        raise ValueError(f"Missing group columns in summary: {missing_group}")
+    missing_bins = [c for c in _KLD_BIN_PCT_COLS if c not in summary_df.columns]
+    if missing_bins:
+        raise ValueError(f"Missing bin columns in summary: {missing_bins}")
+
+    grouped = (
+        summary_df.groupby(list(group_cols), dropna=False, sort=True)[
+            list(_KLD_BIN_PCT_COLS)
+        ]
+        .mean()
+        .reset_index()
+    )
+    counts = (
+        summary_df.groupby(list(group_cols), dropna=False, sort=True)
+        .size()
+        .rename("n_combinations")
+        .reset_index()
+    )
+    aggregated = grouped.merge(counts, on=list(group_cols), how="left")
+    for col in _KLD_BIN_PCT_COLS:
+        aggregated[col] = aggregated[col].map(_round_pct)
+    return aggregated
+
+
+def build_kld_bin_share_aggregations(
+    summary_df: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+    """Build mean bin-share tables for CP, model, system×target, and system."""
+
+    working_df = summary_df.copy()
+    working_df["cp_method_group"] = working_df["cp_method"].map(
+        _cp_method_group_label
+    )
+    working_df["model_group"] = working_df["model"].map(_model_group_label)
+
+    return {
+        "cp_method": aggregate_kld_bin_shares(
+            working_df, group_cols=["cp_method_group"]
+        ),
+        "model": aggregate_kld_bin_shares(
+            working_df, group_cols=["model_group"]
+        ),
+        "system_target": aggregate_kld_bin_shares(
+            working_df, group_cols=["system", "target_col"]
+        ),
+        "system": aggregate_kld_bin_shares(working_df, group_cols=["system"]),
+    }
+
+
+def _format_bin_share_clause(
+    *,
+    entity_label: str,
+    pct_le_0_5: float,
+    pct_gt_0_5_le_1_0: float,
+    pct_gt_1_0: float,
+    lead_in: str | None = None,
+) -> str:
+    """One German clause for mean KLD bin shares of a group."""
+
+    lead = lead_in if lead_in is not None else f"Bei {entity_label} liegen"
+    return (
+        f"{lead} im Mittel etwa {int(pct_le_0_5)}% der gerichteten "
+        f"KLD-Werte bei höchstens 0.5, etwa {int(pct_gt_0_5_le_1_0)}% "
+        f"zwischen 0.5 und 1.0, und etwa {int(pct_gt_1_0)}% über 1.0"
+    )
+
+
+def format_kld_bin_share_aggregation_texts(
+    aggregations: dict[str, pd.DataFrame],
+) -> dict[str, str]:
+    """Build short German prose summaries for the four aggregations."""
+
+    texts: dict[str, str] = {}
+
+    cp_parts: list[str] = []
+    for row in aggregations["cp_method"].itertuples(index=False):
+        label = str(row.cp_method_group)
+        entity = "Split-Localized-CP" if label == "Split-Localized" else label
+        lead_in = None
+        if cp_parts and label == "Split-Localized":
+            lead_in = "Dagegen liegen bei Split-Localized-CP"
+        cp_parts.append(
+            _format_bin_share_clause(
+                entity_label=entity,
+                pct_le_0_5=row.pct_kld_le_0_5,
+                pct_gt_0_5_le_1_0=row.pct_kld_gt_0_5_le_1_0,
+                pct_gt_1_0=row.pct_kld_gt_1_0,
+                lead_in=lead_in,
+            )
+        )
+    texts["cp_method"] = ". ".join(cp_parts) + ("." if cp_parts else "")
+
+    model_parts = [
+        _format_bin_share_clause(
+            entity_label=str(row.model_group),
+            pct_le_0_5=row.pct_kld_le_0_5,
+            pct_gt_0_5_le_1_0=row.pct_kld_gt_0_5_le_1_0,
+            pct_gt_1_0=row.pct_kld_gt_1_0,
+        )
+        for row in aggregations["model"].itertuples(index=False)
+    ]
+    texts["model"] = ". ".join(model_parts) + ("." if model_parts else "")
+
+    system_target_parts = [
+        _format_bin_share_clause(
+            entity_label=f"{row.system} / {row.target_col}",
+            pct_le_0_5=row.pct_kld_le_0_5,
+            pct_gt_0_5_le_1_0=row.pct_kld_gt_0_5_le_1_0,
+            pct_gt_1_0=row.pct_kld_gt_1_0,
+        )
+        for row in aggregations["system_target"].itertuples(index=False)
+    ]
+    texts["system_target"] = (
+        ". ".join(system_target_parts) + ("." if system_target_parts else "")
+    )
+
+    system_parts = [
+        _format_bin_share_clause(
+            entity_label=str(row.system),
+            pct_le_0_5=row.pct_kld_le_0_5,
+            pct_gt_0_5_le_1_0=row.pct_kld_gt_0_5_le_1_0,
+            pct_gt_1_0=row.pct_kld_gt_1_0,
+        )
+        for row in aggregations["system"].itertuples(index=False)
+    ]
+    texts["system"] = ". ".join(system_parts) + ("." if system_parts else "")
+
+    return texts
 
 
 def _load_json(path: Path) -> dict[str, Any]:
