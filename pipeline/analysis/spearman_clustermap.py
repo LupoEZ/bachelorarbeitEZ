@@ -304,6 +304,7 @@ def plot_spearman_clustermap_grid(
         save_path = Path(save_path)
         save_path.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(save_path, dpi=dpi, bbox_inches="tight")
+        print(f"gespeichert: {save_path}")
 
     if show:
         plt.show()
@@ -357,6 +358,7 @@ def plot_spearman_clustermap(
         save_path = Path(save_path)
         save_path.parent.mkdir(parents=True, exist_ok=True)
         cg.savefig(save_path, dpi=dpi, bbox_inches="tight")
+        print(f"gespeichert: {save_path}")
 
     if show:
         plt.show()
@@ -479,8 +481,12 @@ def show_spearman_clustermaps_for_plot(
     analysis_scope: str,
     analysis_scope_value: str,
     selected_entities: list[str] | None = None,
+    save_path: Path | None = None,
 ) -> pd.DataFrame | None:
-    """Show Performance|Inter Spearman pair (1x2) plus a 2-row summary table."""
+    """Show Performance|Inter Spearman pair (1x2) plus a 2-row summary table.
+
+    If ``save_path`` is set, the grid PNG is written and the path is printed.
+    """
 
     context = f"{system} | {target_col} | {model} | {cp_method} | {scope_key}"
     panels: list[dict[str, Any]] = []
@@ -533,6 +539,7 @@ def show_spearman_clustermaps_for_plot(
         nrows=1,
         ncols=len(panels),
         context=context,
+        save_path=save_path,
         show=True,
     )
     return display_spearman_summary_table(summary_rows, context=context)
@@ -644,11 +651,13 @@ def show_spearman_uncertainty_model_cp_grid(
     selected_entities: list[str] | None = None,
     model_rows: Sequence[tuple[str, str]] | None = None,
     show_yticklabels: bool = True,
+    save_path: Path | None = None,
 ) -> pd.DataFrame | None:
     """Show 2x2 Inter Spearman clustermaps (Model×CP) plus a 4-row summary table.
 
     ``jobs`` entries need ``sample_df``, ``run_info``, ``run_key``, ``model``,
     ``cp_method``. Panel order matches the Model×CP Inter line-plot grid.
+    If ``save_path`` is set, the grid PNG is written and the path is printed.
     """
 
     if not jobs:
@@ -701,5 +710,6 @@ def show_spearman_uncertainty_model_cp_grid(
         metric_label=_metric_label(metric_kind),
         scope_key=scope_key,
         show_yticklabels=show_yticklabels,
+        save_path=save_path,
         model_rows=model_rows,
     )

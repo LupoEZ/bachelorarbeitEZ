@@ -17,13 +17,15 @@ Modes for Mixed-Radix data prep:
 
 Inputs are in-memory run dicts / summary frames plus a
 ``config_id`` → ``config_code`` lookup from ``analysis.config_mixed_radix``.
-Plotting is shown via Matplotlib; orchestration stays in the notebook.
+Plotting is shown via Matplotlib; optional ``save_path`` writes PNGs.
+Orchestration (paths, naming) stays in the notebook.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any, Literal
 
 import matplotlib.pyplot as plt
@@ -393,8 +395,10 @@ def _show_figure_with_shared_legend(
     n_groups: int,
     title: str,
     axes_to_clear: Sequence[Any],
+    save_path: Path | str | None = None,
+    dpi: int = 200,
 ) -> None:
-    """Attach one shared legend and display the figure."""
+    """Attach one shared legend, optionally save, then display the figure."""
 
     handles, labels = legend_ax.get_legend_handles_labels()
     for ax in axes_to_clear:
@@ -410,6 +414,11 @@ def _show_figure_with_shared_legend(
     )
     fig.suptitle(title)
     plt.tight_layout(rect=[0, 0, 0.88, 0.96])
+    if save_path is not None:
+        save_path = Path(save_path)
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(save_path, dpi=dpi, bbox_inches="tight")
+        print(f"gespeichert: {save_path}")
     plt.show()
 
 
@@ -584,6 +593,8 @@ def plot_rank_and_encoded_comparison_grid(
     rank_smooth_window: int,
     encoded_smooth_window: int,
     rank_x_col: str = "config_rank",
+    save_path: Path | str | None = None,
+    dpi: int = 200,
 ) -> None:
     """Render a 2x2 Performance/Inter grid: config_rank | Mixed-Radix.
 
@@ -595,6 +606,7 @@ def plot_rank_and_encoded_comparison_grid(
 
     Rows share a y-axis; each column shares its x-axis. One figure legend.
     Y-limits follow the smooth curves (plus padding), not raw/scatter outliers.
+    If ``save_path`` is set, write a PNG and print the path before showing.
     """
 
     hue_order_list = list(hue_order)
@@ -717,6 +729,8 @@ def plot_rank_and_encoded_comparison_grid(
         n_groups=len(hue_order_list),
         title=title,
         axes_to_clear=(ax_perf_rank, ax_perf_enc, ax_inter_rank, ax_inter_enc),
+        save_path=save_path,
+        dpi=dpi,
     )
 
 
@@ -733,6 +747,8 @@ def plot_encoded_inter_model_cp_grid(
     smooth_window: int,
     model_rows: Sequence[tuple[str, str]] | None = None,
     cp_cols: Sequence[tuple[str, str]] | None = None,
+    save_path: Path | str | None = None,
+    dpi: int = 200,
 ) -> None:
     """Render Inter vs Mixed-Radix for all model × CP combinations (stacked).
 
@@ -740,6 +756,7 @@ def plot_encoded_inter_model_cp_grid(
         Lasso × CV+, Lasso × Split-Localized, RF × CV+, RF × Split-Localized
 
     All panels share x and y; y-limits follow the smooth curves (plus padding).
+    If ``save_path`` is set, write a PNG and print the path before showing.
     """
 
     rows = list(model_rows or MODEL_CP_GRID_MODEL_ROWS)
@@ -819,6 +836,8 @@ def plot_encoded_inter_model_cp_grid(
         n_groups=len(hue_order_list),
         title=title,
         axes_to_clear=list(axes),
+        save_path=save_path,
+        dpi=dpi,
     )
 
 
