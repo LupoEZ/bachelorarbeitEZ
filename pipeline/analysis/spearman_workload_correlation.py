@@ -7,6 +7,7 @@ Reusable helpers for RQ notebooks under ``analysis_notebooks/``:
 - Compute pairwise Spearman correlations (and p-values)
 - Rebuild symmetric entity x entity matrices
 - Summarize off-diagonal correlation distributions (Lesoil RQ1-style)
+- Compact thesis tables and mean aggregations (CP / model / system)
 - Optionally persist pairwise tables, matrices, and run metadata
 - Filter incomplete correlation matrices for Ward clustermaps
   (aggressive any-NaN drop vs. diagonal-first for uncertainty)
@@ -435,6 +436,263 @@ def build_spearman_summary_table(rows: list[dict[str, Any]]) -> pd.DataFrame:
     ordered = [c for c in preferred if c in table_df.columns]
     remaining = [c for c in table_df.columns if c not in ordered]
     return table_df.loc[:, ordered + remaining].reset_index(drop=True)
+
+
+# Thesis-facing compact Evans share labels (merged from Lesoil/Evans bins).
+_EVANS_VERY_LOW = "very low (|0|-|0.19|)"
+_EVANS_LOW = "low (|0.2|-|0.39|)"
+_EVANS_MODERATE = "moderate (|0.4|-|0.59|)"
+_EVANS_STRONG = "strong (|0.6|-|0.79|)"
+_EVANS_VERY_STRONG = "very strong (|0.8|-|1.00|)"
+
+SPEARMAN_THESIS_META_COLUMNS: tuple[str, ...] = (
+    "System",
+    "Target",
+    "ML-Modell",
+    "CP-Method",
+)
+
+SPEARMAN_THESIS_STAT_COLUMNS: tuple[str, ...] = (
+    "mean",
+    "std",
+    "min",
+    "Q1",
+    "Q2",
+    "Q3",
+    "max",
+)
+
+SPEARMAN_THESIS_SHARE_COLUMNS: tuple[str, ...] = (
+    "(very) low",
+    "moderate",
+    "(very) strong",
+)
+
+SPEARMAN_THESIS_NUMERIC_COLUMNS: tuple[str, ...] = (
+    SPEARMAN_THESIS_STAT_COLUMNS + SPEARMAN_THESIS_SHARE_COLUMNS
+)
+
+
+def _spearman_cp_method_group_label(cp_method: str) -> str:
+    """Collapse split_localized* variants into one display label."""
+
+    method = str(cp_method)
+    if method == "cv_plus":
+        return "CV+"
+    if method == "split_localized" or method.startswith("split_localized_"):
+        return "Split-Localized"
+    return method
+
+
+def _spearman_model_group_label(model: str) -> str:
+    """Map model keys to short display labels."""
+
+    labels = {
+        "lasso_regression": "Lasso-Regression",
+        "random_forest": "Random Forest",
+    }
+    return labels.get(str(model), str(model))
+
+
+def compact_spearman_summary_for_thesis(summary_df: pd.DataFrame) -> pd.DataFrame:
+    """Build a thesis-compact Spearman summary from a full Lesoil-style table.
+
+    Drops ``Metrik``, ``count``, and ``p > 0.05``. Merges Evans bins into
+    ``(very) low`` / ``moderate`` / ``(very) strong``.
+    """
+
+    if summary_df.empty:
+        raise ValueError("Cannot compact an empty Spearman summary table.")
+
+    required_evans = {
+        _EVANS_VERY_LOW,
+        _EVANS_LOW,
+        _EVANS_MODERATE,
+        _EVANS_STRONG,
+        _EVANS_VERY_STRONG,
+    }
+    missing_evans = sorted(required_evans.difference(summary_df.columns))
+    if missing_evans:
+        raise ValueError(f"Missing Evans columns in summary: {missing_evans}")
+
+    thesis_df = summary_df.copy()
+    thesis_df["(very) low"] = (
+        thesis_df[_EVANS_VERY_LOW] + thesis_df[_EVANS_LOW]
+    ).round(4)
+    thesis_df["(very) strong"] = (
+        thesis_df[_EVANS_STRONG] + thesis_df[_EVANS_VERY_STRONG]
+    ).round(4)
+    thesis_df["moderate"] = thesis_df[_EVANS_MODERATE]
+
+    thesis_columns = (
+        list(SPEARMAN_THESIS_META_COLUMNS)
+        + list(SPEARMAN_THESIS_STAT_COLUMNS)
+        + list(SPEARMAN_THESIS_SHARE_COLUMNS)
+    )
+    missing_cols = [c for c in thesis_columns if c not in thesis_df.columns]
+    if missing_cols:
+        raise ValueError(f"Missing columns for thesis table: {missing_cols}")
+    return thesis_df.loc[:, thesis_columns].reset_index(drop=True)
+
+
+def aggregate_spearman_thesis_means(
+    thesis_df: pd.DataFrame,
+    *,
+    group_cols: list[str] | tuple[str, ...],
+    round_digits: int = 4,
+) -> pd.DataFrame:
+    """Mean of thesis numeric columns over summary rows, grouped by ``group_cols``.
+
+    Adds ``n_combinations`` for the number of summarized rows in each group.
+    """
+
+    if thesis_df.empty:
+        raise ValueError("Cannot aggregate an empty Spearman thesis table.")
+    missing_group = [c for c in group_cols if c not in thesis_df.columns]
+    if missing_group:
+        raise ValueError(f"Missing group columns in thesis table: {missing_group}")
+    missing_numeric = [
+        c for c in SPEARMAN_THESIS_NUMERIC_COLUMNS if c not in thesis_df.columns
+    ]
+    if missing_numeric:
+        raise ValueError(
+            f"Missing numeric columns in thesis table: {missing_numeric}"
+        )
+
+    grouped = (
+        thesis_df.groupby(list(group_cols), dropna=False, sort=True)[
+            list(SPEARMAN_THESIS_NUMERIC_COLUMNS)
+        ]
+        .mean()
+        .reset_index()
+    )
+    counts = (
+        thesis_df.groupby(list(group_cols), dropna=False, sort=True)
+        .size()
+        .rename("n_combinations")
+        .reset_index()
+    )
+    aggregated = grouped.merge(counts, on=list(group_cols), how="left")
+    for col in SPEARMAN_THESIS_NUMERIC_COLUMNS:
+        aggregated[col] = aggregated[col].round(round_digits)
+    return aggregated
+
+
+def build_spearman_thesis_aggregations(
+    thesis_df: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+    """Build mean thesis tables for CP, model, system×target, and system."""
+
+    working_df = thesis_df.copy()
+    working_df["cp_method_group"] = working_df["CP-Method"].map(
+        _spearman_cp_method_group_label
+    )
+    working_df["model_group"] = working_df["ML-Modell"].map(
+        _spearman_model_group_label
+    )
+
+    return {
+        "cp_method": aggregate_spearman_thesis_means(
+            working_df, group_cols=["cp_method_group"]
+        ),
+        "model": aggregate_spearman_thesis_means(
+            working_df, group_cols=["model_group"]
+        ),
+        "system_target": aggregate_spearman_thesis_means(
+            working_df, group_cols=["System", "Target"]
+        ),
+        "system": aggregate_spearman_thesis_means(
+            working_df, group_cols=["System"]
+        ),
+    }
+
+
+def _format_spearman_thesis_clause(
+    *,
+    entity_label: str,
+    mean_rho: float,
+    share_very_low: float,
+    share_moderate: float,
+    share_very_strong: float,
+    lead_in: str | None = None,
+) -> str:
+    """One German clause for mean Spearman ρ and Evans share bins."""
+
+    lead = lead_in if lead_in is not None else f"Bei {entity_label} liegt"
+    return (
+        f"{lead} der mittlere Spearman-ρ im Mittel bei etwa "
+        f"{mean_rho:.2f}; etwa {int(round(100 * share_very_low))}% der "
+        f"Paare fallen in (very) low, etwa "
+        f"{int(round(100 * share_moderate))}% in moderate und etwa "
+        f"{int(round(100 * share_very_strong))}% in (very) strong"
+    )
+
+
+def format_spearman_thesis_aggregation_texts(
+    aggregations: dict[str, pd.DataFrame],
+) -> dict[str, str]:
+    """Build short German prose summaries for the four Spearman aggregations."""
+
+    texts: dict[str, str] = {}
+
+    cp_parts: list[str] = []
+    for _, row in aggregations["cp_method"].iterrows():
+        label = str(row["cp_method_group"])
+        entity = "Split-Localized-CP" if label == "Split-Localized" else label
+        lead_in = None
+        if cp_parts and label == "Split-Localized":
+            lead_in = "Dagegen liegt bei Split-Localized-CP"
+        cp_parts.append(
+            _format_spearman_thesis_clause(
+                entity_label=entity,
+                mean_rho=float(row["mean"]),
+                share_very_low=float(row["(very) low"]),
+                share_moderate=float(row["moderate"]),
+                share_very_strong=float(row["(very) strong"]),
+                lead_in=lead_in,
+            )
+        )
+    texts["cp_method"] = ". ".join(cp_parts) + ("." if cp_parts else "")
+
+    model_parts = [
+        _format_spearman_thesis_clause(
+            entity_label=str(row["model_group"]),
+            mean_rho=float(row["mean"]),
+            share_very_low=float(row["(very) low"]),
+            share_moderate=float(row["moderate"]),
+            share_very_strong=float(row["(very) strong"]),
+        )
+        for _, row in aggregations["model"].iterrows()
+    ]
+    texts["model"] = ". ".join(model_parts) + ("." if model_parts else "")
+
+    system_target_parts = [
+        _format_spearman_thesis_clause(
+            entity_label=f"{row['System']} / {row['Target']}",
+            mean_rho=float(row["mean"]),
+            share_very_low=float(row["(very) low"]),
+            share_moderate=float(row["moderate"]),
+            share_very_strong=float(row["(very) strong"]),
+        )
+        for _, row in aggregations["system_target"].iterrows()
+    ]
+    texts["system_target"] = (
+        ". ".join(system_target_parts) + ("." if system_target_parts else "")
+    )
+
+    system_parts = [
+        _format_spearman_thesis_clause(
+            entity_label=str(row["System"]),
+            mean_rho=float(row["mean"]),
+            share_very_low=float(row["(very) low"]),
+            share_moderate=float(row["moderate"]),
+            share_very_strong=float(row["(very) strong"]),
+        )
+        for _, row in aggregations["system"].iterrows()
+    ]
+    texts["system"] = ". ".join(system_parts) + ("." if system_parts else "")
+
+    return texts
 
 
 def compute_spearman_pairwise_and_matrices(
