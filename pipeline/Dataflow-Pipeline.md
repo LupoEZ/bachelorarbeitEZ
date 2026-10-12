@@ -41,15 +41,19 @@ Danach beginnt Teil B (`Analyse-Dataflow.md`).
 
 ## 1. Rohdaten der Softwaresysteme
 
-Aktuell unterstützt die Pipeline vier Systeme:
+Aktuell haben Importer für folgende Systeme:
 
 - `jump3r`
+- `batik`
+- `dconvert`
 - `lingeling`
 - `postgresql`
 - `xz`
 
 Die Importer bringen unterschiedliche Rohformate auf ein gemeinsames Schema.
 Details und CLI: `data_import/Data-Import.md` bzw. die `import_*.py`-Module.
+`batik` und `dconvert` sind in `utils/schema.py` (`ALLOWED_TARGETS`) und in
+`orchestration.ipynb` (`SYSTEMS` / `SYSTEM_CONFIG`) angebunden.
 
 ### 1.1 Rohdaten `jump3r`
 
@@ -76,6 +80,15 @@ False,True,False,False,...,1,44,8,0
 False,False,False,False,...,2,48,160,0
 False,True,False,False,...,3,44,8,2
 ```
+
+### 1.1b Rohdaten `batik` / `dconvert`
+
+Mühlbauer-Dashboard-Format (wie jump3r):
+
+- `pipeline/data/raw/batik/measurements.csv` + `sample.csv`
+- `pipeline/data/raw/dconvert/measurements.csv` + `sample.csv`
+
+Lizenz/Provenance: `data/raw/<system>/README.md` (CC BY-SA 4.0, unmodified copy).
 
 ### 1.2 Rohdaten `lingeling`
 
@@ -113,6 +126,8 @@ standardmäßig als fehlende Messwerte behandelt.
 Passiert in:
 
 - `data_import/import_jump3r.py`
+- `data_import/import_batik.py`
+- `data_import/import_dconvert.py`
 - `data_import/import_lingeling.py`
 - `data_import/import_postgresql.py`
 - `data_import/import_xz.py`

@@ -149,6 +149,10 @@ Schritt 5 ergänzt diese Daten um zentrale Metrikartefakte:
   ist aber nicht mehr Teil des Standard-Workflows im Orchestrierungs-Notebook.
 - `data_import/import_jump3r.py`
   Importer für jump3r.
+- `data_import/import_batik.py`
+  Importer für batik (Mühlbauer).
+- `data_import/import_dconvert.py`
+  Importer für dconvert (Mühlbauer).
 - `data_import/import_lingeling.py`
   Importer für lingeling.
 - `data_import/import_postgresql.py`

@@ -36,6 +36,10 @@ CORE_ID_COLUMNS: tuple[str, ...] = (
 ALLOWED_TARGETS: Mapping[str, Sequence[str]] = {
     # Mühlbauer dashboard/resources/jump3r/measurements.csv
     "jump3r": ("time",),
+    # Mühlbauer dashboard/resources/batik/measurements.csv
+    "batik": ("time",),
+    # Mühlbauer dashboard/resources/dconvert/measurements.csv
+    "dconvert": ("time",),
     # Lesoil input_sensitivity/data/lingeling/*.csv
     "lingeling": ("conflicts", "cps", "reductions"),
     # Eigene PostgreSQL-Messungen
@@ -46,6 +50,8 @@ ALLOWED_TARGETS: Mapping[str, Sequence[str]] = {
 
 DEFAULT_TARGET: Mapping[str, str] = {
     "jump3r": "time",
+    "batik": "time",
+    "dconvert": "time",
     # pragmatic default; can be overridden per run via target_col
     "lingeling": "cps",
     "postgresql": "throughput",

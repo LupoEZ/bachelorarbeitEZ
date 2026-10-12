@@ -114,6 +114,44 @@ boolesche Optionen werden auf `0/1` normalisiert.
 
 Artefakte: `jump3r.csv`, `jump3r_metadata.json`
 
+### `import_batik.py`
+
+Mühlbauer-Daten für `batik` (`source`: `muehlbauer`). Target: `time`.
+
+**Einheit von `time`:** Sekunden (Elapsed Real Time / Wall-Clock), analog zu
+jump3r. In `batik_metadata.json` unter `notes.units.time`: `"second"`.
+
+Mess-Setup (GNU `/usr/bin/time`, Format `%e`): u. a.
+`Mühlbauer Arbeit/.../experiment_setup/batik/run_scripts/*.sh`.
+
+Rohdaten (unmodified copy, CC BY-SA 4.0; siehe `data/raw/batik/README.md`):
+
+- `pipeline/data/raw/batik/measurements.csv`
+- `pipeline/data/raw/batik/sample.csv`
+
+Konzept: wie jump3r — Join über `config_id`, Bool-Optionen → `0/1`, numerische
+Optionen (`dpi`, `resolution`, `quality`, `indexed`) unverändert als Features.
+
+Artefakte: `batik.csv`, `batik_metadata.json`
+
+### `import_dconvert.py`
+
+Mühlbauer-Daten für `dconvert` / DensityConverter (`source`: `muehlbauer`).
+Target: `time`.
+
+**Einheit von `time`:** Sekunden (Elapsed Real Time / Wall-Clock), analog zu
+jump3r. In `dconvert_metadata.json` unter `notes.units.time`: `"second"`.
+
+Rohdaten (unmodified copy, CC BY-SA 4.0; siehe `data/raw/dconvert/README.md`):
+
+- `pipeline/data/raw/dconvert/measurements.csv`
+- `pipeline/data/raw/dconvert/sample.csv`
+
+Konzept: wie jump3r — Join über `config_id`, Bool-Optionen → `0/1`, numerische
+Option `threads` unverändert als Feature.
+
+Artefakte: `dconvert.csv`, `dconvert_metadata.json`
+
 ### `import_lingeling.py`
 
 Lesoil-Daten für `lingeling` (`source`: `lesoil`).
