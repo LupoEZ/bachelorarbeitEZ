@@ -12,11 +12,12 @@ Encoding places follow the column order in the system config CSVs
 - ``at_most_one``: zero or one active column among a group
   (digit 0 = none; otherwise index+1; base = group size + 1)
 
-Inputs: config CSVs under ``ba_root`` for postgresql/xz, or the jump3r
-``sample.csv`` under the pipeline data tree (see ``default_config_csv_paths``).
+Inputs: config CSVs under ``ba_root`` for postgresql/xz, or Mühlbauer
+``sample.csv`` tables under the pipeline data tree for jump3r/batik/dconvert
+(see ``default_config_csv_paths``).
 Outputs: DataFrame with columns ``config_id``, ``config_code``.
 
-Used by RQ notebooks (e.g. ``RQ2_3_uq_local_effetcs.ipynb``).
+Used by RQ notebooks (e.g. ``RQ1_2_uq_variation_configuration.ipynb``).
 """
 
 from __future__ import annotations
@@ -148,6 +149,83 @@ ENCODING_PLACES_BY_SYSTEM: dict[str, tuple[EncodingPlace, ...]] = {
             levels=(0.0, 1.0, 2.0),
         ),
     ),
+    # Batik: exactly one output format; remaining options are independent.
+    "batik": (
+        EncodingPlace(
+            "output_format",
+            "xor_group",
+            ("tiff", "jpg", "png", "pdf"),
+        ),
+        EncodingPlace("anyScriptOrigin", "binary", ("anyScriptOrigin",)),
+        EncodingPlace("validate", "binary", ("validate",)),
+        EncodingPlace("onload", "binary", ("onload",)),
+        EncodingPlace(
+            "dpi",
+            "numeric_levels",
+            ("dpi",),
+            levels=(50.0, 100.0, 200.0, 400.0),
+        ),
+        EncodingPlace(
+            "resolution",
+            "numeric_levels",
+            ("resolution",),
+            levels=(307200.0, 2073600.0, 8294400.0),
+        ),
+        EncodingPlace(
+            "quality",
+            "numeric_levels",
+            ("quality",),
+            levels=(0.1, 0.9),
+        ),
+        EncodingPlace(
+            "indexed",
+            "numeric_levels",
+            ("indexed",),
+            levels=(1.0, 2.0, 4.0, 8.0),
+        ),
+    ),
+    # DConvert: platform/round are XOR; image format may be unset (at_most_one).
+    "dconvert": (
+        EncodingPlace(
+            "iosCreateImagesetFolders",
+            "binary",
+            ("iosCreateImagesetFolders",),
+        ),
+        EncodingPlace(
+            "output_format",
+            "at_most_one",
+            ("bmp", "gif", "jpeg", "png"),
+        ),
+        EncodingPlace(
+            "platform",
+            "xor_group",
+            ("android", "ios", "web", "win"),
+        ),
+        EncodingPlace(
+            "androidMipmapInsteadOfDrawable",
+            "binary",
+            ("androidMipmapInsteadOfDrawable",),
+        ),
+        EncodingPlace("scaleIsHeightDp", "binary", ("scaleIsHeightDp",)),
+        EncodingPlace(
+            "round_mode",
+            "xor_group",
+            ("floor", "ceil", "round"),
+        ),
+        EncodingPlace("antiAliasing", "binary", ("antiAliasing",)),
+        EncodingPlace("skipUpscaling", "binary", ("skipUpscaling",)),
+        EncodingPlace(
+            "androidIncludeLdpiTvdpi",
+            "binary",
+            ("androidIncludeLdpiTvdpi",),
+        ),
+        EncodingPlace(
+            "threads",
+            "numeric_levels",
+            ("threads",),
+            levels=(10.0, 90.0),
+        ),
+    ),
 }
 
 
@@ -171,8 +249,10 @@ def default_config_csv_paths(ba_root: Path) -> dict[str, Path]:
             / "xz-configs"
             / "xz-configs-all.csv"
         ),
-        # jump3r options live in the Mühlbauer sample table (not under ba_root).
+        # Mühlbauer dashboard sample tables (not under ba_root measurement trees).
         "jump3r": pipeline_root / "data" / "raw" / "jump3r" / "sample.csv",
+        "batik": pipeline_root / "data" / "raw" / "batik" / "sample.csv",
+        "dconvert": pipeline_root / "data" / "raw" / "dconvert" / "sample.csv",
     }
 
 

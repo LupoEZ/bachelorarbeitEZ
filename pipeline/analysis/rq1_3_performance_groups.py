@@ -42,6 +42,15 @@ FIXED_K_CONFIG: dict[str, dict[str, int]] = {
         "all_workloads": 2,
         "ladder": 2,
     },
+    # Mühlbauer non-ladder systems: same coarse cut as jump3r.
+    "batik": {
+        "all_workloads": 2,
+        "ladder": 2,
+    },
+    "dconvert": {
+        "all_workloads": 2,
+        "ladder": 2,
+    },
     "xz": {
         "all_workloads": 4,
         "ladder": 2,

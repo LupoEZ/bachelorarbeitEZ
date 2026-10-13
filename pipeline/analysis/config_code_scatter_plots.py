@@ -39,6 +39,8 @@ PlotXAxisMode = Literal["config_code", "observed_dense"]
 # Shared default across RQ2.3 / planned RQ1.2 / RQ2.1 callers.
 DEFAULT_SMOOTH_WINDOW_BY_SYSTEM: dict[str, int] = {
     "jump3r": 25,
+    "batik": 25,
+    "dconvert": 50,
     "postgresql": 10,
     "xz": 50,
 }
@@ -52,6 +54,33 @@ DEFAULT_SELECTED_WORKLOADS_BY_SYSTEM: dict[str, tuple[str, ...]] = {
         "single-channel.wav",
         "speech.wav",
         "sweep.wav",
+    ),
+    "batik": (
+        "corona",
+        "cranium",
+        "cubus",
+        "flame",
+        "france",
+        "frisco",
+        "jelly",
+        "karte",
+        "mandelbrot",
+        "strawberry",
+        "village",
+    ),
+    "dconvert": (
+        "jpeg-large",
+        "jpeg-medium",
+        "jpeg-small",
+        "png-large",
+        "png-medium",
+        "png-small",
+        "psd-large",
+        "psd-medium",
+        "psd-small",
+        "svg-large",
+        "svg-medium",
+        "svg-small",
     ),
     "postgresql": (
         "smallbank_weights_balance_mix09",
@@ -217,7 +246,7 @@ def add_rolling_mean(
     return result_df
 
 
-LOG_SCALE_PERFORMANCE_SYSTEMS = frozenset({"jump3r", "xz"})
+LOG_SCALE_PERFORMANCE_SYSTEMS = frozenset({"jump3r", "batik", "dconvert", "xz"})
 
 # Relative padding around smooth-based y-limits (linear or log space).
 SMOOTH_YLIM_PAD_FRACTION = 0.05
