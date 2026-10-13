@@ -7,8 +7,13 @@ scope under multiple Model×CP runs:
   share a group (values in ``{0, 0.25, 0.5, 0.75, 1}`` for four partitions)
 - Pairwise Adjusted Rand Index (ARI) between partitions, plus their mean
 
-Excluded (constant-Inter) workloads are kept as one shared group id per
-partition — they count as a real grouping for stability, not as missing.
+Workloads already removed before analysis (data cleanup) are simply absent
+from that partition's labels. Stability metrics therefore use the
+**intersection** of labeled workloads across partitions.
+
+NaN/constant-Inter exclusions *within* a run may still share one extra group
+id in that partition's labels; they only enter stability if they appear in
+every compared partition.
 
 Inputs are in-memory label Series / DataFrames. Plotting helpers use
 Matplotlib/Seaborn; Jupyter ``display`` is used for summary tables.
@@ -139,32 +144,34 @@ def build_uncertainty_partition_labels(
 def align_partition_labels(
     partitions: Mapping[str, pd.Series],
 ) -> tuple[list[str], dict[str, pd.Series]]:
-    """Align partitions to a common sorted workload index (union).
+    """Align partitions to a common sorted workload index (intersection).
 
-    Raises if any partition is missing a workload that appears in another —
-    every partition must label the full union (excluded groups included).
+    Workloads that are missing in any partition (e.g. removed in data cleanup
+    for only some Model×CP runs) are dropped from the comparison. They do not
+    need a placeholder group id.
     """
 
     if not partitions:
         raise ValueError("No partitions provided.")
 
-    universe: set[str] = set()
+    labeled_sets: list[set[str]] = []
+    labeled_maps: dict[str, dict[str, int]] = {}
     for name, series in partitions.items():
         if series.empty:
             raise ValueError(f"Partition {name!r} has empty labels.")
-        universe.update(str(w) for w in series.index.astype(str))
-
-    workloads = sorted(universe)
-    aligned: dict[str, pd.Series] = {}
-    for name, series in partitions.items():
         labeled = {str(w): int(g) for w, g in series.items()}
-        missing = [w for w in workloads if w not in labeled]
-        if missing:
-            raise ValueError(
-                f"Partition {name!r} missing {len(missing)} workload(s) "
-                f"from the union (e.g. {missing[:5]}). Excluded workloads "
-                "must still receive a group id."
-            )
+        labeled_maps[name] = labeled
+        labeled_sets.append(set(labeled))
+
+    workloads = sorted(set.intersection(*labeled_sets))
+    if not workloads:
+        raise ValueError(
+            "No common workloads across partitions after intersection; "
+            "cannot compute stability metrics."
+        )
+
+    aligned: dict[str, pd.Series] = {}
+    for name, labeled in labeled_maps.items():
         aligned[name] = pd.Series(
             {w: labeled[w] for w in workloads},
             name=name,
@@ -175,7 +182,7 @@ def align_partition_labels(
 def build_co_membership_matrix(
     partitions: Mapping[str, pd.Series],
 ) -> pd.DataFrame:
-    """Build symmetric ``m_ij`` matrix over the union of labeled workloads.
+    """Build symmetric ``m_ij`` matrix over workloads present in all partitions.
 
     ``m_ij`` = fraction of partitions in which ``i`` and ``j`` share a group.
     Diagonal is 1.0.
@@ -367,6 +374,9 @@ def show_uncertainty_partition_stability(
     """
 
     print(f"Gruppen-Stabilitaet (Co-Membership / ARI) | {context}")
+    union_n = len(
+        set().union(*(set(s.index.astype(str)) for s in partitions.values()))
+    )
     mij_df = build_co_membership_matrix(partitions)
     mij_shares_df = summarize_co_membership_shares(
         mij_df, n_partitions=len(partitions)
@@ -375,7 +385,8 @@ def show_uncertainty_partition_stability(
     mean_ari = mean_pairwise_ari(partitions)
 
     print(
-        f"Workloads={mij_df.shape[0]} | Partitionen={len(partitions)} | "
+        f"Workloads={mij_df.shape[0]} (Intersection; Union war {union_n}) | "
+        f"Partitionen={len(partitions)} | "
         f"mittleres Pairwise-ARI={mean_ari:.4f}"
     )
     print("Anteil Workload-Paare je m_ij-Stufe:")
