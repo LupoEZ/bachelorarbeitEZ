@@ -25,7 +25,7 @@ import seaborn as sns
 from IPython.display import display
 from matplotlib.colors import Normalize
 from matplotlib.cm import ScalarMappable
-from scipy.cluster.hierarchy import dendrogram, leaves_list
+from scipy.cluster.hierarchy import cut_tree, dendrogram, leaves_list
 
 from analysis.config_code_scatter_plots import (
     MODEL_CP_GRID_MODEL_ROWS,
@@ -71,6 +71,124 @@ def build_leaf_order_triangle_mask(
 
 def _metric_label(metric_kind: str) -> str:
     return METRIC_KIND_LABELS.get(metric_kind, metric_kind)
+
+
+def group_spans_in_leaf_order(
+    links,
+    *,
+    n_clusters: int,
+    leaf_order: Sequence[int],
+) -> list[tuple[int, int]]:
+    """Return contiguous ``[start, end)`` spans per Ward group in leaf order.
+
+    ``leaf_order`` must match the plotted row/column order (heatmap row 0 =
+    top). Spans are half-open index ranges into that order.
+    """
+
+    n_clusters = int(n_clusters)
+    n_leaves = len(leaf_order)
+    if n_clusters < 1:
+        raise ValueError(f"n_clusters must be >= 1, got {n_clusters}")
+    if n_clusters > n_leaves:
+        raise ValueError(
+            f"n_clusters={n_clusters} exceeds n_leaves={n_leaves}"
+        )
+    if n_leaves < 1:
+        return []
+
+    labels = cut_tree(links, n_clusters=n_clusters).reshape(-1)
+    ordered_labels = [int(labels[i]) for i in leaf_order]
+    spans: list[tuple[int, int]] = []
+    start = 0
+    for i in range(1, n_leaves):
+        if ordered_labels[i] != ordered_labels[start]:
+            spans.append((start, i))
+            start = i
+    spans.append((start, n_leaves))
+    return spans
+
+
+def _pixel_offsets_in_data(ax: Any, *, pixels: float = 1.0) -> tuple[float, float]:
+    """Return ``(|dx|, |dy|)`` data units corresponding to ``pixels`` screen px."""
+
+    inv = ax.transData.inverted()
+    origin_disp = ax.transData.transform((0.0, 0.0))
+    dx = abs(
+        inv.transform((origin_disp[0] + pixels, origin_disp[1]))[0]
+        - inv.transform(origin_disp)[0]
+    )
+    dy = abs(
+        inv.transform((origin_disp[0], origin_disp[1] + pixels))[1]
+        - inv.transform(origin_disp)[1]
+    )
+    return float(dx), float(dy)
+
+
+def _draw_group_triangle_brackets(
+    ax: Any,
+    spans: Sequence[tuple[int, int]],
+    *,
+    color: str = "black",
+    linestyle: str = "-",
+    linewidth: float = 1.0,
+) -> None:
+    """Draw solid L-brackets for each group on the lower-triangle heatmap.
+
+    Seaborn heatmaps place cell ``i`` in ``[i, i+1]`` (center ``i+0.5``), with
+    ``xlim=(0, n)``. For a group occupying leaf indices ``[s, e)`` (first
+    workload X at ``s``, last Y at ``e-1``):
+
+    - vertical: left edge of X (``x=s``), from top of X (``y=s``) down to
+      bottom of Y (``y=e``)
+    - horizontal: bottom edge of Y (``y=e``), from right of Y (``x=e``) left to
+      left of X (``x=s``)
+
+    Lines that lie on the map's left edge (``s=0``) or bottom edge (``e=n``)
+    are inset by ~1 screen pixel so they stay visible inside the axes.
+    Together with the diagonal this outlines one lower-triangle per group.
+    """
+
+    x_max = float(max(ax.get_xlim()))
+    y_max = float(max(ax.get_ylim()))
+    n_edge = max(x_max, y_max)
+    dx_px, dy_px = _pixel_offsets_in_data(ax, pixels=1.0)
+
+    for start, end in spans:
+        if end <= start:
+            continue
+        # Cell edges in seaborn coordinates: cell i covers [i, i+1].
+        left = float(start)  # left edge of X
+        top = float(start)  # top edge of X
+        right = float(end)  # right edge of Y
+        bottom = float(end)  # bottom edge of Y
+        # Inset only map-border segments so a 1px stroke stays inside the axes.
+        if start == 0:
+            left += dx_px
+        if float(end) == n_edge or abs(float(end) - n_edge) < 1e-9:
+            # ylim is (n, 0); smaller y is visually higher.
+            bottom -= dy_px
+        # Vertical: diagonal corner of X -> lower-left corner of the block
+        ax.plot(
+            [left, left],
+            [top, bottom],
+            color=color,
+            linestyle=linestyle,
+            linewidth=linewidth,
+            solid_capstyle="butt",
+            zorder=3,
+            clip_on=True,
+        )
+        # Horizontal: diagonal corner of Y -> lower-left corner of the block
+        ax.plot(
+            [right, left],
+            [bottom, bottom],
+            color=color,
+            linestyle=linestyle,
+            linewidth=linewidth,
+            solid_capstyle="butt",
+            zorder=3,
+            clip_on=True,
+        )
 
 
 def _compute_filtered_spearman_matrices(
@@ -150,8 +268,14 @@ def _draw_ward_heatmap_panel(
     panel_title: str,
     links=None,
     show_yticklabels: bool = True,
+    n_clusters: int | None = None,
 ) -> Any:
-    """Draw one Ward dendrogram (left) + masked heatmap; labels optional on right."""
+    """Draw one Ward dendrogram (left) + masked heatmap; labels optional on right.
+
+    If ``n_clusters`` is set, solid black L-brackets mark each Ward group on
+    the lower-triangle heatmap (vertical from the diagonal down, horizontal
+    from the diagonal left, each spanning the group size).
+    """
 
     if links is None:
         links = build_ward_linkage(corr_matrix_df)
@@ -202,6 +326,13 @@ def _draw_ward_heatmap_panel(
         cbar=False,
         linewidths=0.0,
     )
+    if n_clusters is not None:
+        spans = group_spans_in_leaf_order(
+            links,
+            n_clusters=int(n_clusters),
+            leaf_order=leaf_order,
+        )
+        _draw_group_triangle_brackets(ax_heat, spans)
     ax_heat.set_xlabel("")
     ax_heat.set_ylabel("")
     ax_heat.set_title(panel_title, fontsize=11)
@@ -222,6 +353,7 @@ def plot_spearman_clustermap_grid(
     ncols: int,
     context: str | None = None,
     show_yticklabels: bool = True,
+    n_clusters: int | None = None,
     save_path: Path | None = None,
     show: bool = True,
     dpi: int = 200,
@@ -229,11 +361,13 @@ def plot_spearman_clustermap_grid(
     """Plot a grid of Ward Spearman heatmaps with one shared colorbar.
 
     Each ``panels`` entry needs ``corr_matrix_df`` and ``panel_title``.
-    Optional ``links`` reuses a precomputed Ward tree. Empty / missing panels
-    leave the cell blank. Per panel: dendrogram left; workload names (if
-    ``show_yticklabels``) on the right of the heatmap. X-ticklabels are always
-    hidden. Without labels, cells are more compact (for large all_workloads
-    matrices).
+    Optional ``links`` reuses a precomputed Ward tree. Optional ``n_clusters``
+    (per panel or as grid default) draws solid L-brackets per Ward group on
+    the lower triangle; omit to leave plots unchanged (e.g. RQ1.2). Empty /
+    missing panels leave the cell blank. Per panel: dendrogram left; workload
+    names (if ``show_yticklabels``) on the right of the heatmap. X-ticklabels
+    are always hidden. Without labels, cells are more compact (for large
+    all_workloads matrices).
     """
 
     if nrows < 1 or ncols < 1:
@@ -285,6 +419,7 @@ def plot_spearman_clustermap_grid(
         corr_matrix_df = panel["corr_matrix_df"]
         if corr_matrix_df is None or corr_matrix_df.empty:
             continue
+        panel_n_clusters = panel.get("n_clusters", n_clusters)
         _draw_ward_heatmap_panel(
             fig,
             outer[row, col],
@@ -292,6 +427,9 @@ def plot_spearman_clustermap_grid(
             panel_title=str(panel.get("panel_title", "")),
             links=panel.get("links"),
             show_yticklabels=show_yticklabels,
+            n_clusters=(
+                None if panel_n_clusters is None else int(panel_n_clusters)
+            ),
         )
 
     cax = fig.add_subplot(outer[:, -1])

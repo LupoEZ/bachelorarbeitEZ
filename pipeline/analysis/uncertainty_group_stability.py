@@ -1,7 +1,7 @@
 """Uncertainty group stability across Model×CP partitions (RQ1.3).
 
-Compares Ward (+ excluded) group assignments for the same system × target ×
-scope under multiple Model×CP runs:
+Compares Ward group assignments for the same system × target × scope under
+multiple Model×CP runs:
 
 - Co-membership ``m_ij``: share of partitions where workloads ``i`` and ``j``
   share a group (values in ``{0, 0.25, 0.5, 0.75, 1}`` for four partitions)
@@ -10,10 +10,6 @@ scope under multiple Model×CP runs:
 Workloads already removed before analysis (data cleanup) are simply absent
 from that partition's labels. Stability metrics therefore use the
 **intersection** of labeled workloads across partitions.
-
-NaN/constant-Inter exclusions *within* a run may still share one extra group
-id in that partition's labels; they only enter stability if they appear in
-every compared partition.
 
 Inputs are in-memory label Series / DataFrames. Plotting helpers use
 Matplotlib/Seaborn; Jupyter ``display`` is used for summary tables.
@@ -89,54 +85,34 @@ def adjusted_rand_index(
 
 def build_uncertainty_partition_labels(
     *,
-    filtered_corr_matrix_df: pd.DataFrame,
-    excluded_workloads: Sequence[str],
+    corr_matrix_df: pd.DataFrame,
     n_clusters: int,
     links=None,
 ) -> pd.Series:
-    """Build workload → group_id labels matching the Uncertainty fixed-k cut.
-
-    Ward runs on kept workloads with ``ward_k = n_clusters`` (or
-    ``n_clusters - 1`` when any workload is excluded). All excluded workloads
-    share one extra group id. Same convention as
-    ``build_fixed_k_uncertainty_group_table``.
-    """
+    """Build workload → group_id labels for a fixed-``k`` Ward cut."""
 
     if int(n_clusters) < 1:
         raise ValueError(f"n_clusters must be >= 1, got {n_clusters}")
     n_clusters = int(n_clusters)
 
-    excluded = [str(w) for w in excluded_workloads]
-    kept = [str(w) for w in filtered_corr_matrix_df.index.astype(str)]
-    if not kept:
-        raise ValueError("filtered_corr_matrix_df has no workloads for labeling.")
-
-    ward_k = n_clusters - (1 if excluded else 0)
-    if ward_k < 1:
+    workloads = [str(w) for w in corr_matrix_df.index.astype(str)]
+    if not workloads:
+        raise ValueError("corr_matrix_df has no workloads for labeling.")
+    if n_clusters > len(workloads):
         raise ValueError(
-            f"Invalid ward_k={ward_k} for n_clusters={n_clusters} with "
-            f"{len(excluded)} excluded workload(s)."
-        )
-    if ward_k > len(kept):
-        raise ValueError(
-            f"ward_k={ward_k} exceeds kept workloads ({len(kept)})."
+            f"n_clusters={n_clusters} exceeds n_workloads={len(workloads)}."
         )
 
     if links is None:
-        links = build_ward_linkage(filtered_corr_matrix_df)
+        links = build_ward_linkage(corr_matrix_df)
 
     group_to_members = cut_groups_from_links(
-        links, workloads=kept, n_clusters=ward_k
+        links, workloads=workloads, n_clusters=n_clusters
     )
     labels: dict[str, int] = {}
     for group_id, members in group_to_members.items():
         for workload_id in members:
             labels[str(workload_id)] = int(group_id)
-
-    if excluded:
-        exclusion_group_id = max(group_to_members.keys(), default=-1) + 1
-        for workload_id in excluded:
-            labels[str(workload_id)] = int(exclusion_group_id)
 
     return pd.Series(labels, name="group_id").sort_index()
 
