@@ -73,6 +73,17 @@ def _metric_label(metric_kind: str) -> str:
     return METRIC_KIND_LABELS.get(metric_kind, metric_kind)
 
 
+def heatmap_leaf_order_from_ward_links(links) -> list[int]:
+    """Return leaf indices in the same top→bottom order as Ward heatmaps.
+
+    Matches ``_draw_ward_heatmap_panel``: dendrogram ``orientation='left'``
+    lists leaves bottom→top, then reverse for heatmap row 0 at the top.
+    """
+
+    dendro = dendrogram(links, no_plot=True, color_threshold=0)
+    return list(reversed(list(dendro["leaves"])))
+
+
 def group_spans_in_leaf_order(
     links,
     *,

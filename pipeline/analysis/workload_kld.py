@@ -27,13 +27,14 @@ import platform
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
 from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
+from matplotlib.patches import Rectangle
 from scipy.spatial import cKDTree
 
 DEFAULT_METRIC_COL = "Inter"
@@ -1519,6 +1520,73 @@ def _dorn_style_kld_cmap() -> LinearSegmentedColormap:
     return LinearSegmentedColormap.from_list("CustomRedBlue", colors)
 
 
+def _pixel_offsets_in_data(ax: Any, *, pixels: float = 1.0) -> tuple[float, float]:
+    """Return ``(|dx|, |dy|)`` data units corresponding to ``pixels`` screen px."""
+
+    inv = ax.transData.inverted()
+    origin_disp = ax.transData.transform((0.0, 0.0))
+    dx = abs(
+        inv.transform((origin_disp[0] + pixels, origin_disp[1]))[0]
+        - inv.transform(origin_disp)[0]
+    )
+    dy = abs(
+        inv.transform((origin_disp[0], origin_disp[1] + pixels))[1]
+        - inv.transform(origin_disp)[1]
+    )
+    return float(dx), float(dy)
+
+
+def _draw_kld_group_rectangles(
+    ax: Any,
+    spans: Sequence[tuple[int, int]],
+    *,
+    color: str = "black",
+    linewidth: float = 1.0,
+) -> None:
+    """Draw group rectangles on a seaborn KLD heatmap (cell ``i`` in ``[i, i+1]``).
+
+    Spans are half-open ``[start, end)`` in the plotted row/column order. Sides
+    that lie on the map border are inset by ~1 screen pixel so the stroke stays
+    visible inside the axes.
+    """
+
+    x_max = float(max(ax.get_xlim()))
+    y_max = float(max(ax.get_ylim()))
+    n_edge = max(x_max, y_max)
+    dx_px, dy_px = _pixel_offsets_in_data(ax, pixels=1.0)
+
+    for start, end in spans:
+        if end <= start:
+            continue
+        x0 = float(start)
+        y0 = float(start)
+        x1 = float(end)
+        y1 = float(end)
+        if start == 0:
+            x0 += dx_px
+            y0 += dy_px
+        if abs(float(end) - n_edge) < 1e-9:
+            x1 -= dx_px
+            y1 -= dy_px
+        width = x1 - x0
+        height = y1 - y0
+        if width <= 0.0 or height <= 0.0:
+            continue
+        ax.add_patch(
+            Rectangle(
+                (x0, y0),
+                width,
+                height,
+                fill=False,
+                edgecolor=color,
+                linewidth=linewidth,
+                linestyle="-",
+                zorder=4,
+                clip_on=True,
+            )
+        )
+
+
 def plot_kld_heatmap(
     matrix_df: pd.DataFrame,
     *,
@@ -1527,12 +1595,16 @@ def plot_kld_heatmap(
     save_path: Path | None = None,
     show: bool = True,
     dpi: int = 200,
+    group_spans: Sequence[tuple[int, int]] | None = None,
 ) -> Path | None:
     """Plot one workload KLD heatmap from a precomputed matrix.
 
     Visual encoding follows Dorn et al. (threshold-centered TwoSlopeNorm with
     saturated high values, annotated cells, custom diverging colormap). Row/column
     order of ``matrix_df`` is left unchanged.
+
+    Optional ``group_spans`` draws black rectangles around contiguous workload
+    blocks (e.g. Ward groups). Omit / ``None`` keeps RQ1.1 behaviour unchanged.
     """
 
     if matrix_df.empty:
@@ -1558,6 +1630,8 @@ def plot_kld_heatmap(
         linecolor="white",
         cbar_kws={"label": "KLD"},
     )
+    if group_spans is not None:
+        _draw_kld_group_rectangles(ax, group_spans)
     ax.set_title(title)
     ax.set_xlabel("workload_b")
     ax.set_ylabel("workload_a")
@@ -1709,7 +1783,7 @@ def _resolve_split_localized_cp(cp_methods: pd.Series) -> str:
     return chosen
 
 
-def _load_kld_matrix_csv(matrix_csv: Path) -> pd.DataFrame:
+def load_kld_matrix_csv(matrix_csv: Path) -> pd.DataFrame:
     """Load one persisted KLD matrix with string index/columns."""
 
     if not matrix_csv.exists():
@@ -1720,6 +1794,10 @@ def _load_kld_matrix_csv(matrix_csv: Path) -> pd.DataFrame:
     matrix_df.index = matrix_df.index.astype(str)
     matrix_df.columns = matrix_df.columns.astype(str)
     return matrix_df
+
+
+# Backwards-compatible alias used by older call sites in this module.
+_load_kld_matrix_csv = load_kld_matrix_csv
 
 
 def plot_persisted_kld_heatmap_grids(
