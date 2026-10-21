@@ -1596,15 +1596,21 @@ def plot_kld_heatmap(
     show: bool = True,
     dpi: int = 200,
     group_spans: Sequence[tuple[int, int]] | None = None,
+    annot: bool = True,
+    show_xticklabels: bool = True,
+    show_yticklabels: bool = True,
+    group_linewidth: float = 2.0,
 ) -> Path | None:
     """Plot one workload KLD heatmap from a precomputed matrix.
 
     Visual encoding follows Dorn et al. (threshold-centered TwoSlopeNorm with
-    saturated high values, annotated cells, custom diverging colormap). Row/column
-    order of ``matrix_df`` is left unchanged.
+    saturated high values, custom diverging colormap). Row/column order of
+    ``matrix_df`` is left unchanged.
 
-    Optional ``group_spans`` draws black rectangles around contiguous workload
-    blocks (e.g. Ward groups). Omit / ``None`` keeps RQ1.1 behaviour unchanged.
+    Defaults match the classic annotated single-heatmap style (RQ1.1
+    ``plot_kld_heatmap`` callers). Optional ``group_spans`` draws black
+    rectangles around contiguous workload blocks. Label/annotation flags let
+    callers switch to the dense all-workload look (no numbers / no tick labels).
     """
 
     if matrix_df.empty:
@@ -1619,24 +1625,39 @@ def plot_kld_heatmap(
     vmax = threshold * (1 + 10**-10)
     norm = TwoSlopeNorm(vmin=0.0, vcenter=threshold, vmax=vmax)
 
+    cell_linewidths = 0.5 if annot else 0.0
     plt.figure(figsize=(fig_width, fig_height))
     ax = sns.heatmap(
         matrix_df,
         cmap=_dorn_style_kld_cmap(),
         norm=norm,
-        annot=True,
+        annot=annot,
         fmt=".1f",
-        linewidths=0.5,
+        linewidths=cell_linewidths,
         linecolor="white",
+        xticklabels=show_xticklabels,
+        yticklabels=show_yticklabels,
         cbar_kws={"label": "KLD"},
     )
     if group_spans is not None:
-        _draw_kld_group_rectangles(ax, group_spans)
+        _draw_kld_group_rectangles(
+            ax,
+            group_spans,
+            linewidth=float(group_linewidth),
+        )
     ax.set_title(title)
-    ax.set_xlabel("workload_b")
-    ax.set_ylabel("workload_a")
-    plt.xticks(rotation=60, ha="right")
-    plt.yticks(rotation=0)
+    ax.set_xlabel("workload_b" if show_xticklabels else "")
+    ax.set_ylabel("workload_a" if show_yticklabels else "")
+    if show_xticklabels:
+        plt.xticks(rotation=60, ha="right")
+    else:
+        ax.set_xticklabels([])
+        ax.tick_params(axis="x", which="both", length=0)
+    if show_yticklabels:
+        plt.yticks(rotation=0)
+    else:
+        ax.set_yticklabels([])
+        ax.tick_params(axis="y", which="both", length=0)
     plt.tight_layout()
 
     if save_path is not None:
