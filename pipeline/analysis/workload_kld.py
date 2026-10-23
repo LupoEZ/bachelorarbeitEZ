@@ -35,6 +35,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
+from IPython.display import display
 from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
 from matplotlib.patches import Rectangle
 from scipy.spatial import cKDTree
@@ -2173,6 +2174,41 @@ def extract_kld_ladder_submatrix(
     return matrix_df.loc[members, members].copy()
 
 
+def _slice_kld_ladder_summary_for_plot(
+    summary_df: pd.DataFrame,
+    *,
+    system: str,
+    target_col: str,
+    model: str,
+    cp_method: str,
+) -> pd.DataFrame:
+    """Return ladder-summary rows for one system×target×model×cp plot."""
+
+    required = {
+        "system",
+        "target_col",
+        "model",
+        "cp_method",
+        "analysis_workload_ladder",
+    }
+    missing = sorted(required.difference(summary_df.columns))
+    if missing:
+        raise ValueError(
+            "kld_ladder_summary_df missing columns: "
+            f"{missing}. Bitte zuerst die KLD-Tabelle berechnen."
+        )
+
+    subset_df = summary_df.loc[
+        (summary_df["system"].astype(str) == str(system))
+        & (summary_df["target_col"].astype(str) == str(target_col))
+        & (summary_df["model"].astype(str) == str(model))
+        & (summary_df["cp_method"].astype(str) == str(cp_method))
+    ].copy()
+    if subset_df.empty:
+        return subset_df
+    return subset_df.sort_values(["analysis_workload_ladder"]).reset_index(drop=True)
+
+
 def plot_persisted_kld_heatmap_grids_by_ladder(
     output_root: Path,
     *,
@@ -2184,13 +2220,19 @@ def plot_persisted_kld_heatmap_grids_by_ladder(
     systems: list[str] | tuple[str, ...] | None = None,
     dpi: int = 200,
     group_linewidth: float = 2.0,
+    summary_df: pd.DataFrame | None = None,
 ) -> list[Path]:
-    """2x2 all-workload KLD grids with workloads ordered and boxed by ladder.
+    """One all-workload KLD heatmap per system×target×model×cp (ladder-ordered).
 
-    Reuses persisted RQ1.1 matrices. Unlike ``plot_persisted_kld_heatmap_grids``,
-    row/column order follows ``analysis_workload_ladder`` and black rectangles
-    mark contiguous ladder blocks (same drawing helper as RQ1.3 group overlays).
+    Reuses persisted RQ1.1 matrices. Workloads are ordered by
+    ``analysis_workload_ladder`` with black rectangles around ladder blocks.
     Multi-ladder workloads (xz ``sil``) use their primary ladder for placement.
+
+    If ``summary_df`` is provided, matching ladder rows for the current
+    ``system × target_col × model × cp_method`` are displayed before each plot.
+
+    Note: the historical name ``..._grids_by_ladder`` is kept for RQ2.1 callers;
+    figures are emitted individually (not as 2×2 grids).
     """
 
     ensure_persisted_kld_artifacts_available(output_root)
@@ -2209,173 +2251,92 @@ def plot_persisted_kld_heatmap_grids_by_ladder(
     if save:
         out_dir.mkdir(parents=True, exist_ok=True)
 
-    cmap = _dorn_style_kld_cmap()
-    vmax = threshold * (1 + 10**-10)
-    norm = TwoSlopeNorm(vmin=0.0, vcenter=threshold, vmax=vmax)
-
     figure_paths: list[Path] = []
-    system_values = sorted(manifest_df["system"].dropna().astype(str).unique())
-    for system in system_values:
+    sort_cols = ["system", "target_col", "model", "cp_method"]
+    manifest_df = manifest_df.sort_values(sort_cols).reset_index(drop=True)
+
+    for row in manifest_df.itertuples(index=False):
+        system = str(row.system)
+        target_col = str(row.target_col)
+        model_key = str(row.model)
+        cp_key = str(row.cp_method)
+
         if system not in workload_to_ladder_by_system:
             raise ValueError(
                 f"No workload→ladder map provided for system '{system}'."
             )
         workload_to_ladder = dict(workload_to_ladder_by_system[system])
 
-        system_manifest_df = manifest_df[
-            manifest_df["system"].astype(str) == system
-        ].copy()
-        target_cols = sorted(
-            system_manifest_df["target_col"].dropna().astype(str).unique()
+        matrix_df = load_kld_matrix_csv(Path(row.matrix_csv))
+        if matrix_df.shape[0] < 2:
+            print(
+                f"Uebersprungen: {system} | {target_col} | {model_key} | {cp_key} "
+                "(weniger als 2 Workloads)."
+            )
+            continue
+
+        matrix_df.index = matrix_df.index.astype(str)
+        matrix_df.columns = matrix_df.columns.astype(str)
+        ordered_workloads, group_spans, span_labels = order_workloads_by_ladder(
+            matrix_df.index.tolist(),
+            workload_to_ladder,
+        )
+        ordered_matrix_df = matrix_df.loc[ordered_workloads, ordered_workloads].copy()
+
+        model_label = _model_group_label(model_key)
+        cp_label = _cp_method_group_label(cp_key)
+        print(f"{system} | {target_col} | {model_label} | {cp_label}")
+        print(
+            "  Ladder-Bloecke: "
+            + ", ".join(
+                f"{label}[{start}:{end})"
+                for (start, end), label in zip(group_spans, span_labels)
+            )
         )
 
-        for target_col in target_cols:
-            target_manifest_df = system_manifest_df[
-                system_manifest_df["target_col"].astype(str) == target_col
-            ].copy()
-            split_localized_method = _resolve_split_localized_cp(
-                target_manifest_df["cp_method"]
+        if summary_df is not None:
+            plot_summary_df = _slice_kld_ladder_summary_for_plot(
+                summary_df,
+                system=system,
+                target_col=target_col,
+                model=model_key,
+                cp_method=cp_key,
             )
-            cp_cols = [
-                ("cv_plus", "CV+"),
-                (split_localized_method, "Split-Localized"),
-            ]
+            display(plot_summary_df)
 
-            panel_matrices: dict[tuple[str, str], pd.DataFrame | None] = {}
-            common_workloads: list[str] | None = None
-
-            for model_key, _model_label in _KLD_GRID_MODEL_ROWS:
-                for cp_key, _cp_label in cp_cols:
-                    match_df = target_manifest_df[
-                        (target_manifest_df["model"].astype(str) == model_key)
-                        & (target_manifest_df["cp_method"].astype(str) == cp_key)
-                    ]
-                    if match_df.empty:
-                        panel_matrices[(model_key, cp_key)] = None
-                        continue
-
-                    matrix_df = load_kld_matrix_csv(Path(match_df.iloc[0].matrix_csv))
-                    if matrix_df.shape[0] < 2:
-                        panel_matrices[(model_key, cp_key)] = None
-                        continue
-
-                    panel_matrices[(model_key, cp_key)] = matrix_df
-                    available = [str(w) for w in matrix_df.index.astype(str).tolist()]
-                    if common_workloads is None:
-                        common_workloads = available
-                    else:
-                        available_set = set(available)
-                        common_workloads = [
-                            w for w in common_workloads if w in available_set
-                        ]
-
-            print(f"{system} | {target_col}")
-            print(f"  Split-Localized-Variante: {split_localized_method}")
-            if common_workloads is None or len(common_workloads) < 2:
-                print(
-                    "  Uebersprungen: weniger als 2 gemeinsame Workloads "
-                    "ueber alle Panel-Kombinationen."
+        save_path: Path | None = None
+        if save:
+            save_path = (
+                out_dir
+                / (
+                    "pairwise_kld_heatmap_ladder_"
+                    f"{slugify_path_part(system)}_{slugify_path_part(target_col)}_"
+                    f"{slugify_path_part(model_key)}_{slugify_path_part(cp_key)}.png"
                 )
-                print()
-                continue
-
-            ordered_workloads, group_spans, span_labels = order_workloads_by_ladder(
-                common_workloads,
-                workload_to_ladder,
             )
-            for key, matrix_df in list(panel_matrices.items()):
-                if matrix_df is None:
-                    continue
-                panel_matrices[key] = matrix_df.loc[
-                    ordered_workloads, ordered_workloads
-                ].copy()
 
-            n_wl = len(ordered_workloads)
-            fig_width = max(10.0, min(0.35 * n_wl * 2, 22.0))
-            fig_height = max(8.0, min(0.3 * n_wl * 2, 20.0))
-            fig, axes = plt.subplots(
-                nrows=2,
-                ncols=2,
-                figsize=(fig_width, fig_height),
-                constrained_layout=True,
-            )
-            fig.suptitle(
+        # Dense all-workload look: no cell annotations / tick labels.
+        plotted_path = plot_kld_heatmap(
+            ordered_matrix_df,
+            title=(
                 "KLD Heatmap (Inter / alle Workloads, Ladder-Order) | "
-                f"{system} | {target_col}",
-                fontsize=14,
-            )
-
-            heatmap_mappable = None
-            for row_idx, (model_key, model_label) in enumerate(_KLD_GRID_MODEL_ROWS):
-                for col_idx, (cp_key, cp_label) in enumerate(cp_cols):
-                    ax = axes[row_idx, col_idx]
-                    ax.set_title(f"{model_label} | {cp_label}")
-                    matrix_df = panel_matrices.get((model_key, cp_key))
-
-                    if matrix_df is None or matrix_df.empty:
-                        ax.text(
-                            0.5,
-                            0.5,
-                            "Keine Daten",
-                            ha="center",
-                            va="center",
-                            transform=ax.transAxes,
-                        )
-                        ax.set_xticks([])
-                        ax.set_yticks([])
-                        continue
-
-                    hm = sns.heatmap(
-                        matrix_df,
-                        cmap=cmap,
-                        norm=norm,
-                        annot=False,
-                        xticklabels=False,
-                        yticklabels=False,
-                        linewidths=0.0,
-                        cbar=False,
-                        ax=ax,
-                    )
-                    heatmap_mappable = hm.collections[0]
-                    _draw_kld_group_rectangles(
-                        ax,
-                        group_spans,
-                        linewidth=float(group_linewidth),
-                    )
-                    ax.set_xlabel("")
-                    ax.set_ylabel("")
-
-            if heatmap_mappable is not None:
-                cbar = fig.colorbar(
-                    heatmap_mappable,
-                    ax=axes,
-                    fraction=0.046,
-                    pad=0.04,
-                )
-                cbar.set_label("KLD")
-
-            print(
-                "  Ladder-Bloecke: "
-                + ", ".join(
-                    f"{label}[{start}:{end})"
-                    for (start, end), label in zip(group_spans, span_labels)
-                )
-            )
-
-            if save:
-                saved_path = (
-                    out_dir
-                    / f"pairwise_kld_heatmap_grid_ladder_{system}_{target_col}.png"
-                )
-                fig.savefig(saved_path, dpi=dpi, bbox_inches="tight")
-                figure_paths.append(saved_path)
-                print(f"  Plot gespeichert unter: {saved_path}")
-
-            print(f"  Gemeinsame Workloads: {n_wl}")
-            print()
-            if show:
-                plt.show()
-            plt.close(fig)
+                f"{system} | {target_col} | {model_label} | {cp_label}"
+            ),
+            threshold=threshold,
+            save_path=save_path,
+            show=show,
+            dpi=dpi,
+            group_spans=group_spans,
+            annot=False,
+            show_xticklabels=False,
+            show_yticklabels=False,
+            group_linewidth=float(group_linewidth),
+        )
+        if plotted_path is not None:
+            figure_paths.append(Path(plotted_path))
+            print(f"  Plot gespeichert unter: {plotted_path}")
+        print(f"  Workloads: {len(ordered_workloads)}")
+        print()
 
     return figure_paths
 
