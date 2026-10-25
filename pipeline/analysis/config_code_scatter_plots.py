@@ -6,6 +6,8 @@ and interval width (``Inter``). Supports:
 - Scatter + rolling-mean guide vs Mixed-Radix ``config_code`` / observed-dense rank
 - 2x2 comparison grids: ``config_rank`` (left) vs Mixed-Radix (right)
 - Stacked model × CP panels for Inter vs Mixed-Radix (shared x for visual comparison)
+- RQ2.1: per ladder Inter model×CP grids; then per Model×CP one all-workload
+  Inter Spearman heatmap (ladder-ordered + rectangles) with Ladder×Scope table
 
 Modes for Mixed-Radix data prep:
 
@@ -1371,3 +1373,250 @@ def run_encoded_selected_workload_graphs(
             x_axis_mode=x_axis_mode,
             run_key=combination.run_key,
         )
+
+
+def _ladders_for_system_runs(
+    system_name: str,
+    *,
+    runs: Mapping[str, Any],
+    runs_summary_df: pd.DataFrame,
+) -> list[str]:
+    """Collect sorted unique ``analysis_workload_ladder`` values for a system."""
+
+    ladders: set[str] = set()
+    for run_row in _system_run_combinations(system_name, runs_summary_df).itertuples(
+        index=False
+    ):
+        sample_df = runs[run_row.run_key]["data"]["metrics_per_sample_df"]
+        if "analysis_workload_ladder" not in sample_df.columns:
+            raise ValueError(
+                f"{run_row.run_key}: missing column analysis_workload_ladder."
+            )
+        ladders.update(
+            str(value)
+            for value in sample_df["analysis_workload_ladder"].dropna().unique().tolist()
+        )
+    return sorted(ladders)
+
+
+def _workload_to_ladder_from_sample_dfs(
+    sample_dfs: Sequence[pd.DataFrame],
+    *,
+    system_name: str,
+) -> dict[str, tuple[str, ...]]:
+    """Build ``{workload_id: (ladder, ...)}`` from one system's sample frames."""
+
+    if not sample_dfs:
+        raise ValueError(f"No sample frames for system={system_name}.")
+
+    ladder_map: dict[str, set[str]] = {}
+    for sample_df in sample_dfs:
+        required = {"workload_id", "analysis_workload_ladder"}
+        missing = sorted(required.difference(sample_df.columns))
+        if missing:
+            raise ValueError(
+                f"{system_name}: sample_df missing columns: {missing}"
+            )
+        pairs = (
+            sample_df[["workload_id", "analysis_workload_ladder"]]
+            .dropna()
+            .astype(str)
+            .drop_duplicates()
+        )
+        for row in pairs.itertuples(index=False):
+            ladder_map.setdefault(str(row.workload_id), set()).add(
+                str(row.analysis_workload_ladder)
+            )
+    if not ladder_map:
+        raise ValueError(
+            f"{system_name}: no analysis_workload_ladder membership found."
+        )
+    return {
+        workload_id: tuple(sorted(ladders))
+        for workload_id, ladders in sorted(ladder_map.items())
+    }
+
+
+def run_inter_and_spearman_grids_per_ladder(
+    system_name: str,
+    *,
+    runs: Mapping[str, Any],
+    runs_summary_df: pd.DataFrame,
+    config_code_lookup_by_system: Mapping[str, pd.DataFrame],
+    smooth_window_by_system: Mapping[str, int] | None = None,
+    x_axis_mode: PlotXAxisMode = "observed_dense",
+) -> None:
+    """RQ2.1: Inter grids per ladder, then Spearman heatmaps per Model×CP.
+
+    1) For each ``target × ladder``: 1×4 Inter Mixed-Radix grid (hue =
+       ``workload_id``).
+    2) For each ``target × model × cp``: one all-workload Inter Spearman
+       heatmap (ladder-ordered + rectangles) and a Ladder×Scope (``all`` /
+       ``adj``) summary table.
+    """
+
+    # Lazy import: spearman_clustermap imports helpers from this module.
+    from analysis.spearman_clustermap import (
+        show_spearman_uncertainty_heatmap_all_ladders,
+    )
+
+    if system_name not in LADDER_SYSTEMS:
+        raise ValueError(
+            f"Per-ladder Inter/Spearman grids only for {sorted(LADDER_SYSTEMS)}, "
+            f"not {system_name}."
+        )
+
+    lookup_df = _lookup_for_system(system_name, config_code_lookup_by_system)
+    combinations_df = _system_run_combinations(system_name, runs_summary_df)
+    smooth_window = _resolve_smooth_window(system_name, smooth_window_by_system)
+    ladders = _ladders_for_system_runs(
+        system_name, runs=runs, runs_summary_df=runs_summary_df
+    )
+    if not ladders:
+        raise ValueError(
+            f"No analysis_workload_ladder values for system={system_name}."
+        )
+
+    sample_dfs = [
+        runs[str(run_key)]["data"]["metrics_per_sample_df"]
+        for run_key in combinations_df["run_key"].astype(str).tolist()
+    ]
+    workload_to_ladder = _workload_to_ladder_from_sample_dfs(
+        sample_dfs, system_name=system_name
+    )
+
+    print(
+        f"Inter (pro Ladder) + Spearman (pro Modell×CP, alle Ladders) | "
+        f"{system_name}: {len(combinations_df)} Runs | {len(ladders)} Ladders"
+    )
+    print(f"Rolling-Mean-Fenster: {smooth_window}")
+    print(f"x_axis_mode: {x_axis_mode}")
+    print(f"Ladders: {ladders}")
+
+    for target_col, target_combos in combinations_df.groupby("target_col", sort=True):
+        target_col = str(target_col)
+
+        # --- Phase 1: Inter Mixed-Radix grids per ladder ---
+        for ladder in ladders:
+            print(f"\n=== Inter | {system_name} | {target_col} | {ladder} ===")
+            inter_panels: dict[tuple[str, str], pd.DataFrame] = {}
+            hue_order: list[Any] | None = None
+            x_col: str | None = None
+            x_label: str | None = None
+
+            for combination in target_combos.itertuples(index=False):
+                run_info = runs[combination.run_key]
+                sample_df = run_info["data"]["metrics_per_sample_df"]
+                ladder_mask = sample_df["analysis_workload_ladder"] == ladder
+                ladder_sample_df = sample_df.loc[ladder_mask].copy()
+                if ladder_sample_df.empty:
+                    print(
+                        f"Ueberspringe leere Ladder-Slice: {combination.run_key} | "
+                        f"{ladder}"
+                    )
+                    continue
+
+                workloads = sorted(
+                    ladder_sample_df["workload_id"].dropna().unique().tolist()
+                )
+                frames = build_encoded_selected_workload_plot_frames(
+                    ladder_sample_df,
+                    lookup_df=lookup_df,
+                    system_name=system_name,
+                    selected_workloads=workloads,
+                    x_axis_mode=x_axis_mode,
+                    run_key=combination.run_key,
+                )
+                if frames is None:
+                    continue
+
+                (
+                    _performance_df,
+                    encoded_inter_df,
+                    encoded_x_col,
+                    encoded_x_label,
+                    found_workloads,
+                ) = frames
+
+                inter_panels[(combination.model, combination.cp_method)] = (
+                    encoded_inter_df
+                )
+                hue_order = found_workloads
+                x_col = encoded_x_col
+                x_label = encoded_x_label
+
+            if not inter_panels:
+                print(
+                    f"Kein Inter Model×CP-Grid fuer "
+                    f"{system_name} | {target_col} | {ladder}"
+                )
+                continue
+
+            print(
+                f"Kombination: {system_name} | {target_col} | {ladder} | "
+                f"Anzahl Workloads: {len(hue_order or [])}"
+            )
+            plot_encoded_inter_model_cp_grid(
+                panel_by_model_cp=inter_panels,
+                hue_col="workload_id",
+                hue_order=hue_order or [],
+                x_col=x_col or "observed_config_rank",
+                x_label=x_label
+                or (
+                    "beobachtete Konfigurationen in Mixed-Radix-Reihenfolge "
+                    "(ohne Luecken)"
+                ),
+                inter_label="Inter",
+                legend_title="Workload-ID",
+                title=(
+                    f"Inter | Mixed-Radix | Model × CP | "
+                    f"{system_name} | {target_col} | {ladder}\n"
+                    f"untereinander: Lasso/CV+, Lasso/Split, RF/CV+, RF/Split | "
+                    f"Rolling Mean (Fenster={smooth_window})"
+                ),
+                smooth_window=smooth_window,
+            )
+
+        # --- Phase 2: Spearman heatmaps per Model×CP (all ladders) ---
+        print(f"\n=== Spearman | {system_name} | {target_col} | alle Ladders ===")
+        try:
+            split_method = resolve_split_localized_cp(
+                target_combos["cp_method"].tolist()
+            )
+        except ValueError as exc:
+            print(f"Ueberspringe Spearman fuer {system_name} | {target_col}: {exc}")
+            continue
+
+        cp_cols = [
+            ("cv_plus", "CV+"),
+            (split_method, "Split-Localized"),
+        ]
+        job_by_key = {
+            (str(row.model), str(row.cp_method)): row
+            for row in target_combos.itertuples(index=False)
+        }
+
+        for model_key, model_label in MODEL_CP_GRID_MODEL_ROWS:
+            for cp_key, cp_label in cp_cols:
+                job = job_by_key.get((model_key, cp_key))
+                panel_label = f"{model_label} | {cp_label}"
+                if job is None:
+                    print(
+                        f"Ueberspringe fehlende Kombination: "
+                        f"{system_name} | {target_col} | {panel_label}"
+                    )
+                    continue
+
+                run_info = runs[job.run_key]
+                sample_df = run_info["data"]["metrics_per_sample_df"]
+                show_spearman_uncertainty_heatmap_all_ladders(
+                    sample_df=sample_df,
+                    run_info=run_info,
+                    run_key=str(job.run_key),
+                    system=system_name,
+                    target_col=target_col,
+                    model=str(job.model),
+                    cp_method=str(job.cp_method),
+                    workload_to_ladder=workload_to_ladder,
+                    show_yticklabels=True,
+                )

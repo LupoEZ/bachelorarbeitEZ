@@ -257,34 +257,65 @@ def extract_strict_upper_triangle_values(matrix_df: pd.DataFrame) -> pd.Series:
     return pd.Series(values, dtype=float)
 
 
-def summarize_spearman_corr_distribution(
-    corr_matrix_df: pd.DataFrame,
+def extract_adjacent_pair_values(matrix_df: pd.DataFrame) -> pd.Series:
+    """Return values for consecutive entities in the matrix index order.
+
+    For ``n`` workloads this yields up to ``n - 1`` entries
+    ``(w_i, w_{i+1})`` — the ladder-neighbor pairs used by RQ2.1.
+    """
+
+    if matrix_df.empty:
+        return pd.Series(dtype=float)
+
+    labels = [str(x) for x in matrix_df.index.astype(str)]
+    aligned = matrix_df.copy()
+    aligned.index = aligned.index.astype(str)
+    aligned.columns = aligned.columns.astype(str)
+    aligned = aligned.loc[labels, labels]
+
+    values: list[float] = []
+    for i in range(len(labels) - 1):
+        value = aligned.loc[labels[i], labels[i + 1]]
+        if pd.isna(value):
+            continue
+        values.append(float(value))
+    return pd.Series(values, dtype=float)
+
+
+SPEARMAN_PAIR_SCOPE_ALL = "all"
+SPEARMAN_PAIR_SCOPE_ADJ = "adj"
+SPEARMAN_PAIR_SCOPES = frozenset(
+    {SPEARMAN_PAIR_SCOPE_ALL, SPEARMAN_PAIR_SCOPE_ADJ}
+)
+
+
+def _empty_spearman_corr_summary() -> pd.Series:
+    return pd.Series(
+        {
+            "count": 0.0,
+            "mean": float("nan"),
+            "std": float("nan"),
+            "min": float("nan"),
+            "Q1": float("nan"),
+            "Q2": float("nan"),
+            "Q3": float("nan"),
+            "max": float("nan"),
+        },
+        dtype=float,
+    )
+
+
+def summarize_spearman_corr_values(
+    values: pd.Series,
     *,
     round_digits: int = 2,
 ) -> pd.Series:
-    """Summarize pairwise Spearman correlations like Lesoil et al. RQ1.
+    """Summarize a flat Spearman-corr series like Lesoil ``describe`` stats."""
 
-    Metrics (from ``Series.describe`` on the strict upper triangle):
-    ``count``, ``mean`` (Average), ``std``, ``min``, ``Q1``, ``Q2``, ``Q3``, ``max``.
-    """
+    if values.empty:
+        return _empty_spearman_corr_summary()
 
-    offdiag = extract_strict_upper_triangle_values(corr_matrix_df)
-    if offdiag.empty:
-        return pd.Series(
-            {
-                "count": 0.0,
-                "mean": float("nan"),
-                "std": float("nan"),
-                "min": float("nan"),
-                "Q1": float("nan"),
-                "Q2": float("nan"),
-                "Q3": float("nan"),
-                "max": float("nan"),
-            },
-            dtype=float,
-        )
-
-    desc = offdiag.describe()
+    desc = values.astype(float).describe()
     summary = pd.Series(
         {
             "count": float(desc["count"]),
@@ -301,20 +332,57 @@ def summarize_spearman_corr_distribution(
     return np.round(summary, round_digits)
 
 
+def summarize_spearman_corr_distribution(
+    corr_matrix_df: pd.DataFrame,
+    *,
+    round_digits: int = 2,
+    pair_scope: str = SPEARMAN_PAIR_SCOPE_ALL,
+) -> pd.Series:
+    """Summarize pairwise Spearman correlations like Lesoil et al. RQ1.
+
+    Metrics (from ``Series.describe`` on selected pairs):
+    ``count``, ``mean`` (Average), ``std``, ``min``, ``Q1``, ``Q2``, ``Q3``, ``max``.
+
+    ``pair_scope``:
+    - ``all``: strict upper triangle (default, Lesoil)
+    - ``adj``: consecutive neighbors in matrix index order (RQ2.1 ladders)
+    """
+
+    if pair_scope == SPEARMAN_PAIR_SCOPE_ALL:
+        values = extract_strict_upper_triangle_values(corr_matrix_df)
+    elif pair_scope == SPEARMAN_PAIR_SCOPE_ADJ:
+        values = extract_adjacent_pair_values(corr_matrix_df)
+    else:
+        raise ValueError(
+            f"Unknown pair_scope={pair_scope!r}. "
+            f"Expected one of {sorted(SPEARMAN_PAIR_SCOPES)}."
+        )
+    return summarize_spearman_corr_values(values, round_digits=round_digits)
+
+
 def pct_spearman_p_above_threshold(
     pvalue_matrix_df: pd.DataFrame,
     *,
     threshold: float = 0.05,
+    pair_scope: str = SPEARMAN_PAIR_SCOPE_ALL,
 ) -> float:
-    """Share of off-diagonal Spearman p-values strictly greater than ``threshold``.
+    """Share of selected Spearman p-values strictly greater than ``threshold``.
 
-    Lesoil RQ1 reports this as the proportion of "bad" p-values.
+    Lesoil RQ1 reports this as the proportion of "bad" p-values (``pair_scope=all``).
     """
 
-    offdiag = extract_strict_upper_triangle_values(pvalue_matrix_df)
-    if offdiag.empty:
+    if pair_scope == SPEARMAN_PAIR_SCOPE_ALL:
+        values = extract_strict_upper_triangle_values(pvalue_matrix_df)
+    elif pair_scope == SPEARMAN_PAIR_SCOPE_ADJ:
+        values = extract_adjacent_pair_values(pvalue_matrix_df)
+    else:
+        raise ValueError(
+            f"Unknown pair_scope={pair_scope!r}. "
+            f"Expected one of {sorted(SPEARMAN_PAIR_SCOPES)}."
+        )
+    if values.empty:
         return float("nan")
-    return float((offdiag > threshold).sum() / len(offdiag))
+    return float((values > threshold).sum() / len(values))
 
 
 # Evans (1996) absolute-correlation labels used by Lesoil et al. RQ1.
@@ -332,20 +400,32 @@ def summarize_spearman_evans_shares(
     corr_matrix_df: pd.DataFrame,
     *,
     round_digits: int = 4,
+    pair_scope: str = SPEARMAN_PAIR_SCOPE_ALL,
 ) -> pd.Series:
-    """Share of off-diagonal |Spearman| correlations in Evans (1996) bins.
+    """Share of selected |Spearman| correlations in Evans (1996) bins.
 
     Bins (absolute value, Lesoil wording; continuous partition):
     very low [0, 0.2), low [0.2, 0.4), moderate [0.4, 0.6),
     strong [0.6, 0.8), very strong [0.8, 1.0].
+
+    ``pair_scope`` selects all upper-triangle pairs (``all``) or consecutive
+    neighbors in matrix index order (``adj``).
     """
 
     empty = {label: float("nan") for label, _, _ in EVANS_CORR_BINS}
-    offdiag = extract_strict_upper_triangle_values(corr_matrix_df)
-    if offdiag.empty:
+    if pair_scope == SPEARMAN_PAIR_SCOPE_ALL:
+        values = extract_strict_upper_triangle_values(corr_matrix_df)
+    elif pair_scope == SPEARMAN_PAIR_SCOPE_ADJ:
+        values = extract_adjacent_pair_values(corr_matrix_df)
+    else:
+        raise ValueError(
+            f"Unknown pair_scope={pair_scope!r}. "
+            f"Expected one of {sorted(SPEARMAN_PAIR_SCOPES)}."
+        )
+    if values.empty:
         return pd.Series(empty, dtype=float)
 
-    abs_corr = offdiag.abs()
+    abs_corr = values.abs()
     n = len(abs_corr)
     shares: dict[str, float] = {}
     for index, (label, low, high) in enumerate(EVANS_CORR_BINS):
@@ -363,6 +443,7 @@ SPEARMAN_SUMMARY_META_COLUMNS: tuple[str, ...] = (
     "ML-Modell",
     "CP-Method",
     "Metrik",
+    "Scope",
 )
 
 SPEARMAN_SUMMARY_CORR_COLUMNS: tuple[str, ...] = (
@@ -392,15 +473,40 @@ def build_spearman_summary_row(
     metric_label: str,
     corr_matrix_df: pd.DataFrame,
     pvalue_matrix_df: pd.DataFrame,
+    scope: str | None = None,
+    pair_scope: str | None = None,
 ) -> dict[str, Any]:
     """Build one horizontal Spearman summary row.
 
-    Columns: meta + Lesoil ``describe`` stats + ``p > 0.05`` + Evans |ρ| shares.
+    Columns: meta (+ optional ``Scope``) + Lesoil ``describe`` stats +
+    ``p > 0.05`` + Evans |ρ| shares.
+
+    ``pair_scope`` selects which matrix pairs enter the metrics (``all`` /
+    ``adj``). If omitted, ``scope`` is reused when it is a known pair scope;
+    otherwise ``all`` is used. Pass ``scope`` (e.g. ``all`` / ``adj``) to
+    populate the ``Scope`` column for RQ2.1 ladder tables.
     """
 
-    corr_summary = summarize_spearman_corr_distribution(corr_matrix_df)
-    evans_shares = summarize_spearman_evans_shares(corr_matrix_df)
-    pct_bad_p = pct_spearman_p_above_threshold(pvalue_matrix_df)
+    resolved_pair_scope = pair_scope
+    if resolved_pair_scope is None and scope in SPEARMAN_PAIR_SCOPES:
+        resolved_pair_scope = str(scope)
+    if resolved_pair_scope is None:
+        resolved_pair_scope = SPEARMAN_PAIR_SCOPE_ALL
+    if resolved_pair_scope not in SPEARMAN_PAIR_SCOPES:
+        raise ValueError(
+            f"Unknown pair_scope={resolved_pair_scope!r}. "
+            f"Expected one of {sorted(SPEARMAN_PAIR_SCOPES)}."
+        )
+
+    corr_summary = summarize_spearman_corr_distribution(
+        corr_matrix_df, pair_scope=resolved_pair_scope
+    )
+    evans_shares = summarize_spearman_evans_shares(
+        corr_matrix_df, pair_scope=resolved_pair_scope
+    )
+    pct_bad_p = pct_spearman_p_above_threshold(
+        pvalue_matrix_df, pair_scope=resolved_pair_scope
+    )
     row: dict[str, Any] = {
         "System": system,
         "Target": target_col,
@@ -408,6 +514,8 @@ def build_spearman_summary_row(
         "CP-Method": cp_method,
         "Metrik": metric_label,
     }
+    if scope is not None:
+        row["Scope"] = str(scope)
     for key, value in corr_summary.items():
         row[str(key)] = value
     row["p > 0.05"] = (

@@ -19,7 +19,8 @@ Main features:
 - Dorn/HyPerf-companion coverage sets (complete S• and practical S◦), optionally
   with BA ladder constraint or ``max_set_size`` cap
 - RQ2.1 helpers: ladder-ordered all-workload grids with group rectangles, and
-  systematic summaries on ladder submatrices (existing RQ1.1 APIs unchanged)
+  systematic summaries on ladder submatrices with Scope ``all`` / ``adj``
+  (adjacent directed neighbor pairs; existing RQ1.1 APIs unchanged)
 """
 
 from __future__ import annotations
@@ -45,6 +46,9 @@ DEFAULT_KLD_THRESHOLD = 0.5
 DEFAULT_SATURATION_FRACTION = 0.10
 _XZ_BASE_CORPORA = frozenset({"can", "sil"})
 _RUN_META_KEYS = ("system", "target_col", "model", "cp_method")
+KLD_PAIR_SCOPE_ALL = "all"
+KLD_PAIR_SCOPE_ADJ = "adj"
+KLD_PAIR_SCOPES = frozenset({KLD_PAIR_SCOPE_ALL, KLD_PAIR_SCOPE_ADJ})
 # 2x2 grid layout: rows = model, cols = CP (CV+ | Split-Localized).
 _KLD_GRID_MODEL_ROWS: tuple[tuple[str, str], ...] = (
     ("lasso_regression", "Lasso-Regression"),
@@ -551,17 +555,33 @@ def _round_pct(value: float) -> int | float:
     return int(round(float(value)))
 
 
+def _ordered_square_kld_matrix(matrix_df: pd.DataFrame) -> pd.DataFrame:
+    """Return a str-labeled square KLD matrix sorted by workload id."""
+
+    labels = sorted(str(label) for label in matrix_df.index.astype(str).tolist())
+    ordered = matrix_df.copy()
+    ordered.index = ordered.index.astype(str)
+    ordered.columns = ordered.columns.astype(str)
+    return ordered.loc[labels, labels]
+
+
 def summarize_kld_matrix(
     matrix_df: pd.DataFrame,
     *,
     symmetry_tolerance: float = 0.2,
+    pair_scope: str = KLD_PAIR_SCOPE_ALL,
 ) -> dict[str, Any]:
     """Summarize one asymmetric KLD matrix (bins + pair symmetry).
 
-    Directed off-diagonal entries (``n*(n-1)``) feed the KLD bins:
-    ``<= 0.5``, ``(0.5, 1.0]``, and ``> 1.0``.
+    Directed entries feed the KLD bins ``<= 0.5``, ``(0.5, 1.0]``, and ``> 1.0``.
 
-    Unordered workload pairs (``n*(n-1)/2``) are classified as symmetric when
+    ``pair_scope``:
+    - ``all``: all directed off-diagonal entries (``n*(n-1)``) and all unordered
+      pairs (``n*(n-1)/2``) for symmetry (default, RQ1.1).
+    - ``adj``: consecutive neighbors in sorted workload-id order; directed
+      count is ``2*(n-1)`` (A→B and B→A), unordered neighbor pairs ``n-1``.
+
+    Unordered pairs are classified as symmetric when
     ``|KLD(A→B) - KLD(B→A)| <= symmetry_tolerance``, otherwise asymmetric.
     The diagonal is excluded from both analyses.
     """
@@ -581,13 +601,41 @@ def summarize_kld_matrix(
         raise ValueError(
             f"symmetry_tolerance must be >= 0, got {symmetry_tolerance}."
         )
+    if pair_scope not in KLD_PAIR_SCOPES:
+        raise ValueError(
+            f"Unknown pair_scope={pair_scope!r}. "
+            f"Expected one of {sorted(KLD_PAIR_SCOPES)}."
+        )
 
-    values = matrix_df.to_numpy(dtype=float)
+    if pair_scope == KLD_PAIR_SCOPE_ADJ:
+        working_df = _ordered_square_kld_matrix(matrix_df)
+    else:
+        working_df = matrix_df.copy()
+        working_df.index = working_df.index.astype(str)
+        working_df.columns = working_df.columns.astype(str)
+
+    values = working_df.to_numpy(dtype=float)
     n_workloads = int(values.shape[0])
-    off_diag_mask = ~np.eye(n_workloads, dtype=bool)
-    directed = values[off_diag_mask]
-    n_directed = int(directed.size)
 
+    if pair_scope == KLD_PAIR_SCOPE_ALL:
+        off_diag_mask = ~np.eye(n_workloads, dtype=bool)
+        directed = values[off_diag_mask]
+        iu, ju = np.triu_indices(n_workloads, k=1)
+    else:
+        # Adjacent directed pairs: (i -> i+1) and (i+1 -> i).
+        directed_list: list[float] = []
+        iu_list: list[int] = []
+        ju_list: list[int] = []
+        for i in range(n_workloads - 1):
+            directed_list.append(float(values[i, i + 1]))
+            directed_list.append(float(values[i + 1, i]))
+            iu_list.append(i)
+            ju_list.append(i + 1)
+        directed = np.asarray(directed_list, dtype=float)
+        iu = np.asarray(iu_list, dtype=int)
+        ju = np.asarray(ju_list, dtype=int)
+
+    n_directed = int(directed.size)
     if n_directed == 0:
         pct_le_0_5 = float("nan")
         pct_gt_0_5_le_1_0 = float("nan")
@@ -599,8 +647,6 @@ def summarize_kld_matrix(
         )
         pct_gt_1_0 = 100.0 * float(np.mean(directed > 1.0))
 
-    # Upper triangle: one unordered pair {i, j} per (i < j).
-    iu, ju = np.triu_indices(n_workloads, k=1)
     n_pairs = int(iu.size)
     if n_pairs == 0:
         pct_symmetric = float("nan")
@@ -621,6 +667,7 @@ def summarize_kld_matrix(
         "pct_symmetric_pairs": pct_symmetric,
         "pct_asymmetric_pairs": pct_asymmetric,
         "symmetry_tolerance": float(symmetry_tolerance),
+        "pair_scope": str(pair_scope),
     }
 
 
@@ -2206,7 +2253,17 @@ def _slice_kld_ladder_summary_for_plot(
     ].copy()
     if subset_df.empty:
         return subset_df
-    return subset_df.sort_values(["analysis_workload_ladder"]).reset_index(drop=True)
+    sort_cols = ["analysis_workload_ladder"]
+    if "Scope" in subset_df.columns:
+        # all before adj within each ladder.
+        scope_order = {KLD_PAIR_SCOPE_ALL: 0, KLD_PAIR_SCOPE_ADJ: 1}
+        subset_df = subset_df.assign(
+            _scope_order=subset_df["Scope"].map(scope_order).fillna(99)
+        )
+        sort_cols = ["analysis_workload_ladder", "_scope_order"]
+        subset_df = subset_df.sort_values(sort_cols).drop(columns=["_scope_order"])
+        return subset_df.reset_index(drop=True)
+    return subset_df.sort_values(sort_cols).reset_index(drop=True)
 
 
 def plot_persisted_kld_heatmap_grids_by_ladder(
@@ -2351,7 +2408,11 @@ def summarize_persisted_kld_matrices_by_ladder(
 ) -> pd.DataFrame:
     """Systematic KLD summary on ladder submatrices of persisted full matrices.
 
-    One row per ``system × target_col × model × cp_method × analysis_workload_ladder``.
+    Two rows per
+    ``system × target_col × model × cp_method × analysis_workload_ladder``:
+    ``Scope=all`` (full ladder submatrix) and ``Scope=adj`` (directed neighbor
+    pairs in sorted ``workload_id`` order, both directions).
+
     Ladders with fewer than two workloads in a matrix are skipped with a warning.
     Multi-ladder workloads are included in every member-ladder submatrix.
     """
@@ -2405,45 +2466,57 @@ def summarize_persisted_kld_matrices_by_ladder(
                 )
                 continue
 
-            summary = summarize_kld_matrix(
-                submatrix_df,
-                symmetry_tolerance=symmetry_tolerance,
-            )
-            records.append(
-                {
-                    "system": system,
-                    "target_col": str(row.target_col),
-                    "model": str(row.model),
-                    "cp_method": str(row.cp_method),
-                    "analysis_workload_ladder": ladder,
-                    "n_workloads": summary["n_workloads"],
-                    "pct_kld_le_0_5": _round_pct(summary["pct_kld_le_0_5"]),
-                    "pct_kld_gt_0_5_le_1_0": _round_pct(
-                        summary["pct_kld_gt_0_5_le_1_0"]
-                    ),
-                    "pct_kld_gt_1_0": _round_pct(summary["pct_kld_gt_1_0"]),
-                    "pct_asymmetric_pairs": _round_pct(
-                        summary["pct_asymmetric_pairs"]
-                    ),
-                    "pct_symmetric_pairs": _round_pct(
-                        summary["pct_symmetric_pairs"]
-                    ),
-                    "n_directed_off_diag": summary["n_directed_off_diag"],
-                    "n_unordered_pairs": summary["n_unordered_pairs"],
-                }
-            )
+            for scope in (KLD_PAIR_SCOPE_ALL, KLD_PAIR_SCOPE_ADJ):
+                summary = summarize_kld_matrix(
+                    submatrix_df,
+                    symmetry_tolerance=symmetry_tolerance,
+                    pair_scope=scope,
+                )
+                records.append(
+                    {
+                        "system": system,
+                        "target_col": str(row.target_col),
+                        "model": str(row.model),
+                        "cp_method": str(row.cp_method),
+                        "analysis_workload_ladder": ladder,
+                        "Scope": scope,
+                        "n_workloads": summary["n_workloads"],
+                        "pct_kld_le_0_5": _round_pct(summary["pct_kld_le_0_5"]),
+                        "pct_kld_gt_0_5_le_1_0": _round_pct(
+                            summary["pct_kld_gt_0_5_le_1_0"]
+                        ),
+                        "pct_kld_gt_1_0": _round_pct(summary["pct_kld_gt_1_0"]),
+                        "pct_asymmetric_pairs": _round_pct(
+                            summary["pct_asymmetric_pairs"]
+                        ),
+                        "pct_symmetric_pairs": _round_pct(
+                            summary["pct_symmetric_pairs"]
+                        ),
+                        "n_directed_off_diag": summary["n_directed_off_diag"],
+                        "n_unordered_pairs": summary["n_unordered_pairs"],
+                    }
+                )
 
     summary_df = pd.DataFrame.from_records(records)
     if not summary_df.empty:
-        summary_df = summary_df.sort_values(
-            [
-                "system",
-                "target_col",
-                "model",
-                "cp_method",
-                "analysis_workload_ladder",
-            ]
-        ).reset_index(drop=True)
+        scope_order = {KLD_PAIR_SCOPE_ALL: 0, KLD_PAIR_SCOPE_ADJ: 1}
+        summary_df = summary_df.assign(
+            _scope_order=summary_df["Scope"].map(scope_order).fillna(99)
+        )
+        summary_df = (
+            summary_df.sort_values(
+                [
+                    "system",
+                    "target_col",
+                    "model",
+                    "cp_method",
+                    "analysis_workload_ladder",
+                    "_scope_order",
+                ]
+            )
+            .drop(columns=["_scope_order"])
+            .reset_index(drop=True)
+        )
 
     if save_path is not None:
         save_path = Path(save_path)

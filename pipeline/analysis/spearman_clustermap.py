@@ -1,11 +1,14 @@
-"""Ward Spearman clustermap plotting shared by RQ notebooks.
+"""Ward Spearman clustermap / fixed-order heatmap plotting for RQ notebooks.
 
 Reusable plotting helpers for correlation matrices produced by
 ``analysis.spearman_workload_correlation``:
 
-- Lesoil-style upper-triangle mask in Ward leaf order
+- Lesoil-style upper-triangle mask in Ward leaf order (clustermaps)
+- Fixed-order heatmaps without dendrogram reorder (RQ2.1 ladder checks)
+- Single all-workload heatmaps in ladder order with ladder rectangles (RQ2.1)
 - Single clustermaps (RQ1.3 save/show) and multi-panel grids (RQ1.2)
 - Horizontal Lesoil-style correlation + p-value summary tables
+- Ladder×Scope (``all`` / ``adj``) summary tables for RQ2.1 Spearman heatmaps
 
 Inputs are in-memory square correlation DataFrames. Linkage can be passed
 in (to reuse the same Ward tree as group cuts) or is built via
@@ -25,6 +28,7 @@ import seaborn as sns
 from IPython.display import display
 from matplotlib.colors import Normalize
 from matplotlib.cm import ScalarMappable
+from matplotlib.patches import Rectangle
 from scipy.cluster.hierarchy import cut_tree, dendrogram, leaves_list
 
 from analysis.config_code_scatter_plots import (
@@ -34,6 +38,8 @@ from analysis.config_code_scatter_plots import (
 from analysis.rq1_3_performance_groups import build_ward_linkage
 from analysis.spearman_workload_correlation import (
     DEFAULT_METRIC_COLUMNS,
+    SPEARMAN_PAIR_SCOPE_ADJ,
+    SPEARMAN_PAIR_SCOPE_ALL,
     build_entity_metric_df,
     build_spearman_summary_row,
     build_spearman_summary_table,
@@ -271,6 +277,358 @@ def _compute_filtered_spearman_matrices(
     return corr_matrix_df, pvalue_matrix_df
 
 
+def reorder_corr_matrix(
+    corr_matrix_df: pd.DataFrame,
+    entity_order: Sequence[Any],
+) -> pd.DataFrame:
+    """Return a square corr matrix reindexed to ``entity_order`` (str labels).
+
+    Labels present in the matrix but missing from ``entity_order`` are appended
+    sorted at the end so no row/column is dropped silently.
+    """
+
+    ordered = corr_matrix_df.copy()
+    ordered.index = ordered.index.astype(str)
+    ordered.columns = ordered.columns.astype(str)
+    matrix_labels = set(ordered.index.tolist())
+    preferred = [str(label) for label in entity_order if str(label) in matrix_labels]
+    remainder = sorted(matrix_labels.difference(preferred))
+    final_order = preferred + remainder
+    if len(final_order) < 2:
+        raise ValueError(
+            f"Need at least 2 entities after reorder, got {len(final_order)}."
+        )
+    return ordered.loc[final_order, final_order]
+
+
+def _draw_fixed_order_heatmap_panel(
+    fig: Any,
+    subplot_spec: Any,
+    corr_matrix_df: pd.DataFrame,
+    *,
+    panel_title: str,
+    show_yticklabels: bool = True,
+) -> Any:
+    """Draw one masked Spearman heatmap in the matrix's existing row/column order.
+
+    No dendrogram and no Ward reorder — intended for ladder checks with a
+    fixed ``workload_id`` sequence. With labels, reserve a right gutter inside
+    the cell (same idea as the Ward panel's right-side tick space) so names do
+    not collide with the next panel or the shared colorbar.
+    """
+
+    ordered = corr_matrix_df.copy()
+    ordered.index = ordered.index.astype(str)
+    ordered.columns = ordered.columns.astype(str)
+    mask = np.triu(np.ones(ordered.shape, dtype=bool), k=1)
+
+    if show_yticklabels:
+        # Heatmap left, empty gutter right for tick labels (mirrors Ward layout).
+        inner = gridspec.GridSpecFromSubplotSpec(
+            1,
+            2,
+            subplot_spec=subplot_spec,
+            width_ratios=(1.0, 0.55),
+            wspace=0.05,
+        )
+        ax_heat = fig.add_subplot(inner[0, 0])
+        ax_gutter = fig.add_subplot(inner[0, 1])
+        ax_gutter.set_axis_off()
+    else:
+        ax_heat = fig.add_subplot(subplot_spec)
+
+    sns.heatmap(
+        ordered,
+        ax=ax_heat,
+        mask=mask,
+        cmap="vlag",
+        vmin=-1.0,
+        vmax=1.0,
+        center=0.0,
+        xticklabels=False,
+        yticklabels=show_yticklabels,
+        cbar=False,
+        linewidths=0.0,
+    )
+    ax_heat.set_xlabel("")
+    ax_heat.set_ylabel("")
+    ax_heat.set_title(panel_title, fontsize=11)
+    if show_yticklabels:
+        ax_heat.yaxis.tick_right()
+        ax_heat.tick_params(axis="y", which="both", length=0, pad=2)
+        plt.setp(ax_heat.get_yticklabels(), rotation=0, ha="left")
+    else:
+        ax_heat.tick_params(axis="y", which="both", length=0, labelleft=False)
+        ax_heat.set_yticklabels([])
+    return ax_heat
+
+
+def _draw_corr_group_rectangles(
+    ax: Any,
+    spans: Sequence[tuple[int, int]],
+    *,
+    color: str = "black",
+    linewidth: float = 2.0,
+) -> None:
+    """Draw group rectangles on a seaborn corr heatmap (cell ``i`` in ``[i, i+1]``).
+
+    Spans are half-open ``[start, end)`` in the plotted row/column order. Border
+    sides are inset by ~1 screen pixel so strokes stay visible (same idea as KLD).
+    """
+
+    x_max = float(max(ax.get_xlim()))
+    y_max = float(max(ax.get_ylim()))
+    n_edge = max(x_max, y_max)
+    dx_px, dy_px = _pixel_offsets_in_data(ax, pixels=1.0)
+
+    for start, end in spans:
+        if end <= start:
+            continue
+        x0 = float(start)
+        y0 = float(start)
+        x1 = float(end)
+        y1 = float(end)
+        if start == 0:
+            x0 += dx_px
+            y0 += dy_px
+        if abs(float(end) - n_edge) < 1e-9:
+            x1 -= dx_px
+            y1 -= dy_px
+        width = x1 - x0
+        height = y1 - y0
+        if width <= 0.0 or height <= 0.0:
+            continue
+        ax.add_patch(
+            Rectangle(
+                (x0, y0),
+                width,
+                height,
+                fill=False,
+                edgecolor=color,
+                linewidth=linewidth,
+                linestyle="-",
+                zorder=4,
+                clip_on=True,
+            )
+        )
+
+
+def plot_spearman_heatmap_with_group_spans(
+    corr_matrix_df: pd.DataFrame,
+    *,
+    title: str,
+    group_spans: Sequence[tuple[int, int]] | None = None,
+    show_yticklabels: bool = True,
+    group_linewidth: float = 2.0,
+    draw_group_spans: bool = True,
+    save_path: Path | None = None,
+    show: bool = True,
+    dpi: int = 200,
+) -> Any:
+    """Plot one fixed-order Spearman heatmap (Lesoil upper-triangle mask).
+
+    ``corr_matrix_df`` must already be in the desired row/column order.
+    Optional ``group_spans`` draw ladder rectangles on the lower triangle
+    (``draw_group_spans=True``). Right-side workload labels get a dedicated
+    gutter so they do not collide with the colorbar.
+    """
+
+    if corr_matrix_df.empty or corr_matrix_df.shape[0] < 2:
+        raise ValueError(
+            f"Need at least 2x2 corr matrix, got shape={corr_matrix_df.shape}."
+        )
+
+    ordered = corr_matrix_df.copy()
+    ordered.index = ordered.index.astype(str)
+    ordered.columns = ordered.columns.astype(str)
+    n = int(ordered.shape[0])
+    mask = np.triu(np.ones(ordered.shape, dtype=bool), k=1)
+
+    max_label_len = (
+        max((len(str(label)) for label in ordered.index), default=0)
+        if show_yticklabels
+        else 0
+    )
+    # Wide gutter for long workload ids between heatmap and colorbar.
+    label_gutter_ratio = (
+        0.25
+    )
+    label_extra = min(4.0, 0.12 * max(max_label_len - 10, 0)) if show_yticklabels else 0.0
+    fig_w = max(10.0, 0.24 * n + 5.0 + label_extra)
+    fig_h = max(7.0, 0.22 * n + 3.5)
+    fig = plt.figure(figsize=(fig_w, fig_h))
+
+    if show_yticklabels:
+        outer = gridspec.GridSpec(
+            1,
+            3,
+            figure=fig,
+            width_ratios=[1.0, label_gutter_ratio, 0.07],
+            wspace=0.08,
+        )
+        ax = fig.add_subplot(outer[0, 0])
+        ax_gutter = fig.add_subplot(outer[0, 1])
+        ax_gutter.set_axis_off()
+        cax = fig.add_subplot(outer[0, 2])
+    else:
+        outer = gridspec.GridSpec(
+            1,
+            2,
+            figure=fig,
+            width_ratios=[1.0, 0.05],
+            wspace=0.08,
+        )
+        ax = fig.add_subplot(outer[0, 0])
+        cax = fig.add_subplot(outer[0, 1])
+
+    sns.heatmap(
+        ordered,
+        ax=ax,
+        mask=mask,
+        cmap="vlag",
+        vmin=-1.0,
+        vmax=1.0,
+        center=0.0,
+        xticklabels=False,
+        yticklabels=show_yticklabels,
+        cbar=True,
+        cbar_ax=cax,
+        cbar_kws={"label": "Spearman corr"},
+        linewidths=0.0,
+    )
+    ax.set_xlabel("")
+    ax.set_ylabel("")
+    ax.set_title(title, fontsize=12)
+    if show_yticklabels:
+        ax.yaxis.tick_right()
+        ax.tick_params(axis="y", which="both", length=0, pad=4)
+        plt.setp(ax.get_yticklabels(), rotation=0, ha="left")
+    else:
+        ax.tick_params(axis="y", which="both", length=0, labelleft=False)
+        ax.set_yticklabels([])
+
+    if draw_group_spans and group_spans:
+        _draw_corr_group_rectangles(
+            ax, group_spans, linewidth=group_linewidth
+        )
+
+    if save_path is not None:
+        save_path = Path(save_path)
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(save_path, dpi=dpi, bbox_inches="tight")
+        print(f"gespeichert: {save_path}")
+    if show:
+        plt.show()
+    plt.close(fig)
+    return fig
+
+
+def _normalize_ladder_membership(
+    workload_to_ladder: Mapping[str, str | Sequence[str]],
+) -> dict[str, tuple[str, ...]]:
+    """Normalize ladder membership values to sorted unique tuples."""
+
+    membership: dict[str, tuple[str, ...]] = {}
+    for workload_id, ladders in workload_to_ladder.items():
+        if isinstance(ladders, str):
+            ladder_tuple = (str(ladders),)
+        else:
+            ladder_tuple = tuple(sorted({str(value) for value in ladders}))
+        if not ladder_tuple:
+            raise ValueError(f"Empty ladder membership for workload={workload_id!r}.")
+        membership[str(workload_id)] = ladder_tuple
+    return membership
+
+
+def build_spearman_ladder_scope_summary_table(
+    *,
+    corr_matrix_df: pd.DataFrame,
+    pvalue_matrix_df: pd.DataFrame,
+    workload_to_ladder: Mapping[str, str | Sequence[str]],
+    system: str,
+    target_col: str,
+    model: str,
+    cp_method: str,
+    metric_label: str = "Inter",
+) -> pd.DataFrame:
+    """Build Ladder×Scope (``all``/``adj``) Spearman summary rows for one combo.
+
+    Multi-ladder workloads are included in every member-ladder submatrix.
+    Neighbor order within a ladder is sorted ``workload_id``.
+    """
+
+    membership = _normalize_ladder_membership(workload_to_ladder)
+    ordered_corr = corr_matrix_df.copy()
+    ordered_corr.index = ordered_corr.index.astype(str)
+    ordered_corr.columns = ordered_corr.columns.astype(str)
+    ordered_p = pvalue_matrix_df.copy()
+    ordered_p.index = ordered_p.index.astype(str)
+    ordered_p.columns = ordered_p.columns.astype(str)
+
+    ladders = sorted(
+        {
+            ladder
+            for workload_id in ordered_corr.index.tolist()
+            for ladder in membership.get(str(workload_id), ())
+        }
+    )
+    rows: list[dict[str, Any]] = []
+    for ladder in ladders:
+        members = sorted(
+            str(workload_id)
+            for workload_id in ordered_corr.index.tolist()
+            if ladder in membership.get(str(workload_id), ())
+        )
+        if len(members) < 2:
+            print(
+                f"Ueberspringe Spearman-Ladder-Summary | {system} | {target_col} | "
+                f"{model} | {cp_method} | {ladder}: <2 Workloads in Matrix."
+            )
+            continue
+        ladder_corr = ordered_corr.loc[members, members]
+        ladder_p = ordered_p.loc[members, members]
+        for scope in (SPEARMAN_PAIR_SCOPE_ALL, SPEARMAN_PAIR_SCOPE_ADJ):
+            row = build_spearman_summary_row(
+                system=system,
+                target_col=target_col,
+                model=model,
+                cp_method=cp_method,
+                metric_label=metric_label,
+                corr_matrix_df=ladder_corr,
+                pvalue_matrix_df=ladder_p,
+                scope=scope,
+            )
+            row["Workload-Ladder"] = ladder
+            rows.append(row)
+
+    table_df = build_spearman_summary_table(rows)
+    if table_df.empty:
+        return table_df
+    # Prefer meta with ladder after Scope for display.
+    preferred = [
+        "System",
+        "Target",
+        "ML-Modell",
+        "CP-Method",
+        "Metrik",
+        "Workload-Ladder",
+        "Scope",
+    ]
+    ordered_cols = [c for c in preferred if c in table_df.columns]
+    remaining = [c for c in table_df.columns if c not in ordered_cols]
+    scope_order = {SPEARMAN_PAIR_SCOPE_ALL: 0, SPEARMAN_PAIR_SCOPE_ADJ: 1}
+    table_df = table_df.assign(
+        _scope_order=table_df["Scope"].map(scope_order).fillna(99)
+    )
+    table_df = (
+        table_df.sort_values(["Workload-Ladder", "_scope_order"])
+        .drop(columns=["_scope_order"])
+        .loc[:, ordered_cols + remaining]
+        .reset_index(drop=True)
+    )
+    return table_df
+
+
 def _draw_ward_heatmap_panel(
     fig: Any,
     subplot_spec: Any,
@@ -441,6 +799,119 @@ def plot_spearman_clustermap_grid(
             n_clusters=(
                 None if panel_n_clusters is None else int(panel_n_clusters)
             ),
+        )
+
+    cax = fig.add_subplot(outer[:, -1])
+    sm = ScalarMappable(norm=Normalize(vmin=-1.0, vmax=1.0), cmap="vlag")
+    sm.set_array([])
+    fig.colorbar(sm, cax=cax)
+    cax.set_ylabel("Spearman corr", rotation=90)
+
+    if save_path is not None:
+        save_path = Path(save_path)
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(save_path, dpi=dpi, bbox_inches="tight")
+        print(f"gespeichert: {save_path}")
+
+    if show:
+        plt.show()
+    plt.close(fig)
+    return fig
+
+
+def plot_spearman_heatmap_grid(
+    panels: Sequence[Mapping[str, Any]],
+    *,
+    nrows: int,
+    ncols: int,
+    context: str | None = None,
+    show_yticklabels: bool = True,
+    save_path: Path | None = None,
+    show: bool = True,
+    dpi: int = 200,
+) -> Any:
+    """Plot a grid of Spearman heatmaps in fixed matrix order (no Ward reorder).
+
+    Each ``panels`` entry needs ``corr_matrix_df`` and ``panel_title``. Matrices
+    should already be reindexed to the desired entity order. Empty / missing
+    panels leave the cell blank. Shared colorbar on the right; x-ticklabels
+    always hidden.
+    """
+
+    if nrows < 1 or ncols < 1:
+        raise ValueError(f"Invalid grid shape: nrows={nrows}, ncols={ncols}")
+    if len(panels) > nrows * ncols:
+        raise ValueError(
+            f"Need at most {nrows * ncols} panels, got {len(panels)}"
+        )
+
+    if context:
+        print(f"Spearman-Heatmaps (feste Reihenfolge) | {context}")
+
+    max_n = 0
+    max_label_len = 0
+    for panel in panels:
+        corr_matrix_df = panel.get("corr_matrix_df")
+        if corr_matrix_df is not None and not corr_matrix_df.empty:
+            max_n = max(max_n, int(corr_matrix_df.shape[0]))
+            if show_yticklabels:
+                max_label_len = max(
+                    max_label_len,
+                    max((len(str(label)) for label in corr_matrix_df.index), default=0),
+                )
+
+    if show_yticklabels:
+        # Match labeled Ward-grid footprint; grow slightly with long workload ids.
+        label_extra = min(2.5, 0.08 * max(max_label_len - 12, 0))
+        cell_w = 6.0 + label_extra
+        cell_h = 3.8
+        fig_w_pad = 2.8
+        # Gutters inside panels hold labels; keep moderate outer gaps.
+        wspace = 0.45
+        hspace = 0.45
+        cbar_ratio = 0.08
+        cbar_gap_ratio = 0.12
+    else:
+        cell_w = min(5.5, max(3.6, 0.035 * max_n + 3.2))
+        cell_h = cell_w
+        fig_w_pad = 1.0
+        wspace = 0.35
+        hspace = 0.35
+        cbar_ratio = 0.04
+        cbar_gap_ratio = 0.0
+
+    # Optional spacer column before the colorbar so right-panel labels clear it.
+    n_outer_cols = ncols + (2 if show_yticklabels else 1)
+    width_ratios = [1.0] * ncols
+    if show_yticklabels:
+        width_ratios.extend([cbar_gap_ratio, cbar_ratio])
+    else:
+        width_ratios.append(cbar_ratio)
+
+    fig = plt.figure(
+        figsize=(cell_w * ncols + fig_w_pad + (1.2 if show_yticklabels else 0.0), cell_h * nrows)
+    )
+    outer = gridspec.GridSpec(
+        nrows,
+        n_outer_cols,
+        figure=fig,
+        width_ratios=width_ratios,
+        wspace=wspace,
+        hspace=hspace,
+    )
+
+    for idx, panel in enumerate(panels):
+        row = idx // ncols
+        col = idx % ncols
+        corr_matrix_df = panel["corr_matrix_df"]
+        if corr_matrix_df is None or corr_matrix_df.empty:
+            continue
+        _draw_fixed_order_heatmap_panel(
+            fig,
+            outer[row, col],
+            corr_matrix_df,
+            panel_title=str(panel.get("panel_title", "")),
+            show_yticklabels=show_yticklabels,
         )
 
     cax = fig.add_subplot(outer[:, -1])
@@ -787,6 +1258,117 @@ def show_spearman_model_cp_grid_from_matrices(
     return display_spearman_summary_table(summary_rows, context=context)
 
 
+def show_spearman_model_cp_heatmap_grid_from_matrices(
+    jobs: Sequence[Mapping[str, Any]],
+    *,
+    system: str,
+    target_col: str,
+    entity_order: Sequence[Any],
+    metric_label: str = "Inter",
+    scope_key: str = "all_workloads",
+    show_yticklabels: bool = True,
+    save_path: Path | None = None,
+    model_rows: Sequence[tuple[str, str]] | None = None,
+) -> pd.DataFrame | None:
+    """Show a 2x2 Model×CP Spearman heatmap grid with fixed ``entity_order``.
+
+    Same job schema as ``show_spearman_model_cp_grid_from_matrices``, but panels
+    are reindexed to ``entity_order`` and drawn without Ward dendrogram reorder.
+
+    The summary table has two rows per Model×CP: ``Scope=all`` (full upper
+    triangle) then ``Scope=adj`` (consecutive neighbors in ``entity_order``).
+    """
+
+    if not jobs:
+        print(
+            f"Ueberspringe Model×CP-Spearman-Heatmap-Grid: keine Jobs | "
+            f"{system} | {target_col}"
+        )
+        return None
+    if not entity_order:
+        raise ValueError("entity_order must be non-empty for fixed-order heatmaps.")
+
+    rows = list(model_rows or MODEL_CP_GRID_MODEL_ROWS)
+    split_method = resolve_split_localized_cp([job["cp_method"] for job in jobs])
+    cp_cols = [
+        ("cv_plus", "CV+"),
+        (split_method, "Split-Localized"),
+    ]
+    job_by_key = {(str(j["model"]), str(j["cp_method"])): j for j in jobs}
+
+    panels: list[dict[str, Any]] = []
+    summary_rows: list[dict[str, Any]] = []
+    context = (
+        f"{system} | {target_col} | {metric_label} | Model×CP | {scope_key} | "
+        "feste Reihenfolge | Scope all/adj"
+    )
+
+    for model_key, model_label in rows:
+        for cp_key, cp_label in cp_cols:
+            job = job_by_key.get((model_key, cp_key))
+            panel_title = f"{model_label} | {cp_label}"
+            if job is None:
+                panels.append(
+                    {"corr_matrix_df": pd.DataFrame(), "panel_title": panel_title}
+                )
+                continue
+
+            corr_matrix_df = job["corr_matrix_df"]
+            pvalue_matrix_df = job["pvalue_matrix_df"]
+            if (
+                corr_matrix_df is None
+                or corr_matrix_df.empty
+                or corr_matrix_df.shape[0] < 2
+            ):
+                panels.append(
+                    {"corr_matrix_df": pd.DataFrame(), "panel_title": panel_title}
+                )
+                continue
+
+            ordered_corr = reorder_corr_matrix(corr_matrix_df, entity_order)
+            ordered_p = reorder_corr_matrix(pvalue_matrix_df, ordered_corr.index.tolist())
+            n_entities = int(ordered_corr.shape[0])
+            panels.append(
+                {
+                    "corr_matrix_df": ordered_corr,
+                    "panel_title": f"{panel_title} (n={n_entities})",
+                }
+            )
+            for scope in (SPEARMAN_PAIR_SCOPE_ALL, SPEARMAN_PAIR_SCOPE_ADJ):
+                summary_rows.append(
+                    build_spearman_summary_row(
+                        system=system,
+                        target_col=target_col,
+                        model=str(job["model"]),
+                        cp_method=str(job["cp_method"]),
+                        metric_label=metric_label,
+                        corr_matrix_df=ordered_corr,
+                        pvalue_matrix_df=ordered_p,
+                        scope=scope,
+                    )
+                )
+
+    plotable = [p for p in panels if not p["corr_matrix_df"].empty]
+    if not plotable:
+        print(
+            f"Ueberspringe Model×CP-Spearman-Heatmap-Grid: keine Matrizen | {context}"
+        )
+        return None
+
+    plot_spearman_heatmap_grid(
+        panels,
+        nrows=2,
+        ncols=2,
+        context=context,
+        show_yticklabels=show_yticklabels,
+        save_path=save_path,
+        show=True,
+    )
+    if not summary_rows:
+        return None
+    return display_spearman_summary_table(summary_rows, context=context)
+
+
 def show_spearman_uncertainty_model_cp_grid(
     jobs: Sequence[Mapping[str, Any]],
     *,
@@ -862,3 +1444,190 @@ def show_spearman_uncertainty_model_cp_grid(
         save_path=save_path,
         model_rows=model_rows,
     )
+
+
+def show_spearman_uncertainty_model_cp_heatmap_grid(
+    jobs: Sequence[Mapping[str, Any]],
+    *,
+    system: str,
+    target_col: str,
+    group_col: str,
+    aggregate: bool,
+    scope_key: str,
+    analysis_scope: str,
+    analysis_scope_value: str,
+    entity_order: Sequence[Any],
+    selected_entities: list[str] | None = None,
+    model_rows: Sequence[tuple[str, str]] | None = None,
+    show_yticklabels: bool = True,
+    save_path: Path | None = None,
+) -> pd.DataFrame | None:
+    """Show 2x2 Inter Spearman heatmaps (Model×CP) with fixed ``entity_order``.
+
+    Same job computation as ``show_spearman_uncertainty_model_cp_grid``, but
+    draws fixed-order heatmaps (no Ward reorder) for ladder checks (RQ2.1).
+    """
+
+    if not jobs:
+        print(
+            f"Ueberspringe Inter Model×CP-Spearman-Heatmap-Grid: keine Jobs | "
+            f"{system} | {target_col}"
+        )
+        return None
+
+    metric_kind = "uncertainty"
+    metric_col = DEFAULT_METRIC_COLUMNS[metric_kind]
+    matrix_jobs: list[dict[str, Any]] = []
+
+    for job in jobs:
+        result = _compute_filtered_spearman_matrices(
+            job["sample_df"],
+            system=system,
+            run_info=job["run_info"],
+            run_key=str(job["run_key"]),
+            scope_key=scope_key,
+            analysis_scope=analysis_scope,
+            analysis_scope_value=analysis_scope_value,
+            metric_kind=metric_kind,
+            metric_col=metric_col,
+            group_col=group_col,
+            aggregate=aggregate,
+            selected_entities=(
+                list(job["selected_entities"])
+                if job.get("selected_entities") is not None
+                else selected_entities
+            ),
+            drop_nan_mode="diagonal_first",
+        )
+        if result is None:
+            continue
+        corr_matrix_df, pvalue_matrix_df = result
+        matrix_jobs.append(
+            {
+                "corr_matrix_df": corr_matrix_df,
+                "pvalue_matrix_df": pvalue_matrix_df,
+                "model": job["model"],
+                "cp_method": job["cp_method"],
+            }
+        )
+
+    return show_spearman_model_cp_heatmap_grid_from_matrices(
+        matrix_jobs,
+        system=system,
+        target_col=target_col,
+        entity_order=entity_order,
+        metric_label=_metric_label(metric_kind),
+        scope_key=scope_key,
+        show_yticklabels=show_yticklabels,
+        save_path=save_path,
+        model_rows=model_rows,
+    )
+
+
+def show_spearman_uncertainty_heatmap_all_ladders(
+    *,
+    sample_df: pd.DataFrame,
+    run_info: Mapping[str, Any],
+    run_key: str,
+    system: str,
+    target_col: str,
+    model: str,
+    cp_method: str,
+    workload_to_ladder: Mapping[str, str | Sequence[str]],
+    show_yticklabels: bool = True,
+    group_linewidth: float = 2.0,
+    save_path: Path | None = None,
+) -> pd.DataFrame | None:
+    """One all-workload Inter Spearman heatmap in ladder order + summary table.
+
+    Computes Spearman over all ``workload_id`` rows, reorders by
+    ``order_workloads_by_ladder``, draws ladder rectangles on the visible
+    (lower) triangle, and displays a Ladder×Scope (``all``/``adj``) summary.
+    """
+
+    from analysis.workload_kld import order_workloads_by_ladder
+
+    metric_kind = "uncertainty"
+    metric_col = DEFAULT_METRIC_COLUMNS[metric_kind]
+    model_label_by_key = {key: label for key, label in MODEL_CP_GRID_MODEL_ROWS}
+    model_label = model_label_by_key.get(str(model), str(model))
+    cp_label = (
+        "CV+"
+        if str(cp_method) == "cv_plus"
+        else (
+            "Split-Localized"
+            if str(cp_method) == "split_localized"
+            or str(cp_method).startswith("split_localized_")
+            else str(cp_method)
+        )
+    )
+    panel_label = f"{model_label} | {cp_label}"
+    context = (
+        f"{system} | {target_col} | {_metric_label(metric_kind)} | "
+        f"{panel_label} | all_workloads | ladder spans"
+    )
+
+    result = _compute_filtered_spearman_matrices(
+        sample_df,
+        system=system,
+        run_info=dict(run_info),
+        run_key=str(run_key),
+        scope_key="all_workloads",
+        analysis_scope="all_workloads",
+        analysis_scope_value="all_workloads",
+        metric_kind=metric_kind,
+        metric_col=metric_col,
+        group_col="workload_id",
+        aggregate=False,
+        selected_entities=None,
+        drop_nan_mode="diagonal_first",
+    )
+    if result is None:
+        print(f"Ueberspringe Spearman-Heatmap | {context}")
+        return None
+
+    corr_matrix_df, pvalue_matrix_df = result
+    workloads = [str(w) for w in corr_matrix_df.index.astype(str).tolist()]
+    try:
+        ordered_workloads, group_spans, span_labels = order_workloads_by_ladder(
+            workloads, dict(workload_to_ladder)
+        )
+    except ValueError as exc:
+        print(f"Ueberspringe Spearman-Heatmap | {context}: {exc}")
+        return None
+
+    ordered_corr = reorder_corr_matrix(corr_matrix_df, ordered_workloads)
+    ordered_p = reorder_corr_matrix(pvalue_matrix_df, ordered_corr.index.tolist())
+    span_text = ", ".join(
+        f"{label}[{start}:{end})"
+        for (start, end), label in zip(group_spans, span_labels)
+    )
+    print(f"Spearman-Heatmap | {context} | n={ordered_corr.shape[0]}")
+    print(f"Ladder-Spans: {span_text}")
+    plot_spearman_heatmap_with_group_spans(
+        ordered_corr,
+        title=(
+            f"Inter Spearman | {system} | {target_col} | {panel_label}\n"
+            f"feste Ladder-Order | n={ordered_corr.shape[0]}"
+        ),
+        group_spans=group_spans,
+        show_yticklabels=show_yticklabels,
+        group_linewidth=group_linewidth,
+        draw_group_spans=True,
+        save_path=save_path,
+        show=True,
+    )
+
+    summary_df = build_spearman_ladder_scope_summary_table(
+        corr_matrix_df=ordered_corr,
+        pvalue_matrix_df=ordered_p,
+        workload_to_ladder=workload_to_ladder,
+        system=system,
+        target_col=target_col,
+        model=str(model),
+        cp_method=str(cp_method),
+        metric_label=_metric_label(metric_kind),
+    )
+    print(f"Spearman-Summary | Ladder×Scope (all/adj) | {context}")
+    display(summary_df)
+    return summary_df
