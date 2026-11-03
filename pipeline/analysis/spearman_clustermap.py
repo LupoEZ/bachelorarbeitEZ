@@ -7,6 +7,7 @@ Reusable plotting helpers for correlation matrices produced by
 - Fixed-order heatmaps without dendrogram reorder (RQ2.1 ladder checks)
 - Single all-workload heatmaps in ladder order with ladder rectangles (RQ2.1)
 - Single clustermaps (RQ1.3 save/show) and multi-panel grids (RQ1.2)
+- Optional Inter Model×CP corr-matrix CSV export next to RQ1.2 figures
 - Horizontal Lesoil-style correlation + p-value summary tables
 - Ladder×Scope (``all`` / ``adj``) summary tables for RQ2.1 Spearman heatmaps
 
@@ -25,7 +26,7 @@ import matplotlib.gridspec as gridspec
 import numpy as np
 import pandas as pd
 import seaborn as sns
-from IPython.display import display
+from IPython.display import FileLink, display
 from matplotlib.colors import Normalize
 from matplotlib.cm import ScalarMappable
 from matplotlib.patches import Rectangle
@@ -1000,6 +1001,79 @@ def display_spearman_summary_table(
     return table_df
 
 
+def derive_inter_spearman_corr_csv_path(
+    figure_save_path: Path,
+    *,
+    model: str,
+    cp_method: str,
+) -> Path:
+    """Map a Model×CP Inter grid PNG path to one corr-matrix CSV path.
+
+    Expects ``.../rq1_2_spearman/figures/<scope>/<stem>__uncertainty_model_cp_grid.png``
+    and returns
+    ``.../rq1_2_spearman/matrices/<scope>/<stem>__{model}__{cp}__uncertainty_corr_matrix.csv``.
+    """
+
+    figure_save_path = Path(figure_save_path)
+    scope_dir = figure_save_path.parent
+    if scope_dir.parent.name != "figures":
+        raise ValueError(
+            "Expected Inter Spearman figure under .../figures/<scope>/, got: "
+            f"{figure_save_path}"
+        )
+
+    matrices_dir = scope_dir.parent.parent / "matrices" / scope_dir.name
+    grid_suffix = "__uncertainty_model_cp_grid.png"
+    stem_name = figure_save_path.name
+    if stem_name.endswith(grid_suffix):
+        base = stem_name[: -len(grid_suffix)]
+    else:
+        base = figure_save_path.stem
+
+    csv_name = (
+        f"{base}__{slugify_path_part(str(model))}"
+        f"__{slugify_path_part(str(cp_method))}"
+        f"__uncertainty_corr_matrix.csv"
+    )
+    return matrices_dir / csv_name
+
+
+def save_inter_spearman_corr_matrix_csv(
+    corr_matrix_df: pd.DataFrame,
+    *,
+    figure_save_path: Path,
+    model: str,
+    cp_method: str,
+) -> Path:
+    """Persist one Inter Spearman corr matrix used by a 2x2 grid subplot."""
+
+    csv_path = derive_inter_spearman_corr_csv_path(
+        figure_save_path,
+        model=model,
+        cp_method=cp_method,
+    )
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    corr_matrix_df.to_csv(csv_path)
+    return csv_path
+
+
+def display_inter_spearman_matrix_csv_links(
+    csv_slots: Sequence[tuple[str, Path | None]],
+    *,
+    context: str | None = None,
+) -> None:
+    """Show the four Model×CP Inter corr CSV locations under a 2x2 grid."""
+
+    if context:
+        print(f"Inter Spearman Matrix-CSVs | {context}")
+    for panel_label, csv_path in csv_slots:
+        if csv_path is None:
+            print(f"  {panel_label}: (keine Matrix)")
+            continue
+        print(f"  {panel_label}:")
+        display(FileLink(str(csv_path)))
+
+
 def display_spearman_offdiag_summary(
     *,
     corr_matrix_df: pd.DataFrame,
@@ -1181,6 +1255,10 @@ def show_spearman_model_cp_grid_from_matrices(
     ``jobs`` entries need ``corr_matrix_df``, ``pvalue_matrix_df``, ``model``,
     ``cp_method``. Panel order matches Lasso/RF × CV+/Split. Useful for large
     all_workloads matrices (typically ``show_yticklabels=False``).
+
+    If ``save_path`` points to an RQ1.2 figure under ``.../figures/<scope>/``,
+    each Inter subplot matrix is also written as CSV under
+    ``.../matrices/<scope>/`` and the four CSV locations are shown below the grid.
     """
 
     if not jobs:
@@ -1200,6 +1278,8 @@ def show_spearman_model_cp_grid_from_matrices(
 
     panels: list[dict[str, Any]] = []
     summary_rows: list[dict[str, Any]] = []
+    # One slot per 2x2 subplot (same order as panels); None if missing/empty.
+    csv_slots: list[tuple[str, Path | None]] = []
     context = f"{system} | {target_col} | {metric_label} | Model×CP | {scope_key}"
 
     for model_key, model_label in rows:
@@ -1210,6 +1290,7 @@ def show_spearman_model_cp_grid_from_matrices(
                 panels.append(
                     {"corr_matrix_df": pd.DataFrame(), "panel_title": panel_title}
                 )
+                csv_slots.append((panel_title, None))
                 continue
 
             corr_matrix_df = job["corr_matrix_df"]
@@ -1218,13 +1299,15 @@ def show_spearman_model_cp_grid_from_matrices(
                 panels.append(
                     {"corr_matrix_df": pd.DataFrame(), "panel_title": panel_title}
                 )
+                csv_slots.append((panel_title, None))
                 continue
 
             n_entities = int(corr_matrix_df.shape[0])
+            titled_panel = f"{panel_title} (n={n_entities})"
             panels.append(
                 {
                     "corr_matrix_df": corr_matrix_df,
-                    "panel_title": f"{panel_title} (n={n_entities})",
+                    "panel_title": titled_panel,
                 }
             )
             summary_rows.append(
@@ -1238,6 +1321,16 @@ def show_spearman_model_cp_grid_from_matrices(
                     pvalue_matrix_df=pvalue_matrix_df,
                 )
             )
+
+            csv_path: Path | None = None
+            if save_path is not None:
+                csv_path = save_inter_spearman_corr_matrix_csv(
+                    corr_matrix_df,
+                    figure_save_path=save_path,
+                    model=str(job["model"]),
+                    cp_method=str(job["cp_method"]),
+                )
+            csv_slots.append((titled_panel, csv_path))
 
     plotable = [p for p in panels if not p["corr_matrix_df"].empty]
     if not plotable:
@@ -1253,6 +1346,8 @@ def show_spearman_model_cp_grid_from_matrices(
         save_path=save_path,
         show=True,
     )
+    if save_path is not None:
+        display_inter_spearman_matrix_csv_links(csv_slots, context=context)
     if not summary_rows:
         return None
     return display_spearman_summary_table(summary_rows, context=context)
@@ -1388,7 +1483,9 @@ def show_spearman_uncertainty_model_cp_grid(
 
     ``jobs`` entries need ``sample_df``, ``run_info``, ``run_key``, ``model``,
     ``cp_method``. Panel order matches the Model×CP Inter line-plot grid.
-    If ``save_path`` is set, the grid PNG is written and the path is printed.
+    If ``save_path`` is set, the grid PNG is written, each subplot corr matrix
+    is persisted as CSV under the sibling ``matrices/<scope>/`` directory, and
+    the four CSV locations are shown below the grid.
     """
 
     if not jobs:
