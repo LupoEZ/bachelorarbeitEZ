@@ -18,7 +18,8 @@ ladder aggregates, or arbitrary workload-id lists) and output directories
 per notebook.
 
 xz base corpora ``can``/``sil`` may be deduplicated in a local copy before
-correlation (same policy as RQ1.1 / RQ1.3 notebooks).
+correlation (same policy as workload KLD / RQ1.1: validate via
+``analysis_workload_ladder``, then drop duplicates).
 """
 
 from __future__ import annotations
@@ -41,7 +42,6 @@ DEFAULT_METRIC_COLUMNS: dict[str, str] = {
 }
 
 _XZ_BASE_CORPORA = frozenset({"can", "sil"})
-_XZ_BASE_LADDERS = frozenset({"can_base", "sil_base"})
 
 
 def slugify_path_part(value: str) -> str:
@@ -50,6 +50,54 @@ def slugify_path_part(value: str) -> str:
     slug = re.sub(r"[^A-Za-z0-9._-]+", "_", str(value).strip())
     slug = re.sub(r"_+", "_", slug).strip("._-")
     return slug or "unnamed"
+
+
+def _deduplicate_xz_base_corpora(metric_df: pd.DataFrame, *, label: str) -> pd.DataFrame:
+    """Drop known xz can/sil duplicates after validating analysis-ladder provenance.
+
+    Same policy as ``workload_kld._deduplicate_xz_base_corpora``: duplicates must
+    come from base corpora and stem from at least two ``analysis_workload_ladder``
+    values (xz ladder expansion of ``sil_base`` / ``can_base``).
+    """
+
+    dup_mask = metric_df.duplicated(["workload_id", "config_id"], keep=False)
+    if not dup_mask.any():
+        return metric_df
+
+    dup_df = metric_df.loc[dup_mask].copy()
+    duplicate_workloads = set(dup_df["workload_id"].dropna().astype(str).unique())
+    unexpected = sorted(duplicate_workloads.difference(_XZ_BASE_CORPORA))
+    if unexpected:
+        raise ValueError(
+            f"{label}: unexpected duplicate workload_id x config_id rows outside xz base "
+            f"corpora can/sil: {unexpected}"
+        )
+
+    if "analysis_workload_ladder" not in dup_df.columns:
+        raise ValueError(
+            f"{label}: xz duplicates require column 'analysis_workload_ladder' for validation."
+        )
+
+    ladder_counts = (
+        dup_df.groupby(["workload_id", "config_id"])["analysis_workload_ladder"]
+        .nunique(dropna=False)
+        .to_dict()
+    )
+    invalid = {key: int(value) for key, value in ladder_counts.items() if int(value) < 2}
+    if invalid:
+        raise ValueError(
+            f"{label}: expected duplicated xz base corpora rows to stem from at least two "
+            f"analysis_workload_ladder values, got: {invalid}"
+        )
+
+    n_before = int(len(metric_df))
+    deduped_df = metric_df.drop_duplicates(["workload_id", "config_id"], keep="first")
+    n_removed = n_before - int(len(deduped_df))
+    print(
+        f"Hinweis {label}: "
+        f"{n_removed} xz-Basis-Corpus-Duplikate (can/sil) aus der Kopie entfernt."
+    )
+    return deduped_df.sort_values(["workload_id", "config_id"]).reset_index(drop=True)
 
 
 def prepare_scope_metric_df(
@@ -64,9 +112,11 @@ def prepare_scope_metric_df(
     """Prepare one metric table with one value per workload/config pair.
 
     For xz, known base-corpus duplicates (can/sil appearing twice via different
-    analysis_workload assignments) are removed from a local copy, analogous to RQ1.1.
+    ``analysis_workload_ladder`` assignments) are removed from a local copy,
+    matching the KLD / RQ1.1 policy.
     """
 
+    label = f"{run_key} | {scope_key} | {metric_kind}"
     required_cols = {"workload_id", "config_id", metric_col}
     missing_cols = sorted(required_cols.difference(scope_df.columns))
     if missing_cols:
@@ -83,53 +133,21 @@ def prepare_scope_metric_df(
     metric_df = metric_df.rename(columns={metric_col: "metric_value"})
     metric_df = metric_df.dropna(subset=["workload_id", "config_id", "metric_value"])
 
+    if system == "xz":
+        metric_df = _deduplicate_xz_base_corpora(metric_df, label=label)
+
     duplicate_mask = metric_df.duplicated(["workload_id", "config_id"], keep=False)
     if duplicate_mask.any():
-        dup_df = metric_df.loc[duplicate_mask].copy()
-
-        if system == "xz":
-            duplicate_workloads = set(dup_df["workload_id"].dropna().astype(str).unique())
-            unexpected_workloads = sorted(duplicate_workloads.difference(_XZ_BASE_CORPORA))
-            if unexpected_workloads:
-                raise ValueError(
-                    f"{run_key} | {scope_key} | {metric_kind}: "
-                    "Unerwartete xz-Duplikate ausserhalb der Basis-Corpora: "
-                    f"{unexpected_workloads}"
-                )
-
-            if "workload_ladder" not in dup_df.columns:
-                raise ValueError(
-                    f"{run_key} | {scope_key} | {metric_kind}: "
-                    "xz-Duplikate gefunden, aber 'workload_ladder' fehlt fuer die Validierung."
-                )
-
-            duplicate_ladders = set(dup_df["workload_ladder"].dropna().astype(str).unique())
-            unexpected_ladders = sorted(duplicate_ladders.difference(_XZ_BASE_LADDERS))
-            if unexpected_ladders:
-                raise ValueError(
-                    f"{run_key} | {scope_key} | {metric_kind}: "
-                    "Unerwartete xz-Duplikate ausserhalb der Basis-Ladders: "
-                    f"{unexpected_ladders}"
-                )
-
-            n_before = int(len(metric_df))
-            metric_df = metric_df.drop_duplicates(["workload_id", "config_id"], keep="first")
-            n_removed = n_before - int(len(metric_df))
-            print(
-                f"Hinweis {run_key} | {scope_key} | {metric_kind}: "
-                f"{n_removed} xz-Basis-Corpus-Duplikate (can/sil) aus der Kopie entfernt."
-            )
-        else:
-            dup_preview = (
-                metric_df.loc[duplicate_mask, ["workload_id", "config_id"]]
-                .drop_duplicates()
-                .to_dict(orient="records")
-            )
-            raise ValueError(
-                f"{run_key} | {scope_key} | {metric_kind}: "
-                "Erwartet genau eine Zeile pro workload_id x config_id, "
-                f"aber Duplikate gefunden wurden: {dup_preview}"
-            )
+        dup_preview = (
+            metric_df.loc[duplicate_mask, ["workload_id", "config_id"]]
+            .drop_duplicates()
+            .to_dict(orient="records")
+        )
+        raise ValueError(
+            f"{label}: "
+            "Erwartet genau eine Zeile pro workload_id x config_id, "
+            f"aber Duplikate gefunden wurden: {dup_preview}"
+        )
 
     return (
         metric_df[["workload_id", "config_id", "metric_value"]]
@@ -852,7 +870,9 @@ def build_entity_metric_df(
 
     When ``aggregate`` is True (RQ1.2 ladder plots), values are averaged per
     ``(group_col, config_id)`` — the same aggregation as the line plots.
-    When False (per-workload plots), raw rows are kept.
+    When False (per-workload plots), raw rows are kept and optional provenance
+    columns (``system``, ``workload_ladder``, ``analysis_workload_ladder``) are
+    retained so xz base-corpus deduplication can validate ladder expansion.
 
     The entity column is always renamed to ``workload_id`` so the shared
     Spearman helpers can be reused.
@@ -876,7 +896,13 @@ def build_entity_metric_df(
             .reset_index()
         )
     else:
-        metric_df = working[[group_col, "config_id", metric_col]].copy()
+        # Keep ladder provenance for prepare_scope_metric_df xz deduplication.
+        optional_cols = [
+            col
+            for col in ("system", "workload_ladder", "analysis_workload_ladder")
+            if col in working.columns and col != group_col
+        ]
+        metric_df = working[[group_col, "config_id", metric_col] + optional_cols].copy()
 
     if group_col != "workload_id":
         metric_df = metric_df.rename(columns={group_col: "workload_id"})
@@ -1066,7 +1092,8 @@ def persist_spearman_artifacts(
         "deterministic": True,
         "notes": (
             "Spearman correlations are deterministic given fixed input CSVs. "
-            "xz base corpora can/sil may be deduplicated in local copies before correlation."
+            "xz base corpora can/sil may be deduplicated in local copies before "
+            "correlation after analysis_workload_ladder validation (KLD policy)."
         ),
     }
     metadata_json.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
