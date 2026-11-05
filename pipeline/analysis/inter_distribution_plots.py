@@ -183,6 +183,7 @@ def plot_inter_violins_for_system_by_ladder(
     system_name: str,
     *,
     overview_df: pd.DataFrame,
+    connect_medians: bool = False,
 ) -> None:
     """Violinplots in a 4×1 Model×CP grid per ladder×target.
 
@@ -190,6 +191,10 @@ def plot_inter_violins_for_system_by_ladder(
     RF/Split-Localized. Shared y-axis across panels. One violin per
     ``workload_id`` inside the ladder. Grid tables reuse matching rows from
     ``overview_df`` (tabellarische Inter-Uebersicht).
+
+    When ``connect_medians`` is True, each panel also draws a line through the
+    Inter median of every violin (left → right) to ease visual median comparison.
+    Default is False so other callers keep the previous look.
     """
 
     prepared = prepare_inter_ladder_df(inter_long_df)
@@ -291,6 +296,24 @@ def plot_inter_violins_for_system_by_ladder(
                 linewidth=1,
                 ax=ax,
             )
+            if connect_medians:
+                # Overlay left-to-right median trend across categorical violin positions.
+                median_by_workload = (
+                    panel_df.groupby(panel_df["workload_id"].astype(str), dropna=False)[
+                        "Inter"
+                    ]
+                    .median()
+                    .reindex(workload_order)
+                )
+                ax.plot(
+                    np.arange(len(workload_order)),
+                    median_by_workload.to_numpy(dtype=float),
+                    color="black",
+                    linewidth=1.5,
+                    marker="o",
+                    markersize=4,
+                    zorder=5,
+                )
             ax.set_xlabel("")
             ax.set_ylabel("Inter")
             ax.tick_params(axis="x", labelrotation=45)
