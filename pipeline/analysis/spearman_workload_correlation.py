@@ -29,7 +29,7 @@ import platform
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 import pandas as pd
@@ -871,18 +871,24 @@ def _prepare_spearman_ladder_thesis_frame(summary_df: pd.DataFrame) -> pd.DataFr
     return working.loc[:, keep_cols].reset_index(drop=True)
 
 
+_SPEARMAN_SCOPE_DISPLAY_ORDER: dict[str, int] = {
+    "all_workloads": 0,
+    SPEARMAN_PAIR_SCOPE_ALL: 1,
+    SPEARMAN_PAIR_SCOPE_ADJ: 2,
+}
+
+
 def _sort_spearman_aggregation_by_scope(
     aggregated_df: pd.DataFrame,
     *,
     group_cols: list[str] | tuple[str, ...],
 ) -> pd.DataFrame:
-    """Sort aggregations with ``Scope=all`` before ``Scope=adj``."""
+    """Sort aggregations: ``all_workloads``, then ``all``, then ``adj``."""
 
     if aggregated_df.empty:
         return aggregated_df.reset_index(drop=True)
-    scope_order = {SPEARMAN_PAIR_SCOPE_ALL: 0, SPEARMAN_PAIR_SCOPE_ADJ: 1}
     working = aggregated_df.assign(
-        _scope_order=aggregated_df["Scope"].map(scope_order).fillna(99)
+        _scope_order=aggregated_df["Scope"].map(_SPEARMAN_SCOPE_DISPLAY_ORDER).fillna(99)
     )
     sort_cols = [
         "_scope_order" if col == "Scope" else col for col in group_cols
@@ -926,6 +932,60 @@ def build_spearman_ladder_thesis_aggregations(
         )
         for key, group_cols in specs.items()
     }
+
+
+def merge_rq1_2_into_spearman_ladder_aggregations(
+    ladder_aggregations: dict[str, pd.DataFrame],
+    *,
+    rq1_2_thesis_summary_df: pd.DataFrame,
+    systems: Sequence[str] | None = None,
+) -> dict[str, pd.DataFrame]:
+    """Attach RQ1.2 thesis aggregations as ``Scope=all_workloads``.
+
+    Uses the persisted RQ1.2 systematic thesis summary (one row per combo),
+    not RQ2.1 ``all_workloads`` ladder-table rows. Only merges into
+    aggregations without a workload-family dimension.
+    ``system_ladder_scope`` is left unchanged.
+    """
+
+    working = rq1_2_thesis_summary_df.copy()
+    if systems is not None:
+        allowed = {str(system) for system in systems}
+        if "System" not in working.columns:
+            raise ValueError(
+                "RQ1.2 thesis summary missing column 'System' for filtering."
+            )
+        working = working.loc[working["System"].astype(str).isin(allowed)].copy()
+    if working.empty:
+        raise ValueError(
+            "RQ1.2 Spearman thesis summary is empty after system filtering; "
+            "cannot merge all_workloads reference aggregations."
+        )
+
+    rq1_aggs = build_spearman_thesis_aggregations(working)
+    key_map = {
+        "cp_method_scope": ("cp_method", ["cp_method_group", "Scope"]),
+        "model_scope": ("model", ["model_group", "Scope"]),
+        "system_target_scope": ("system_target", ["System", "Target", "Scope"]),
+        "system_scope": ("system", ["System", "Scope"]),
+    }
+
+    merged: dict[str, pd.DataFrame] = dict(ladder_aggregations)
+    for ladder_key, (rq1_key, group_cols) in key_map.items():
+        if ladder_key not in merged:
+            continue
+        reference_df = rq1_aggs[rq1_key].copy()
+        reference_df["Scope"] = "all_workloads"
+        combined = pd.concat([reference_df, merged[ladder_key]], ignore_index=True)
+        preferred = [
+            col for col in merged[ladder_key].columns if col in combined.columns
+        ]
+        remaining = [col for col in combined.columns if col not in preferred]
+        merged[ladder_key] = _sort_spearman_aggregation_by_scope(
+            combined.loc[:, preferred + remaining],
+            group_cols=group_cols,
+        )
+    return merged
 
 
 def format_spearman_ladder_thesis_aggregation_texts(

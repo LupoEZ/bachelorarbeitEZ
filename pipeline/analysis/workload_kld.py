@@ -833,19 +833,25 @@ def build_kld_bin_share_aggregations(
     }
 
 
+_KLD_SCOPE_DISPLAY_ORDER: dict[str, int] = {
+    KLD_SUMMARY_LADDER_ALL_WORKLOADS: 0,
+    KLD_PAIR_SCOPE_ALL: 1,
+    KLD_PAIR_SCOPE_ADJ: 2,
+}
+
+
 def _sort_kld_aggregation_by_scope(
     aggregated_df: pd.DataFrame,
     *,
     group_cols: Sequence[str],
 ) -> pd.DataFrame:
-    """Stable sort with ``Scope=all`` before ``Scope=adj`` within ``group_cols``."""
+    """Stable sort: ``all_workloads``, then ``all``, then ``adj`` within groups."""
 
     if aggregated_df.empty:
         return aggregated_df.reset_index(drop=True)
 
-    scope_order = {KLD_PAIR_SCOPE_ALL: 0, KLD_PAIR_SCOPE_ADJ: 1}
     working = aggregated_df.assign(
-        _scope_order=aggregated_df["Scope"].map(scope_order).fillna(99)
+        _scope_order=aggregated_df["Scope"].map(_KLD_SCOPE_DISPLAY_ORDER).fillna(99)
         if "Scope" in aggregated_df.columns
         else 0
     )
@@ -914,6 +920,59 @@ def build_kld_ladder_bin_share_aggregations(
         )
         for key, group_cols in specs.items()
     }
+
+
+def merge_rq1_1_into_kld_ladder_aggregations(
+    ladder_aggregations: dict[str, pd.DataFrame],
+    *,
+    rq1_1_summary_df: pd.DataFrame,
+    systems: Sequence[str] | None = None,
+) -> dict[str, pd.DataFrame]:
+    """Attach RQ1.1 full-matrix aggregations as ``Scope=all_workloads``.
+
+    Uses the persisted RQ1.1 systematic summary (one row per combo), not the
+    RQ2.1 ``all_workloads`` ladder-table rows. Only merges into aggregations
+    without a workload-family dimension (CP / model / system×target / system).
+    ``system_ladder_scope`` is left unchanged.
+    """
+
+    working = rq1_1_summary_df.copy()
+    if systems is not None:
+        allowed = {str(system) for system in systems}
+        working = working.loc[working["system"].astype(str).isin(allowed)].copy()
+    if working.empty:
+        raise ValueError(
+            "RQ1.1 KLD summary is empty after system filtering; "
+            "cannot merge all_workloads reference aggregations."
+        )
+
+    rq1_aggs = build_kld_bin_share_aggregations(working)
+    key_map = {
+        "cp_method_scope": ("cp_method", ["cp_method_group", "Scope"]),
+        "model_scope": ("model", ["model_group", "Scope"]),
+        "system_target_scope": ("system_target", ["system", "target_col", "Scope"]),
+        "system_scope": ("system", ["system", "Scope"]),
+    }
+
+    merged: dict[str, pd.DataFrame] = dict(ladder_aggregations)
+    for ladder_key, (rq1_key, group_cols) in key_map.items():
+        if ladder_key not in merged:
+            continue
+        reference_df = rq1_aggs[rq1_key].copy()
+        reference_df["Scope"] = KLD_SUMMARY_LADDER_ALL_WORKLOADS
+        combined = pd.concat([reference_df, merged[ladder_key]], ignore_index=True)
+        # Align column order to the ladder aggregation frame.
+        preferred = [
+            col
+            for col in merged[ladder_key].columns
+            if col in combined.columns
+        ]
+        remaining = [col for col in combined.columns if col not in preferred]
+        merged[ladder_key] = _sort_kld_aggregation_by_scope(
+            combined.loc[:, preferred + remaining],
+            group_cols=group_cols,
+        )
+    return merged
 
 
 def _format_bin_share_clause(
