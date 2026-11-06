@@ -821,6 +821,162 @@ def format_spearman_thesis_aggregation_texts(
     return texts
 
 
+def _prepare_spearman_ladder_thesis_frame(summary_df: pd.DataFrame) -> pd.DataFrame:
+    """Compact ladder-scope Spearman rows for thesis-style aggregations.
+
+    Keeps ``Workload-Ladder`` and ``Scope``. Excludes system-wide
+    ``all_workloads`` rows so each workload family contributes once.
+    """
+
+    if summary_df.empty:
+        raise ValueError("Cannot prepare thesis frame from an empty Spearman summary.")
+    required = {
+        "System",
+        "Target",
+        "ML-Modell",
+        "CP-Method",
+        "Workload-Ladder",
+        "Scope",
+        _EVANS_VERY_LOW,
+        _EVANS_LOW,
+        _EVANS_MODERATE,
+        _EVANS_STRONG,
+        _EVANS_VERY_STRONG,
+        *SPEARMAN_THESIS_STAT_COLUMNS,
+    }
+    missing = sorted(required.difference(summary_df.columns))
+    if missing:
+        raise ValueError(
+            f"Missing columns for Spearman ladder aggregations: {missing}"
+        )
+
+    working = summary_df.loc[
+        summary_df["Workload-Ladder"].astype(str) != "all_workloads"
+    ].copy()
+    if working.empty:
+        raise ValueError(
+            "No per-ladder Spearman rows left after excluding 'all_workloads'."
+        )
+
+    working["(very) low"] = (working[_EVANS_VERY_LOW] + working[_EVANS_LOW]).round(4)
+    working["(very) strong"] = (
+        working[_EVANS_STRONG] + working[_EVANS_VERY_STRONG]
+    ).round(4)
+    working["moderate"] = working[_EVANS_MODERATE]
+    keep_cols = (
+        list(SPEARMAN_THESIS_META_COLUMNS)
+        + ["Workload-Ladder", "Scope"]
+        + list(SPEARMAN_THESIS_NUMERIC_COLUMNS)
+    )
+    return working.loc[:, keep_cols].reset_index(drop=True)
+
+
+def _sort_spearman_aggregation_by_scope(
+    aggregated_df: pd.DataFrame,
+    *,
+    group_cols: list[str] | tuple[str, ...],
+) -> pd.DataFrame:
+    """Sort aggregations with ``Scope=all`` before ``Scope=adj``."""
+
+    if aggregated_df.empty:
+        return aggregated_df.reset_index(drop=True)
+    scope_order = {SPEARMAN_PAIR_SCOPE_ALL: 0, SPEARMAN_PAIR_SCOPE_ADJ: 1}
+    working = aggregated_df.assign(
+        _scope_order=aggregated_df["Scope"].map(scope_order).fillna(99)
+    )
+    sort_cols = [
+        "_scope_order" if col == "Scope" else col for col in group_cols
+    ]
+    return (
+        working.sort_values(sort_cols)
+        .drop(columns=["_scope_order"])
+        .reset_index(drop=True)
+    )
+
+
+def build_spearman_ladder_thesis_aggregations(
+    summary_df: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+    """RQ2.1 thesis-metric aggregations crossed with ``Scope``.
+
+    Excludes ``all_workloads`` rows. Aggregations:
+    CP×Scope, model×Scope, system×target×Scope, system×Scope,
+    system×workload-family×Scope.
+    """
+
+    working_df = _prepare_spearman_ladder_thesis_frame(summary_df)
+    working_df["cp_method_group"] = working_df["CP-Method"].map(
+        _spearman_cp_method_group_label
+    )
+    working_df["model_group"] = working_df["ML-Modell"].map(
+        _spearman_model_group_label
+    )
+
+    specs: dict[str, list[str]] = {
+        "cp_method_scope": ["cp_method_group", "Scope"],
+        "model_scope": ["model_group", "Scope"],
+        "system_target_scope": ["System", "Target", "Scope"],
+        "system_scope": ["System", "Scope"],
+        "system_ladder_scope": ["System", "Workload-Ladder", "Scope"],
+    }
+    return {
+        key: _sort_spearman_aggregation_by_scope(
+            aggregate_spearman_thesis_means(working_df, group_cols=group_cols),
+            group_cols=group_cols,
+        )
+        for key, group_cols in specs.items()
+    }
+
+
+def format_spearman_ladder_thesis_aggregation_texts(
+    aggregations: dict[str, pd.DataFrame],
+) -> dict[str, str]:
+    """German prose for RQ2.1 Scope-crossed Spearman thesis aggregations."""
+
+    def _parts(frame: pd.DataFrame, *, entity_from_row) -> str:
+        clauses = [
+            _format_spearman_thesis_clause(
+                entity_label=entity_from_row(row),
+                mean_rho=float(row["mean"]),
+                share_very_low=float(row["(very) low"]),
+                share_moderate=float(row["moderate"]),
+                share_very_strong=float(row["(very) strong"]),
+            )
+            for _, row in frame.iterrows()
+        ]
+        return ". ".join(clauses) + ("." if clauses else "")
+
+    return {
+        "cp_method_scope": _parts(
+            aggregations["cp_method_scope"],
+            entity_from_row=lambda row: (
+                f"{'Split-Localized-CP' if str(row['cp_method_group']) == 'Split-Localized' else row['cp_method_group']}"
+                f" / Scope={row['Scope']}"
+            ),
+        ),
+        "model_scope": _parts(
+            aggregations["model_scope"],
+            entity_from_row=lambda row: f"{row['model_group']} / Scope={row['Scope']}",
+        ),
+        "system_target_scope": _parts(
+            aggregations["system_target_scope"],
+            entity_from_row=lambda row: (
+                f"{row['System']} / {row['Target']} / Scope={row['Scope']}"
+            ),
+        ),
+        "system_scope": _parts(
+            aggregations["system_scope"],
+            entity_from_row=lambda row: f"{row['System']} / Scope={row['Scope']}",
+        ),
+        "system_ladder_scope": _parts(
+            aggregations["system_ladder_scope"],
+            entity_from_row=lambda row: (
+                f"{row['System']} / {row['Workload-Ladder']} / Scope={row['Scope']}"
+            ),
+        ),
+    }
+
+
 def compute_spearman_pairwise_and_matrices(
     entity_metric_df: pd.DataFrame,
     *,

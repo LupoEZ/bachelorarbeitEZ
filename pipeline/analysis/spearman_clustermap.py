@@ -11,6 +11,7 @@ Reusable plotting helpers for correlation matrices produced by
 - Horizontal Lesoil-style correlation + p-value summary tables
 - Ladder×Scope (``all`` / ``adj``) summary tables for RQ2.1 Spearman heatmaps,
   including a system-wide ``all_workloads`` / ``Scope=all`` row
+- Systematic multi-run Ladder×Scope overview CSV builder for RQ2.1
 
 Inputs are in-memory square correlation DataFrames. Linkage can be passed
 in (to reuse the same Ward tree as group cuts) or is built via
@@ -561,6 +562,7 @@ def build_spearman_ladder_scope_summary_table(
     model: str,
     cp_method: str,
     metric_label: str = "Inter",
+    drop_combo_meta: bool = True,
 ) -> pd.DataFrame:
     """Build Ladder×Scope (``all``/``adj``) Spearman summary rows for one combo.
 
@@ -569,8 +571,9 @@ def build_spearman_ladder_scope_summary_table(
     ladder. Multi-ladder workloads are included in every member-ladder
     submatrix. Neighbor order within a ladder is sorted ``workload_id``.
 
-    Display drops ``System`` / ``Target`` / ``ML-Modell`` / ``CP-Method``
-    (already printed in the plot context line).
+    When ``drop_combo_meta`` is True (plot display default), drops ``System`` /
+    ``Target`` / ``ML-Modell`` / ``CP-Method`` (already printed in context).
+    Set ``False`` for systematic overview CSVs that keep the combo columns.
     """
 
     membership = _normalize_ladder_membership(workload_to_ladder)
@@ -637,14 +640,26 @@ def build_spearman_ladder_scope_summary_table(
     if table_df.empty:
         return table_df
 
-    # Compact display: ladder/scope first; drop combo meta already in print context.
-    drop_meta = [
-        col for col in _SPEARMAN_LADDER_SUMMARY_DROP_META_COLS if col in table_df.columns
-    ]
-    if drop_meta:
-        table_df = table_df.drop(columns=drop_meta)
+    if drop_combo_meta:
+        drop_meta = [
+            col
+            for col in _SPEARMAN_LADDER_SUMMARY_DROP_META_COLS
+            if col in table_df.columns
+        ]
+        if drop_meta:
+            table_df = table_df.drop(columns=drop_meta)
+        preferred = ["Metrik", "Workload-Ladder", "Scope"]
+    else:
+        preferred = [
+            "System",
+            "Target",
+            "ML-Modell",
+            "CP-Method",
+            "Metrik",
+            "Workload-Ladder",
+            "Scope",
+        ]
 
-    preferred = ["Metrik", "Workload-Ladder", "Scope"]
     ordered_cols = [c for c in preferred if c in table_df.columns]
     remaining = [c for c in table_df.columns if c not in ordered_cols]
     scope_order = {SPEARMAN_PAIR_SCOPE_ALL: 0, SPEARMAN_PAIR_SCOPE_ADJ: 1}
@@ -654,13 +669,138 @@ def build_spearman_ladder_scope_summary_table(
         ),
         _scope_order=table_df["Scope"].map(scope_order).fillna(99),
     )
+    sort_cols = (
+        ["System", "Target", "ML-Modell", "CP-Method", "_ladder_order", "Workload-Ladder", "_scope_order"]
+        if not drop_combo_meta
+        and all(col in table_df.columns for col in ("System", "Target", "ML-Modell", "CP-Method"))
+        else ["_ladder_order", "Workload-Ladder", "_scope_order"]
+    )
     table_df = (
-        table_df.sort_values(["_ladder_order", "Workload-Ladder", "_scope_order"])
+        table_df.sort_values(sort_cols)
         .drop(columns=["_ladder_order", "_scope_order"])
         .loc[:, ordered_cols + remaining]
         .reset_index(drop=True)
     )
     return table_df
+
+
+def summarize_spearman_matrices_by_ladder(
+    *,
+    spearman_output_dir: Path,
+    workload_to_ladder_by_system: Mapping[str, Mapping[str, str | Sequence[str]]],
+    systems: Sequence[str] | None = None,
+    runs_summary_df: pd.DataFrame | None = None,
+    save_path: Path | None = None,
+) -> pd.DataFrame:
+    """Build systematic Inter Spearman Ladder×Scope summary from RQ1.3 matrices.
+
+    Loads persisted ``all_workloads`` / uncertainty corr+pvalue matrices under
+    ``spearman_output_dir`` (same artifacts as RQ1.3). One block per
+    ``system × target × model × cp``: ``all_workloads`` / ``Scope=all`` plus
+    per-ladder ``Scope=all`` / ``Scope=adj``.
+
+    If ``runs_summary_df`` is given, only those ``run_key`` values are used
+    (filtered to ``systems``). Otherwise all uncertainty/all_workloads rows
+    from ``scope_summary.csv`` are used.
+    """
+
+    from analysis.uncertainty_ladder_overlap import (
+        ALL_WORKLOADS_SCOPE,
+        UNCERTAINTY_METRIC_KIND,
+        ensure_rq1_3_spearman_artifacts_available,
+        load_saved_corr_matrix,
+        load_saved_pvalue_matrix,
+    )
+
+    spearman_output_dir = Path(spearman_output_dir)
+    ensure_rq1_3_spearman_artifacts_available(spearman_output_dir)
+    matrices_dir = spearman_output_dir / "matrices"
+    scope_summary_df = pd.read_csv(spearman_output_dir / "scope_summary.csv")
+
+    jobs_df = scope_summary_df.loc[
+        (scope_summary_df["metric_kind"].astype(str) == UNCERTAINTY_METRIC_KIND)
+        & (scope_summary_df["scope_key"].astype(str) == ALL_WORKLOADS_SCOPE)
+    ].copy()
+    if systems is not None:
+        allowed = {str(system) for system in systems}
+        jobs_df = jobs_df.loc[jobs_df["system"].astype(str).isin(allowed)].copy()
+    if runs_summary_df is not None:
+        allowed_keys = set(runs_summary_df["run_key"].astype(str).tolist())
+        jobs_df = jobs_df.loc[jobs_df["run_key"].astype(str).isin(allowed_keys)].copy()
+    if jobs_df.empty:
+        raise ValueError(
+            "No persisted RQ1.3 uncertainty/all_workloads Spearman jobs found "
+            f"for systems={None if systems is None else sorted(systems)}."
+        )
+
+    jobs_df = jobs_df.sort_values(
+        ["system", "target_col", "model", "cp_method"]
+    ).reset_index(drop=True)
+
+    frames: list[pd.DataFrame] = []
+    for row in jobs_df.itertuples(index=False):
+        system = str(row.system)
+        run_key = str(row.run_key)
+        if system not in workload_to_ladder_by_system:
+            raise ValueError(
+                f"No workload→ladder map provided for system '{system}'."
+            )
+        try:
+            corr_matrix_df = load_saved_corr_matrix(
+                matrices_dir=matrices_dir,
+                run_key=run_key,
+                scope_key=ALL_WORKLOADS_SCOPE,
+                metric_kind=UNCERTAINTY_METRIC_KIND,
+                allow_nan=False,
+            )
+            pvalue_matrix_df = load_saved_pvalue_matrix(
+                matrices_dir=matrices_dir,
+                run_key=run_key,
+                scope_key=ALL_WORKLOADS_SCOPE,
+                metric_kind=UNCERTAINTY_METRIC_KIND,
+                allow_nan=True,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            print(
+                f"Ueberspringe Spearman-Summary | {system} | {row.target_col} | "
+                f"{row.model} | {row.cp_method}: {exc}"
+            )
+            continue
+
+        if corr_matrix_df.shape[0] < 2:
+            print(
+                f"Ueberspringe Spearman-Summary | {system} | {row.target_col} | "
+                f"{row.model} | {row.cp_method}: Matrix zu klein."
+            )
+            continue
+
+        # Align p-value matrix to corr labels (persisted shapes should match).
+        pvalue_matrix_df = pvalue_matrix_df.reindex(
+            index=corr_matrix_df.index.astype(str),
+            columns=corr_matrix_df.columns.astype(str),
+        )
+        combo_summary_df = build_spearman_ladder_scope_summary_table(
+            corr_matrix_df=corr_matrix_df,
+            pvalue_matrix_df=pvalue_matrix_df,
+            workload_to_ladder=workload_to_ladder_by_system[system],
+            system=system,
+            target_col=str(row.target_col),
+            model=str(row.model),
+            cp_method=str(row.cp_method),
+            metric_label=_metric_label("uncertainty"),
+            drop_combo_meta=False,
+        )
+        if not combo_summary_df.empty:
+            frames.append(combo_summary_df)
+
+    summary_df = (
+        pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+    )
+    if save_path is not None:
+        save_path = Path(save_path)
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        summary_df.to_csv(save_path, index=False)
+    return summary_df
 
 
 def _draw_ward_heatmap_panel(
@@ -1656,29 +1796,34 @@ def show_spearman_uncertainty_model_cp_heatmap_grid(
 
 def show_spearman_uncertainty_heatmap_all_ladders(
     *,
-    sample_df: pd.DataFrame,
-    run_info: Mapping[str, Any],
     run_key: str,
     system: str,
     target_col: str,
     model: str,
     cp_method: str,
     workload_to_ladder: Mapping[str, str | Sequence[str]],
+    spearman_output_dir: Path,
     show_yticklabels: bool = True,
     group_linewidth: float = 2.0,
     save_path: Path | None = None,
 ) -> pd.DataFrame | None:
     """One all-workload Inter Spearman heatmap in ladder order + summary table.
 
-    Computes Spearman over all ``workload_id`` rows, reorders by
-    ``order_workloads_by_ladder``, draws ladder rectangles on the visible
+    Loads the persisted RQ1.3 ``all_workloads`` / uncertainty matrices, reorders
+    by ``order_workloads_by_ladder``, draws ladder rectangles on the visible
     (lower) triangle, and displays a Ladder×Scope (``all``/``adj``) summary.
     """
 
+    from analysis.uncertainty_ladder_overlap import (
+        ALL_WORKLOADS_SCOPE,
+        UNCERTAINTY_METRIC_KIND,
+        ensure_rq1_3_spearman_artifacts_available,
+        load_saved_corr_matrix,
+        load_saved_pvalue_matrix,
+    )
     from analysis.workload_kld import order_workloads_by_ladder
 
     metric_kind = "uncertainty"
-    metric_col = DEFAULT_METRIC_COLUMNS[metric_kind]
     model_label_by_key = {key: label for key, label in MODEL_CP_GRID_MODEL_ROWS}
     model_label = model_label_by_key.get(str(model), str(model))
     cp_label = (
@@ -1697,26 +1842,36 @@ def show_spearman_uncertainty_heatmap_all_ladders(
         f"{panel_label} | all_workloads | ladder spans"
     )
 
-    result = _compute_filtered_spearman_matrices(
-        sample_df,
-        system=system,
-        run_info=dict(run_info),
-        run_key=str(run_key),
-        scope_key="all_workloads",
-        analysis_scope="all_workloads",
-        analysis_scope_value="all_workloads",
-        metric_kind=metric_kind,
-        metric_col=metric_col,
-        group_col="workload_id",
-        aggregate=False,
-        selected_entities=None,
-        drop_nan_mode="diagonal_first",
-    )
-    if result is None:
-        print(f"Ueberspringe Spearman-Heatmap | {context}")
+    spearman_output_dir = Path(spearman_output_dir)
+    ensure_rq1_3_spearman_artifacts_available(spearman_output_dir)
+    matrices_dir = spearman_output_dir / "matrices"
+    try:
+        corr_matrix_df = load_saved_corr_matrix(
+            matrices_dir=matrices_dir,
+            run_key=str(run_key),
+            scope_key=ALL_WORKLOADS_SCOPE,
+            metric_kind=UNCERTAINTY_METRIC_KIND,
+            allow_nan=False,
+        )
+        pvalue_matrix_df = load_saved_pvalue_matrix(
+            matrices_dir=matrices_dir,
+            run_key=str(run_key),
+            scope_key=ALL_WORKLOADS_SCOPE,
+            metric_kind=UNCERTAINTY_METRIC_KIND,
+            allow_nan=True,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"Ueberspringe Spearman-Heatmap | {context}: {exc}")
         return None
 
-    corr_matrix_df, pvalue_matrix_df = result
+    if corr_matrix_df.shape[0] < 2:
+        print(f"Ueberspringe Spearman-Heatmap | {context}: Matrix zu klein.")
+        return None
+
+    pvalue_matrix_df = pvalue_matrix_df.reindex(
+        index=corr_matrix_df.index.astype(str),
+        columns=corr_matrix_df.columns.astype(str),
+    )
     workloads = [str(w) for w in corr_matrix_df.index.astype(str).tolist()]
     try:
         ordered_workloads, group_spans, span_labels = order_workloads_by_ladder(

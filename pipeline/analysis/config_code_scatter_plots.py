@@ -1482,21 +1482,34 @@ def run_inter_config_and_ladder_spearman_for_system(
     runs: Mapping[str, Any],
     runs_summary_df: pd.DataFrame,
     config_code_lookup_by_system: Mapping[str, pd.DataFrame],
+    spearman_output_dir: Path,
     smooth_window_by_system: Mapping[str, int] | None = None,
     x_axis_mode: PlotXAxisMode = "observed_dense",
 ) -> None:
     """RQ2.1: per ladder Inter 1×4 grid, then ladder-local Spearman 2×2 + table.
 
     For each ``target × ladder``:
-    1) 1×4 Inter Mixed-Radix grid (hue = ``workload_id``)
-    2) 2×2 Inter Spearman heatmaps over that ladder's workloads only (fixed
-       workload order) plus Spearman summary with ``Scope=all`` / ``Scope=adj``
+    1) 1×4 Inter Mixed-Radix grid (hue = ``workload_id``) from sample data
+    2) 2×2 Inter Spearman heatmaps from persisted RQ1.3 ``all_workloads``
+       matrices, restricted to that ladder's workloads (fixed order) plus
+       Spearman summary with ``Scope=all`` / ``Scope=adj``
     """
 
-    # Lazy import: spearman_clustermap imports helpers from this module.
     from analysis.spearman_clustermap import (
-        show_spearman_uncertainty_model_cp_heatmap_grid,
+        reorder_corr_matrix,
+        show_spearman_model_cp_heatmap_grid_from_matrices,
     )
+    from analysis.uncertainty_ladder_overlap import (
+        ALL_WORKLOADS_SCOPE,
+        UNCERTAINTY_METRIC_KIND,
+        ensure_rq1_3_spearman_artifacts_available,
+        load_saved_corr_matrix,
+        load_saved_pvalue_matrix,
+    )
+
+    spearman_output_dir = Path(spearman_output_dir)
+    ensure_rq1_3_spearman_artifacts_available(spearman_output_dir)
+    matrices_dir = spearman_output_dir / "matrices"
 
     lookup_df, combinations_df, smooth_window, ladders, _workload_to_ladder = (
         _prepare_rq21_ladder_plot_context(
@@ -1515,6 +1528,7 @@ def run_inter_config_and_ladder_spearman_for_system(
     print(f"Rolling-Mean-Fenster: {smooth_window}")
     print(f"x_axis_mode: {x_axis_mode}")
     print(f"Ladders: {ladders}")
+    print(f"Spearman-Artefakte: {spearman_output_dir}")
 
     for target_col, target_combos in combinations_df.groupby("target_col", sort=True):
         target_col = str(target_col)
@@ -1522,7 +1536,7 @@ def run_inter_config_and_ladder_spearman_for_system(
         for ladder in ladders:
             print(f"\n=== Inter | {system_name} | {target_col} | {ladder} ===")
             inter_panels: dict[tuple[str, str], pd.DataFrame] = {}
-            spearman_jobs: list[dict[str, Any]] = []
+            spearman_matrix_jobs: list[dict[str, Any]] = []
             hue_order: list[Any] | None = None
             x_col: str | None = None
             x_label: str | None = None
@@ -1567,14 +1581,50 @@ def run_inter_config_and_ladder_spearman_for_system(
                 hue_order = found_workloads
                 x_col = encoded_x_col
                 x_label = encoded_x_label
-                spearman_jobs.append(
+
+                try:
+                    corr_matrix_df = load_saved_corr_matrix(
+                        matrices_dir=matrices_dir,
+                        run_key=str(combination.run_key),
+                        scope_key=ALL_WORKLOADS_SCOPE,
+                        metric_kind=UNCERTAINTY_METRIC_KIND,
+                        allow_nan=False,
+                    )
+                    pvalue_matrix_df = load_saved_pvalue_matrix(
+                        matrices_dir=matrices_dir,
+                        run_key=str(combination.run_key),
+                        scope_key=ALL_WORKLOADS_SCOPE,
+                        metric_kind=UNCERTAINTY_METRIC_KIND,
+                        allow_nan=True,
+                    )
+                except (FileNotFoundError, ValueError) as exc:
+                    print(
+                        f"Ueberspringe Spearman-Matrix | {combination.run_key}: {exc}"
+                    )
+                    continue
+
+                ladder_entities = [
+                    str(workload_id)
+                    for workload_id in found_workloads
+                    if str(workload_id) in set(corr_matrix_df.index.astype(str))
+                ]
+                if len(ladder_entities) < 2:
+                    print(
+                        f"Ueberspringe Spearman-Teilmatrix | {combination.run_key} | "
+                        f"{ladder}: <2 Workloads in persistierter Matrix."
+                    )
+                    continue
+
+                ladder_corr = reorder_corr_matrix(corr_matrix_df, ladder_entities)
+                ladder_p = reorder_corr_matrix(
+                    pvalue_matrix_df, ladder_corr.index.tolist()
+                )
+                spearman_matrix_jobs.append(
                     {
-                        "sample_df": ladder_sample_df,
-                        "run_info": run_info,
-                        "run_key": str(combination.run_key),
+                        "corr_matrix_df": ladder_corr,
+                        "pvalue_matrix_df": ladder_p,
                         "model": str(combination.model),
                         "cp_method": str(combination.cp_method),
-                        "selected_entities": list(found_workloads),
                     }
                 )
 
@@ -1611,9 +1661,9 @@ def run_inter_config_and_ladder_spearman_for_system(
                 smooth_window=smooth_window,
             )
 
-            if len(entity_order) < 2:
+            if len(entity_order) < 2 or not spearman_matrix_jobs:
                 print(
-                    f"Ueberspringe Ladder-Spearman 2x2: weniger als 2 Workloads | "
+                    f"Ueberspringe Ladder-Spearman 2x2: "
                     f"{system_name} | {target_col} | {ladder}"
                 )
                 continue
@@ -1621,16 +1671,13 @@ def run_inter_config_and_ladder_spearman_for_system(
             print(
                 f"\n=== Spearman 2x2 | {system_name} | {target_col} | {ladder} ==="
             )
-            show_spearman_uncertainty_model_cp_heatmap_grid(
-                spearman_jobs,
+            show_spearman_model_cp_heatmap_grid_from_matrices(
+                spearman_matrix_jobs,
                 system=system_name,
                 target_col=target_col,
-                group_col="workload_id",
-                aggregate=False,
-                scope_key=f"ladder::{ladder}",
-                analysis_scope="analysis_workload_ladder",
-                analysis_scope_value=str(ladder),
                 entity_order=entity_order,
+                metric_label="Inter",
+                scope_key=f"ladder::{ladder}",
                 show_yticklabels=True,
             )
 
@@ -1641,9 +1688,10 @@ def run_spearman_all_ladders_for_system(
     runs: Mapping[str, Any],
     runs_summary_df: pd.DataFrame,
     config_code_lookup_by_system: Mapping[str, pd.DataFrame],
+    spearman_output_dir: Path,
     smooth_window_by_system: Mapping[str, int] | None = None,
 ) -> None:
-    """RQ2.1: all-workload Inter Spearman heatmaps per Model×CP.
+    """RQ2.1: all-workload Inter Spearman heatmaps from RQ1.3 matrices.
 
     For each ``target × model × cp``: one heatmap over all workloads (ladder
     order + rectangles) and a Ladder×Scope (``all`` / ``adj``) summary table.
@@ -1668,6 +1716,7 @@ def run_spearman_all_ladders_for_system(
         f"{len(combinations_df)} Runs | {len(ladders)} Ladders"
     )
     print(f"Ladders: {ladders}")
+    print(f"Spearman-Artefakte: {spearman_output_dir}")
 
     for target_col, target_combos in combinations_df.groupby("target_col", sort=True):
         target_col = str(target_col)
@@ -1700,17 +1749,14 @@ def run_spearman_all_ladders_for_system(
                     )
                     continue
 
-                run_info = runs[job.run_key]
-                sample_df = run_info["data"]["metrics_per_sample_df"]
                 show_spearman_uncertainty_heatmap_all_ladders(
-                    sample_df=sample_df,
-                    run_info=run_info,
                     run_key=str(job.run_key),
                     system=system_name,
                     target_col=target_col,
                     model=str(job.model),
                     cp_method=str(job.cp_method),
                     workload_to_ladder=workload_to_ladder,
+                    spearman_output_dir=spearman_output_dir,
                     show_yticklabels=True,
                 )
 
@@ -1721,6 +1767,7 @@ def run_inter_and_spearman_grids_per_ladder(
     runs: Mapping[str, Any],
     runs_summary_df: pd.DataFrame,
     config_code_lookup_by_system: Mapping[str, pd.DataFrame],
+    spearman_output_dir: Path,
     smooth_window_by_system: Mapping[str, int] | None = None,
     x_axis_mode: PlotXAxisMode = "observed_dense",
 ) -> None:
@@ -1731,6 +1778,7 @@ def run_inter_and_spearman_grids_per_ladder(
         runs=runs,
         runs_summary_df=runs_summary_df,
         config_code_lookup_by_system=config_code_lookup_by_system,
+        spearman_output_dir=spearman_output_dir,
         smooth_window_by_system=smooth_window_by_system,
         x_axis_mode=x_axis_mode,
     )
@@ -1739,5 +1787,6 @@ def run_inter_and_spearman_grids_per_ladder(
         runs=runs,
         runs_summary_df=runs_summary_df,
         config_code_lookup_by_system=config_code_lookup_by_system,
+        spearman_output_dir=spearman_output_dir,
         smooth_window_by_system=smooth_window_by_system,
     )
