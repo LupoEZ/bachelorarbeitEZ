@@ -9,7 +9,8 @@ Reusable plotting helpers for correlation matrices produced by
 - Single clustermaps (RQ1.3 save/show) and multi-panel grids (RQ1.2)
 - Optional Inter Model×CP corr-matrix CSV export next to RQ1.2 figures
 - Horizontal Lesoil-style correlation + p-value summary tables
-- Ladder×Scope (``all`` / ``adj``) summary tables for RQ2.1 Spearman heatmaps
+- Ladder×Scope (``all`` / ``adj``) summary tables for RQ2.1 Spearman heatmaps,
+  including a system-wide ``all_workloads`` / ``Scope=all`` row
 
 Inputs are in-memory square correlation DataFrames. Linkage can be passed
 in (to reuse the same Ward tree as group cuts) or is built via
@@ -541,6 +542,15 @@ def _normalize_ladder_membership(
     return membership
 
 
+SPEARMAN_SUMMARY_LADDER_ALL_WORKLOADS = "all_workloads"
+_SPEARMAN_LADDER_SUMMARY_DROP_META_COLS = (
+    "System",
+    "Target",
+    "ML-Modell",
+    "CP-Method",
+)
+
+
 def build_spearman_ladder_scope_summary_table(
     *,
     corr_matrix_df: pd.DataFrame,
@@ -554,8 +564,13 @@ def build_spearman_ladder_scope_summary_table(
 ) -> pd.DataFrame:
     """Build Ladder×Scope (``all``/``adj``) Spearman summary rows for one combo.
 
-    Multi-ladder workloads are included in every member-ladder submatrix.
-    Neighbor order within a ladder is sorted ``workload_id``.
+    Starts with one system-wide ``Workload-Ladder=all_workloads`` /
+    ``Scope=all`` row over the full matrix (KLD-analogue), then two rows per
+    ladder. Multi-ladder workloads are included in every member-ladder
+    submatrix. Neighbor order within a ladder is sorted ``workload_id``.
+
+    Display drops ``System`` / ``Target`` / ``ML-Modell`` / ``CP-Method``
+    (already printed in the plot context line).
     """
 
     membership = _normalize_ladder_membership(workload_to_ladder)
@@ -574,6 +589,22 @@ def build_spearman_ladder_scope_summary_table(
         }
     )
     rows: list[dict[str, Any]] = []
+
+    # System-wide full matrix (Scope=all only), analogous to KLD all_workloads.
+    if ordered_corr.shape[0] >= 2:
+        system_row = build_spearman_summary_row(
+            system=system,
+            target_col=target_col,
+            model=model,
+            cp_method=cp_method,
+            metric_label=metric_label,
+            corr_matrix_df=ordered_corr,
+            pvalue_matrix_df=ordered_p,
+            scope=SPEARMAN_PAIR_SCOPE_ALL,
+        )
+        system_row["Workload-Ladder"] = SPEARMAN_SUMMARY_LADDER_ALL_WORKLOADS
+        rows.append(system_row)
+
     for ladder in ladders:
         members = sorted(
             str(workload_id)
@@ -605,25 +636,27 @@ def build_spearman_ladder_scope_summary_table(
     table_df = build_spearman_summary_table(rows)
     if table_df.empty:
         return table_df
-    # Prefer meta with ladder after Scope for display.
-    preferred = [
-        "System",
-        "Target",
-        "ML-Modell",
-        "CP-Method",
-        "Metrik",
-        "Workload-Ladder",
-        "Scope",
+
+    # Compact display: ladder/scope first; drop combo meta already in print context.
+    drop_meta = [
+        col for col in _SPEARMAN_LADDER_SUMMARY_DROP_META_COLS if col in table_df.columns
     ]
+    if drop_meta:
+        table_df = table_df.drop(columns=drop_meta)
+
+    preferred = ["Metrik", "Workload-Ladder", "Scope"]
     ordered_cols = [c for c in preferred if c in table_df.columns]
     remaining = [c for c in table_df.columns if c not in ordered_cols]
     scope_order = {SPEARMAN_PAIR_SCOPE_ALL: 0, SPEARMAN_PAIR_SCOPE_ADJ: 1}
     table_df = table_df.assign(
-        _scope_order=table_df["Scope"].map(scope_order).fillna(99)
+        _ladder_order=table_df["Workload-Ladder"].map(
+            lambda value: 0 if str(value) == SPEARMAN_SUMMARY_LADDER_ALL_WORKLOADS else 1
+        ),
+        _scope_order=table_df["Scope"].map(scope_order).fillna(99),
     )
     table_df = (
-        table_df.sort_values(["Workload-Ladder", "_scope_order"])
-        .drop(columns=["_scope_order"])
+        table_df.sort_values(["_ladder_order", "Workload-Ladder", "_scope_order"])
+        .drop(columns=["_ladder_order", "_scope_order"])
         .loc[:, ordered_cols + remaining]
         .reset_index(drop=True)
     )
@@ -1725,6 +1758,8 @@ def show_spearman_uncertainty_heatmap_all_ladders(
         cp_method=str(cp_method),
         metric_label=_metric_label(metric_kind),
     )
-    print(f"Spearman-Summary | Ladder×Scope (all/adj) | {context}")
+    print(
+        f"Spearman-Summary | all_workloads + Ladder×Scope (all/adj) | {context}"
+    )
     display(summary_df)
     return summary_df
