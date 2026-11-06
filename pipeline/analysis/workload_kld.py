@@ -20,7 +20,9 @@ Main features:
   with BA ladder constraint or ``max_set_size`` cap
 - RQ2.1 helpers: ladder-ordered all-workload grids with group rectangles, and
   systematic summaries on ladder submatrices with Scope ``all`` / ``adj``
-  (adjacent directed neighbor pairs; existing RQ1.1 APIs unchanged)
+  plus one system-wide ``all_workloads`` / ``Scope=all`` row (matches RQ1.1
+  systematic overview; adjacent directed neighbor pairs; existing RQ1.1 APIs
+  unchanged)
 """
 
 from __future__ import annotations
@@ -49,6 +51,8 @@ _RUN_META_KEYS = ("system", "target_col", "model", "cp_method")
 KLD_PAIR_SCOPE_ALL = "all"
 KLD_PAIR_SCOPE_ADJ = "adj"
 KLD_PAIR_SCOPES = frozenset({KLD_PAIR_SCOPE_ALL, KLD_PAIR_SCOPE_ADJ})
+# RQ2.1 ladder-summary marker for the full-matrix (system-wide) row.
+KLD_SUMMARY_LADDER_ALL_WORKLOADS = "all_workloads"
 # 2x2 grid layout: rows = model, cols = CP (CV+ | Split-Localized).
 _KLD_GRID_MODEL_ROWS: tuple[tuple[str, str], ...] = (
     ("lasso_regression", "Lasso-Regression"),
@@ -2221,6 +2225,15 @@ def extract_kld_ladder_submatrix(
     return matrix_df.loc[members, members].copy()
 
 
+def _kld_ladder_summary_sort_key(ladder_value: object) -> tuple[int, str]:
+    """Sort key: system-wide ``all_workloads`` first, then ladders alphabetically."""
+
+    ladder = str(ladder_value)
+    if ladder == KLD_SUMMARY_LADDER_ALL_WORKLOADS:
+        return (0, ladder)
+    return (1, ladder)
+
+
 def _slice_kld_ladder_summary_for_plot(
     summary_df: pd.DataFrame,
     *,
@@ -2253,17 +2266,28 @@ def _slice_kld_ladder_summary_for_plot(
     ].copy()
     if subset_df.empty:
         return subset_df
-    sort_cols = ["analysis_workload_ladder"]
+
+    # all_workloads first; within each ladder: Scope=all before Scope=adj.
+    subset_df = subset_df.assign(
+        _ladder_order=subset_df["analysis_workload_ladder"].map(
+            lambda value: _kld_ladder_summary_sort_key(value)[0]
+        ),
+        _ladder_name=subset_df["analysis_workload_ladder"].astype(str),
+    )
+    sort_cols = ["_ladder_order", "_ladder_name"]
+    drop_cols = ["_ladder_order", "_ladder_name"]
     if "Scope" in subset_df.columns:
-        # all before adj within each ladder.
         scope_order = {KLD_PAIR_SCOPE_ALL: 0, KLD_PAIR_SCOPE_ADJ: 1}
         subset_df = subset_df.assign(
             _scope_order=subset_df["Scope"].map(scope_order).fillna(99)
         )
-        sort_cols = ["analysis_workload_ladder", "_scope_order"]
-        subset_df = subset_df.sort_values(sort_cols).drop(columns=["_scope_order"])
-        return subset_df.reset_index(drop=True)
-    return subset_df.sort_values(sort_cols).reset_index(drop=True)
+        sort_cols = ["_ladder_order", "_ladder_name", "_scope_order"]
+        drop_cols = ["_ladder_order", "_ladder_name", "_scope_order"]
+    return (
+        subset_df.sort_values(sort_cols)
+        .drop(columns=drop_cols)
+        .reset_index(drop=True)
+    )
 
 
 def plot_persisted_kld_heatmap_grids_by_ladder(
@@ -2398,6 +2422,39 @@ def plot_persisted_kld_heatmap_grids_by_ladder(
     return figure_paths
 
 
+def _append_kld_summary_record(
+    records: list[dict[str, Any]],
+    *,
+    system: str,
+    target_col: str,
+    model: str,
+    cp_method: str,
+    analysis_workload_ladder: str,
+    scope: str,
+    summary: dict[str, Any],
+) -> None:
+    """Append one rounded KLD summary row to ``records``."""
+
+    records.append(
+        {
+            "system": system,
+            "target_col": target_col,
+            "model": model,
+            "cp_method": cp_method,
+            "analysis_workload_ladder": analysis_workload_ladder,
+            "Scope": scope,
+            "n_workloads": summary["n_workloads"],
+            "pct_kld_le_0_5": _round_pct(summary["pct_kld_le_0_5"]),
+            "pct_kld_gt_0_5_le_1_0": _round_pct(summary["pct_kld_gt_0_5_le_1_0"]),
+            "pct_kld_gt_1_0": _round_pct(summary["pct_kld_gt_1_0"]),
+            "pct_asymmetric_pairs": _round_pct(summary["pct_asymmetric_pairs"]),
+            "pct_symmetric_pairs": _round_pct(summary["pct_symmetric_pairs"]),
+            "n_directed_off_diag": summary["n_directed_off_diag"],
+            "n_unordered_pairs": summary["n_unordered_pairs"],
+        }
+    )
+
+
 def summarize_persisted_kld_matrices_by_ladder(
     output_root: Path,
     *,
@@ -2406,12 +2463,16 @@ def summarize_persisted_kld_matrices_by_ladder(
     systems: list[str] | tuple[str, ...] | None = None,
     save_path: Path | None = None,
 ) -> pd.DataFrame:
-    """Systematic KLD summary on ladder submatrices of persisted full matrices.
+    """Systematic KLD summary on full matrices and ladder submatrices.
 
-    Two rows per
-    ``system × target_col × model × cp_method × analysis_workload_ladder``:
-    ``Scope=all`` (full ladder submatrix) and ``Scope=adj`` (directed neighbor
-    pairs in sorted ``workload_id`` order, both directions).
+    Per ``system × target_col × model × cp_method``:
+
+    - one system-wide row with ``analysis_workload_ladder=all_workloads`` and
+      ``Scope=all`` (full persisted matrix; same values as RQ1.1
+      ``summarize_persisted_kld_matrices``)
+    - two rows per ``analysis_workload_ladder``: ``Scope=all`` (ladder
+      submatrix) and ``Scope=adj`` (directed neighbor pairs in sorted
+      ``workload_id`` order, both directions)
 
     Ladders with fewer than two workloads in a matrix are skipped with a warning.
     Multi-ladder workloads are included in every member-ladder submatrix.
@@ -2445,6 +2506,23 @@ def summarize_persisted_kld_matrices_by_ladder(
         matrix_df.index = matrix_df.index.astype(str)
         matrix_df.columns = matrix_df.columns.astype(str)
 
+        # System-wide full matrix (RQ1.1 systematic overview equivalent).
+        full_summary = summarize_kld_matrix(
+            matrix_df,
+            symmetry_tolerance=symmetry_tolerance,
+            pair_scope=KLD_PAIR_SCOPE_ALL,
+        )
+        _append_kld_summary_record(
+            records,
+            system=system,
+            target_col=str(row.target_col),
+            model=str(row.model),
+            cp_method=str(row.cp_method),
+            analysis_workload_ladder=KLD_SUMMARY_LADDER_ALL_WORKLOADS,
+            scope=KLD_PAIR_SCOPE_ALL,
+            summary=full_summary,
+        )
+
         ladders_in_matrix = sorted(
             {
                 ladder
@@ -2472,36 +2550,26 @@ def summarize_persisted_kld_matrices_by_ladder(
                     symmetry_tolerance=symmetry_tolerance,
                     pair_scope=scope,
                 )
-                records.append(
-                    {
-                        "system": system,
-                        "target_col": str(row.target_col),
-                        "model": str(row.model),
-                        "cp_method": str(row.cp_method),
-                        "analysis_workload_ladder": ladder,
-                        "Scope": scope,
-                        "n_workloads": summary["n_workloads"],
-                        "pct_kld_le_0_5": _round_pct(summary["pct_kld_le_0_5"]),
-                        "pct_kld_gt_0_5_le_1_0": _round_pct(
-                            summary["pct_kld_gt_0_5_le_1_0"]
-                        ),
-                        "pct_kld_gt_1_0": _round_pct(summary["pct_kld_gt_1_0"]),
-                        "pct_asymmetric_pairs": _round_pct(
-                            summary["pct_asymmetric_pairs"]
-                        ),
-                        "pct_symmetric_pairs": _round_pct(
-                            summary["pct_symmetric_pairs"]
-                        ),
-                        "n_directed_off_diag": summary["n_directed_off_diag"],
-                        "n_unordered_pairs": summary["n_unordered_pairs"],
-                    }
+                _append_kld_summary_record(
+                    records,
+                    system=system,
+                    target_col=str(row.target_col),
+                    model=str(row.model),
+                    cp_method=str(row.cp_method),
+                    analysis_workload_ladder=ladder,
+                    scope=scope,
+                    summary=summary,
                 )
 
     summary_df = pd.DataFrame.from_records(records)
     if not summary_df.empty:
         scope_order = {KLD_PAIR_SCOPE_ALL: 0, KLD_PAIR_SCOPE_ADJ: 1}
         summary_df = summary_df.assign(
-            _scope_order=summary_df["Scope"].map(scope_order).fillna(99)
+            _ladder_order=summary_df["analysis_workload_ladder"].map(
+                lambda value: _kld_ladder_summary_sort_key(value)[0]
+            ),
+            _ladder_name=summary_df["analysis_workload_ladder"].astype(str),
+            _scope_order=summary_df["Scope"].map(scope_order).fillna(99),
         )
         summary_df = (
             summary_df.sort_values(
@@ -2510,11 +2578,12 @@ def summarize_persisted_kld_matrices_by_ladder(
                     "target_col",
                     "model",
                     "cp_method",
-                    "analysis_workload_ladder",
+                    "_ladder_order",
+                    "_ladder_name",
                     "_scope_order",
                 ]
             )
-            .drop(columns=["_scope_order"])
+            .drop(columns=["_ladder_order", "_ladder_name", "_scope_order"])
             .reset_index(drop=True)
         )
 
