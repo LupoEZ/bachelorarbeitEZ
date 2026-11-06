@@ -6,8 +6,10 @@ and interval width (``Inter``). Supports:
 - Scatter + rolling-mean guide vs Mixed-Radix ``config_code`` / observed-dense rank
 - 2x2 comparison grids: ``config_rank`` (left) vs Mixed-Radix (right)
 - Stacked model × CP panels for Inter vs Mixed-Radix (shared x for visual comparison)
-- RQ2.1: per ladder Inter model×CP grids; then per Model×CP one all-workload
-  Inter Spearman heatmap (ladder-ordered + rectangles) with Ladder×Scope table
+- RQ2.1: per ladder Inter model×CP grids immediately followed by a ladder-local
+  Inter Spearman 2×2 heatmap grid (Scope ``all``/``adj``); separately, per
+  Model×CP one all-workload Inter Spearman heatmap (ladder-ordered + rectangles)
+  with Ladder×Scope table
 
 Modes for Mixed-Radix data prep:
 
@@ -1437,28 +1439,15 @@ def _workload_to_ladder_from_sample_dfs(
     }
 
 
-def run_inter_and_spearman_grids_per_ladder(
+def _prepare_rq21_ladder_plot_context(
     system_name: str,
     *,
     runs: Mapping[str, Any],
     runs_summary_df: pd.DataFrame,
     config_code_lookup_by_system: Mapping[str, pd.DataFrame],
     smooth_window_by_system: Mapping[str, int] | None = None,
-    x_axis_mode: PlotXAxisMode = "observed_dense",
-) -> None:
-    """RQ2.1: Inter grids per ladder, then Spearman heatmaps per Model×CP.
-
-    1) For each ``target × ladder``: 1×4 Inter Mixed-Radix grid (hue =
-       ``workload_id``).
-    2) For each ``target × model × cp``: one all-workload Inter Spearman
-       heatmap (ladder-ordered + rectangles) and a Ladder×Scope (``all`` /
-       ``adj``) summary table.
-    """
-
-    # Lazy import: spearman_clustermap imports helpers from this module.
-    from analysis.spearman_clustermap import (
-        show_spearman_uncertainty_heatmap_all_ladders,
-    )
+) -> tuple[pd.DataFrame, pd.DataFrame, int, list[str], dict[str, tuple[str, ...]]]:
+    """Shared setup for RQ2.1 Inter/Spearman ladder orchestration."""
 
     if system_name not in LADDER_SYSTEMS:
         raise ValueError(
@@ -1484,10 +1473,44 @@ def run_inter_and_spearman_grids_per_ladder(
     workload_to_ladder = _workload_to_ladder_from_sample_dfs(
         sample_dfs, system_name=system_name
     )
+    return lookup_df, combinations_df, smooth_window, ladders, workload_to_ladder
+
+
+def run_inter_config_and_ladder_spearman_for_system(
+    system_name: str,
+    *,
+    runs: Mapping[str, Any],
+    runs_summary_df: pd.DataFrame,
+    config_code_lookup_by_system: Mapping[str, pd.DataFrame],
+    smooth_window_by_system: Mapping[str, int] | None = None,
+    x_axis_mode: PlotXAxisMode = "observed_dense",
+) -> None:
+    """RQ2.1: per ladder Inter 1×4 grid, then ladder-local Spearman 2×2 + table.
+
+    For each ``target × ladder``:
+    1) 1×4 Inter Mixed-Radix grid (hue = ``workload_id``)
+    2) 2×2 Inter Spearman heatmaps over that ladder's workloads only (fixed
+       workload order) plus Spearman summary with ``Scope=all`` / ``Scope=adj``
+    """
+
+    # Lazy import: spearman_clustermap imports helpers from this module.
+    from analysis.spearman_clustermap import (
+        show_spearman_uncertainty_model_cp_heatmap_grid,
+    )
+
+    lookup_df, combinations_df, smooth_window, ladders, _workload_to_ladder = (
+        _prepare_rq21_ladder_plot_context(
+            system_name,
+            runs=runs,
+            runs_summary_df=runs_summary_df,
+            config_code_lookup_by_system=config_code_lookup_by_system,
+            smooth_window_by_system=smooth_window_by_system,
+        )
+    )
 
     print(
-        f"Inter (pro Ladder) + Spearman (pro Modell×CP, alle Ladders) | "
-        f"{system_name}: {len(combinations_df)} Runs | {len(ladders)} Ladders"
+        f"Inter + Ladder-Spearman (pro Ladder) | {system_name}: "
+        f"{len(combinations_df)} Runs | {len(ladders)} Ladders"
     )
     print(f"Rolling-Mean-Fenster: {smooth_window}")
     print(f"x_axis_mode: {x_axis_mode}")
@@ -1496,10 +1519,10 @@ def run_inter_and_spearman_grids_per_ladder(
     for target_col, target_combos in combinations_df.groupby("target_col", sort=True):
         target_col = str(target_col)
 
-        # --- Phase 1: Inter Mixed-Radix grids per ladder ---
         for ladder in ladders:
             print(f"\n=== Inter | {system_name} | {target_col} | {ladder} ===")
             inter_panels: dict[tuple[str, str], pd.DataFrame] = {}
+            spearman_jobs: list[dict[str, Any]] = []
             hue_order: list[Any] | None = None
             x_col: str | None = None
             x_label: str | None = None
@@ -1517,7 +1540,7 @@ def run_inter_and_spearman_grids_per_ladder(
                     continue
 
                 workloads = sorted(
-                    ladder_sample_df["workload_id"].dropna().unique().tolist()
+                    ladder_sample_df["workload_id"].dropna().astype(str).unique().tolist()
                 )
                 frames = build_encoded_selected_workload_plot_frames(
                     ladder_sample_df,
@@ -1544,6 +1567,16 @@ def run_inter_and_spearman_grids_per_ladder(
                 hue_order = found_workloads
                 x_col = encoded_x_col
                 x_label = encoded_x_label
+                spearman_jobs.append(
+                    {
+                        "sample_df": ladder_sample_df,
+                        "run_info": run_info,
+                        "run_key": str(combination.run_key),
+                        "model": str(combination.model),
+                        "cp_method": str(combination.cp_method),
+                        "selected_entities": list(found_workloads),
+                    }
+                )
 
             if not inter_panels:
                 print(
@@ -1552,9 +1585,10 @@ def run_inter_and_spearman_grids_per_ladder(
                 )
                 continue
 
+            entity_order = [str(w) for w in (hue_order or [])]
             print(
                 f"Kombination: {system_name} | {target_col} | {ladder} | "
-                f"Anzahl Workloads: {len(hue_order or [])}"
+                f"Anzahl Workloads: {len(entity_order)}"
             )
             plot_encoded_inter_model_cp_grid(
                 panel_by_model_cp=inter_panels,
@@ -1577,7 +1611,66 @@ def run_inter_and_spearman_grids_per_ladder(
                 smooth_window=smooth_window,
             )
 
-        # --- Phase 2: Spearman heatmaps per Model×CP (all ladders) ---
+            if len(entity_order) < 2:
+                print(
+                    f"Ueberspringe Ladder-Spearman 2x2: weniger als 2 Workloads | "
+                    f"{system_name} | {target_col} | {ladder}"
+                )
+                continue
+
+            print(
+                f"\n=== Spearman 2x2 | {system_name} | {target_col} | {ladder} ==="
+            )
+            show_spearman_uncertainty_model_cp_heatmap_grid(
+                spearman_jobs,
+                system=system_name,
+                target_col=target_col,
+                group_col="workload_id",
+                aggregate=False,
+                scope_key=f"ladder::{ladder}",
+                analysis_scope="analysis_workload_ladder",
+                analysis_scope_value=str(ladder),
+                entity_order=entity_order,
+                show_yticklabels=True,
+            )
+
+
+def run_spearman_all_ladders_for_system(
+    system_name: str,
+    *,
+    runs: Mapping[str, Any],
+    runs_summary_df: pd.DataFrame,
+    config_code_lookup_by_system: Mapping[str, pd.DataFrame],
+    smooth_window_by_system: Mapping[str, int] | None = None,
+) -> None:
+    """RQ2.1: all-workload Inter Spearman heatmaps per Model×CP.
+
+    For each ``target × model × cp``: one heatmap over all workloads (ladder
+    order + rectangles) and a Ladder×Scope (``all`` / ``adj``) summary table.
+    """
+
+    from analysis.spearman_clustermap import (
+        show_spearman_uncertainty_heatmap_all_ladders,
+    )
+
+    _lookup_df, combinations_df, _smooth_window, ladders, workload_to_ladder = (
+        _prepare_rq21_ladder_plot_context(
+            system_name,
+            runs=runs,
+            runs_summary_df=runs_summary_df,
+            config_code_lookup_by_system=config_code_lookup_by_system,
+            smooth_window_by_system=smooth_window_by_system,
+        )
+    )
+
+    print(
+        f"Spearman (pro Modell×CP, alle Ladders) | {system_name}: "
+        f"{len(combinations_df)} Runs | {len(ladders)} Ladders"
+    )
+    print(f"Ladders: {ladders}")
+
+    for target_col, target_combos in combinations_df.groupby("target_col", sort=True):
+        target_col = str(target_col)
         print(f"\n=== Spearman | {system_name} | {target_col} | alle Ladders ===")
         try:
             split_method = resolve_split_localized_cp(
@@ -1620,3 +1713,31 @@ def run_inter_and_spearman_grids_per_ladder(
                     workload_to_ladder=workload_to_ladder,
                     show_yticklabels=True,
                 )
+
+
+def run_inter_and_spearman_grids_per_ladder(
+    system_name: str,
+    *,
+    runs: Mapping[str, Any],
+    runs_summary_df: pd.DataFrame,
+    config_code_lookup_by_system: Mapping[str, pd.DataFrame],
+    smooth_window_by_system: Mapping[str, int] | None = None,
+    x_axis_mode: PlotXAxisMode = "observed_dense",
+) -> None:
+    """Compatibility wrapper: ladder Inter+Spearman, then all-workload Spearman."""
+
+    run_inter_config_and_ladder_spearman_for_system(
+        system_name,
+        runs=runs,
+        runs_summary_df=runs_summary_df,
+        config_code_lookup_by_system=config_code_lookup_by_system,
+        smooth_window_by_system=smooth_window_by_system,
+        x_axis_mode=x_axis_mode,
+    )
+    run_spearman_all_ladders_for_system(
+        system_name,
+        runs=runs,
+        runs_summary_df=runs_summary_df,
+        config_code_lookup_by_system=config_code_lookup_by_system,
+        smooth_window_by_system=smooth_window_by_system,
+    )
