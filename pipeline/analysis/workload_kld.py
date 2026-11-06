@@ -833,6 +833,89 @@ def build_kld_bin_share_aggregations(
     }
 
 
+def _sort_kld_aggregation_by_scope(
+    aggregated_df: pd.DataFrame,
+    *,
+    group_cols: Sequence[str],
+) -> pd.DataFrame:
+    """Stable sort with ``Scope=all`` before ``Scope=adj`` within ``group_cols``."""
+
+    if aggregated_df.empty:
+        return aggregated_df.reset_index(drop=True)
+
+    scope_order = {KLD_PAIR_SCOPE_ALL: 0, KLD_PAIR_SCOPE_ADJ: 1}
+    working = aggregated_df.assign(
+        _scope_order=aggregated_df["Scope"].map(scope_order).fillna(99)
+        if "Scope" in aggregated_df.columns
+        else 0
+    )
+    sort_cols = [
+        "_scope_order" if col == "Scope" else col for col in group_cols
+    ]
+    return (
+        working.sort_values(sort_cols)
+        .drop(columns=["_scope_order"])
+        .reset_index(drop=True)
+    )
+
+
+def build_kld_ladder_bin_share_aggregations(
+    summary_df: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+    """RQ2.1 mean bin-share tables, always crossed with ``Scope``.
+
+    Aggregations:
+    - CP-Methode × Scope
+    - ML-Modell × Scope
+    - System × Target × Scope
+    - System × Scope
+    - System × Workload-Familie (``analysis_workload_ladder``) × Scope
+
+    System-wide ``all_workloads`` rows are excluded so each workload family
+    contributes once (no double-counting with the full-matrix summary row).
+    Within each aggregation, ``Scope=all`` and ``Scope=adj`` stay separate.
+    """
+
+    required = {"Scope", "analysis_workload_ladder", "cp_method", "model", "system"}
+    missing = sorted(required.difference(summary_df.columns))
+    if missing:
+        raise ValueError(
+            "kld_ladder_summary_df missing columns for aggregations: "
+            f"{missing}."
+        )
+
+    # Keep only per-ladder rows; all_workloads would re-count the same families.
+    working_df = summary_df.loc[
+        summary_df["analysis_workload_ladder"].astype(str)
+        != KLD_SUMMARY_LADDER_ALL_WORKLOADS
+    ].copy()
+    if working_df.empty:
+        raise ValueError(
+            "No per-ladder KLD summary rows left after excluding "
+            f"'{KLD_SUMMARY_LADDER_ALL_WORKLOADS}'."
+        )
+
+    working_df["cp_method_group"] = working_df["cp_method"].map(
+        _cp_method_group_label
+    )
+    working_df["model_group"] = working_df["model"].map(_model_group_label)
+
+    specs: dict[str, list[str]] = {
+        "cp_method_scope": ["cp_method_group", "Scope"],
+        "model_scope": ["model_group", "Scope"],
+        "system_target_scope": ["system", "target_col", "Scope"],
+        "system_scope": ["system", "Scope"],
+        "system_ladder_scope": ["system", "analysis_workload_ladder", "Scope"],
+    }
+    return {
+        key: _sort_kld_aggregation_by_scope(
+            aggregate_kld_bin_shares(working_df, group_cols=group_cols),
+            group_cols=group_cols,
+        )
+        for key, group_cols in specs.items()
+    }
+
+
 def _format_bin_share_clause(
     *,
     entity_label: str,
@@ -912,6 +995,58 @@ def format_kld_bin_share_aggregation_texts(
     texts["system"] = ". ".join(system_parts) + ("." if system_parts else "")
 
     return texts
+
+
+def format_kld_ladder_bin_share_aggregation_texts(
+    aggregations: dict[str, pd.DataFrame],
+) -> dict[str, str]:
+    """German prose summaries for RQ2.1 Scope-crossed KLD aggregations."""
+
+    def _parts_from_rows(
+        frame: pd.DataFrame,
+        *,
+        entity_from_row,
+    ) -> str:
+        clauses = [
+            _format_bin_share_clause(
+                entity_label=entity_from_row(row),
+                pct_le_0_5=row.pct_kld_le_0_5,
+                pct_gt_0_5_le_1_0=row.pct_kld_gt_0_5_le_1_0,
+                pct_gt_1_0=row.pct_kld_gt_1_0,
+            )
+            for row in frame.itertuples(index=False)
+        ]
+        return ". ".join(clauses) + ("." if clauses else "")
+
+    return {
+        "cp_method_scope": _parts_from_rows(
+            aggregations["cp_method_scope"],
+            entity_from_row=lambda row: (
+                f"{'Split-Localized-CP' if str(row.cp_method_group) == 'Split-Localized' else row.cp_method_group}"
+                f" / Scope={row.Scope}"
+            ),
+        ),
+        "model_scope": _parts_from_rows(
+            aggregations["model_scope"],
+            entity_from_row=lambda row: f"{row.model_group} / Scope={row.Scope}",
+        ),
+        "system_target_scope": _parts_from_rows(
+            aggregations["system_target_scope"],
+            entity_from_row=lambda row: (
+                f"{row.system} / {row.target_col} / Scope={row.Scope}"
+            ),
+        ),
+        "system_scope": _parts_from_rows(
+            aggregations["system_scope"],
+            entity_from_row=lambda row: f"{row.system} / Scope={row.Scope}",
+        ),
+        "system_ladder_scope": _parts_from_rows(
+            aggregations["system_ladder_scope"],
+            entity_from_row=lambda row: (
+                f"{row.system} / {row.analysis_workload_ladder} / Scope={row.Scope}"
+            ),
+        ),
+    }
 
 
 def _load_json(path: Path) -> dict[str, Any]:
