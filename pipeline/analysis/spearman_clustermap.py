@@ -283,11 +283,15 @@ def _compute_filtered_spearman_matrices(
 def reorder_corr_matrix(
     corr_matrix_df: pd.DataFrame,
     entity_order: Sequence[Any],
+    *,
+    include_remainder: bool = True,
 ) -> pd.DataFrame:
     """Return a square corr matrix reindexed to ``entity_order`` (str labels).
 
-    Labels present in the matrix but missing from ``entity_order`` are appended
-    sorted at the end so no row/column is dropped silently.
+    With ``include_remainder=True`` (default), labels present in the matrix but
+    missing from ``entity_order`` are appended sorted at the end so no
+    row/column is dropped silently. With ``False``, only labels listed in
+    ``entity_order`` are kept (used for ladder-restricted Spearman heatmaps).
     """
 
     ordered = corr_matrix_df.copy()
@@ -295,8 +299,11 @@ def reorder_corr_matrix(
     ordered.columns = ordered.columns.astype(str)
     matrix_labels = set(ordered.index.tolist())
     preferred = [str(label) for label in entity_order if str(label) in matrix_labels]
-    remainder = sorted(matrix_labels.difference(preferred))
-    final_order = preferred + remainder
+    if include_remainder:
+        remainder = sorted(matrix_labels.difference(preferred))
+        final_order = preferred + remainder
+    else:
+        final_order = preferred
     if len(final_order) < 2:
         raise ValueError(
             f"Need at least 2 entities after reorder, got {len(final_order)}."
@@ -1593,8 +1600,17 @@ def show_spearman_model_cp_heatmap_grid_from_matrices(
                 )
                 continue
 
-            ordered_corr = reorder_corr_matrix(corr_matrix_df, entity_order)
-            ordered_p = reorder_corr_matrix(pvalue_matrix_df, ordered_corr.index.tolist())
+            # Keep only entity_order (ladder workloads); do not append the rest.
+            ordered_corr = reorder_corr_matrix(
+                corr_matrix_df,
+                entity_order,
+                include_remainder=False,
+            )
+            ordered_p = reorder_corr_matrix(
+                pvalue_matrix_df,
+                ordered_corr.index.tolist(),
+                include_remainder=False,
+            )
             n_entities = int(ordered_corr.shape[0])
             panels.append(
                 {

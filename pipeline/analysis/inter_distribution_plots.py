@@ -110,6 +110,117 @@ def build_inter_ladder_overview_table(inter_long_df: pd.DataFrame) -> pd.DataFra
     return overview_df
 
 
+def build_inter_per_workload_summary_table(
+    scope_data_df: pd.DataFrame,
+) -> pd.DataFrame:
+    """Aggregate Inter Min/Q1/Median/Q3/Max/Range per model×cp×workload.
+
+    Computes quantiles on the same Inter sample rows already used for the
+    violinplot (no separate pipeline artifact). Expects rows for a single
+    ``system × analysis_workload_ladder × target_col``. Returns one row per
+    Softwaresystem × Target × Modell × CP × Workload-Familie × workload_id.
+    ``Inter-Range`` is ``Inter-Max - Inter-Min``.
+    """
+
+    required = {
+        "system",
+        "target_col",
+        "model",
+        "cp_method",
+        "analysis_workload_ladder",
+        "workload_id",
+        "Inter",
+    }
+    missing = sorted(required.difference(scope_data_df.columns))
+    if missing:
+        raise ValueError(
+            f"scope_data_df missing columns for per-workload summary: {missing}."
+        )
+
+    metric_cols = [
+        "Inter-Min",
+        "Inter-Q1",
+        "Inter-Median",
+        "Inter-Q3",
+        "Inter-Max",
+        "Inter-Range",
+    ]
+    empty_cols = [
+        "Software-System",
+        "Target_Col",
+        "Machine-Learning-Modell",
+        "Conformal-Prediction-Methode",
+        "Workload-Ladder",
+        "workload_id",
+        *metric_cols,
+    ]
+
+    working = scope_data_df.dropna(subset=["Inter", "workload_id"]).copy()
+    if working.empty:
+        return pd.DataFrame(columns=empty_cols)
+
+    summary_df = (
+        working.groupby(
+            [
+                "system",
+                "target_col",
+                "model",
+                "cp_method",
+                "analysis_workload_ladder",
+                "workload_id",
+            ],
+            dropna=False,
+            sort=False,
+        )["Inter"]
+        .agg(
+            **{
+                "Inter-Min": "min",
+                "Inter-Q1": lambda s: float(s.quantile(0.25)),
+                "Inter-Median": "median",
+                "Inter-Q3": lambda s: float(s.quantile(0.75)),
+                "Inter-Max": "max",
+            }
+        )
+        .reset_index()
+        .rename(
+            columns={
+                "system": "Software-System",
+                "target_col": "Target_Col",
+                "model": "Machine-Learning-Modell",
+                "cp_method": "Conformal-Prediction-Methode",
+                "analysis_workload_ladder": "Workload-Ladder",
+            }
+        )
+    )
+    summary_df["workload_id"] = summary_df["workload_id"].astype(str)
+    summary_df["Inter-Range"] = summary_df["Inter-Max"] - summary_df["Inter-Min"]
+    return (
+        summary_df.sort_values(
+            [
+                "Software-System",
+                "Target_Col",
+                "Machine-Learning-Modell",
+                "Conformal-Prediction-Methode",
+                "Workload-Ladder",
+                "workload_id",
+            ]
+        )
+        .loc[
+            :,
+            [
+                "Software-System",
+                "Target_Col",
+                "Machine-Learning-Modell",
+                "Conformal-Prediction-Methode",
+                "Workload-Ladder",
+                "workload_id",
+                *metric_cols,
+            ],
+        ]
+        .reset_index(drop=True)
+    )
+
+
 _OVERVIEW_REQUIRED_COLS: tuple[str, ...] = (
     "Software-System",
     "Target_Col",
@@ -200,8 +311,11 @@ def plot_inter_violins_for_system_by_ladder(
     Inter median of every violin (left → right) to ease visual median comparison.
     Default is False so other callers keep the previous look.
 
-    If ``figure_dir`` is set, each figure is written as PNG:
-    ``violinplot_{system}_{ladder}_{target}.png``.
+    If ``figure_dir`` is set, each figure is written as PNG
+    (``violinplot_{system}_{ladder}_{target}.png``) and a matching
+    per-workload Inter summary CSV
+    (``..._per_workload.csv``: Min/Q1/Median/Q3/Max/Range per model×cp×workload_id).
+    Only the CSV path is printed; the detailed table is not displayed.
     """
 
     prepared = prepare_inter_ladder_df(inter_long_df)
@@ -265,6 +379,18 @@ def plot_inter_violins_for_system_by_ladder(
 
         print()
         display(grid_overview_df)
+
+        # One CSV per violinplot: Inter stats per model×cp×workload_id (not displayed).
+        if out_dir is not None:
+            per_workload_df = build_inter_per_workload_summary_table(scope_data_df)
+            per_workload_csv = out_dir / (
+                "violinplot_"
+                f"{slugify_path_part(str(scope.system))}_"
+                f"{slugify_path_part(str(scope.analysis_workload_ladder))}_"
+                f"{slugify_path_part(str(scope.target_col))}_per_workload.csv"
+            )
+            per_workload_df.to_csv(per_workload_csv, index=False)
+            print(f"Per-Workload-CSV: {per_workload_csv}")
 
         n_workloads = max(len(workload_order), 1)
         fig, axes = plt.subplots(

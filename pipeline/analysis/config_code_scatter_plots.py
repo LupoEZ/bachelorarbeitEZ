@@ -1634,9 +1634,15 @@ def run_inter_config_and_ladder_spearman_for_system(
                     )
                     continue
 
-                ladder_corr = reorder_corr_matrix(corr_matrix_df, ladder_entities)
+                ladder_corr = reorder_corr_matrix(
+                    corr_matrix_df,
+                    ladder_entities,
+                    include_remainder=False,
+                )
                 ladder_p = reorder_corr_matrix(
-                    pvalue_matrix_df, ladder_corr.index.tolist()
+                    pvalue_matrix_df,
+                    ladder_corr.index.tolist(),
+                    include_remainder=False,
                 )
                 spearman_matrix_jobs.append(
                     {
