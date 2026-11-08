@@ -8,6 +8,7 @@ postgresql/xz; plotting orchestration stays in the calling notebook.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Sequence
 
 import matplotlib.pyplot as plt
@@ -15,6 +16,8 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 from IPython.display import display
+
+from analysis.spearman_workload_correlation import slugify_path_part
 
 _MODEL_CP_GRID_SCOPE_COLS: tuple[str, ...] = (
     "system",
@@ -184,7 +187,8 @@ def plot_inter_violins_for_system_by_ladder(
     *,
     overview_df: pd.DataFrame,
     connect_medians: bool = False,
-) -> None:
+    figure_dir: Path | str | None = None,
+) -> list[Path]:
     """Violinplots in a 4×1 Model×CP grid per ladder×target.
 
     Panel order (top → bottom): Lasso/CV+, RF/CV+, Lasso/Split-Localized,
@@ -195,6 +199,9 @@ def plot_inter_violins_for_system_by_ladder(
     When ``connect_medians`` is True, each panel also draws a line through the
     Inter median of every violin (left → right) to ease visual median comparison.
     Default is False so other callers keep the previous look.
+
+    If ``figure_dir`` is set, each figure is written as PNG:
+    ``violinplot_{system}_{ladder}_{target}.png``.
     """
 
     prepared = prepare_inter_ladder_df(inter_long_df)
@@ -221,6 +228,11 @@ def plot_inter_violins_for_system_by_ladder(
     )
     print(f"Anzahl Plot-Kombinationen ({system_name}): {len(scope_df)}")
     print(f"Split-Localized-Variante: {split_localized_method}")
+
+    out_dir = Path(figure_dir) if figure_dir is not None else None
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    saved_paths: list[Path] = []
 
     for scope in scope_df.itertuples(index=False):
         scope_mask = (
@@ -330,8 +342,20 @@ def plot_inter_violins_for_system_by_ladder(
             axes[0].set_ylim(0.0, y_max * 1.05)
 
         axes[-1].set_xlabel("Workload-ID")
+        if out_dir is not None:
+            save_path = out_dir / (
+                "violinplot_"
+                f"{slugify_path_part(str(scope.system))}_"
+                f"{slugify_path_part(str(scope.analysis_workload_ladder))}_"
+                f"{slugify_path_part(str(scope.target_col))}.png"
+            )
+            fig.savefig(save_path, dpi=200, bbox_inches="tight")
+            saved_paths.append(save_path)
+            print(f"gespeichert: {save_path}")
         plt.show()
         plt.close(fig)
+
+    return saved_paths
 
 
 def _shared_inter_xlim(
@@ -359,13 +383,17 @@ def plot_inter_kdes_for_system_by_ladder(
     *,
     overview_df: pd.DataFrame,
     x_percentile: float = 99.0,
-) -> None:
+    figure_dir: Path | str | None = None,
+) -> list[Path]:
     """KDE plots in a 2×2 Model×CP grid per ladder×target (RQ1.1 layout).
 
     Visual style follows RQ1.1 (filled KDE, ``cut=0``, clipped to shared x-lim).
     Layout: Lasso top / RF bottom; CV+ left / Split-Localized right.
     Shared y-lim is derived from all panels except Lasso/CV+ and then applied
     to the whole grid. Grid tables reuse matching rows from ``overview_df``.
+
+    If ``figure_dir`` is set, each figure is written as PNG:
+    ``kde_{system}_{ladder}_{target}.png``.
     """
 
     prepared = prepare_inter_ladder_df(inter_long_df)
@@ -398,6 +426,11 @@ def plot_inter_kdes_for_system_by_ladder(
         "Y-Achsen-Skalierung ohne Lasso/CV+ "
         "(Referenz: Lasso/Split-Localized, RF/CV+, RF/Split-Localized)."
     )
+
+    out_dir = Path(figure_dir) if figure_dir is not None else None
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    saved_paths: list[Path] = []
 
     for scope in scope_df.itertuples(index=False):
         scope_mask = (
@@ -539,8 +572,20 @@ def plot_inter_kdes_for_system_by_ladder(
             f"{n_above_px} Werte ({pct_above_px:.1f}%) oberhalb ausgeblendet | "
             f"y-lim aus Panels ohne Lasso/CV+"
         )
+        if out_dir is not None:
+            save_path = out_dir / (
+                "kde_"
+                f"{slugify_path_part(str(scope.system))}_"
+                f"{slugify_path_part(str(scope.analysis_workload_ladder))}_"
+                f"{slugify_path_part(str(scope.target_col))}.png"
+            )
+            fig.savefig(save_path, dpi=200, bbox_inches="tight")
+            saved_paths.append(save_path)
+            print(f"gespeichert: {save_path}")
         plt.show()
         plt.close(fig)
+
+    return saved_paths
 
 
 def build_workload_to_ladder_map(

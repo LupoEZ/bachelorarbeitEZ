@@ -21,7 +21,8 @@ Modes for Mixed-Radix data prep:
 
 Inputs are in-memory run dicts / summary frames plus a
 ``config_id`` → ``config_code`` lookup from ``analysis.config_mixed_radix``.
-Plotting is shown via Matplotlib; optional ``save_path`` writes PNGs.
+Plotting is shown via Matplotlib; optional ``save_path`` writes figures
+(format from suffix, typically PNG for RQ2.1).
 Orchestration (paths, naming) stays in the notebook.
 """
 
@@ -639,7 +640,8 @@ def plot_rank_and_encoded_comparison_grid(
 
     Rows share a y-axis; each column shares its x-axis. One figure legend.
     Y-limits follow the smooth curves (plus padding), not raw/scatter outliers.
-    If ``save_path`` is set, write a PNG and print the path before showing.
+    If ``save_path`` is set, write the figure (suffix decides format) and print
+    the path before showing.
     """
 
     hue_order_list = list(hue_order)
@@ -789,7 +791,8 @@ def plot_encoded_inter_model_cp_grid(
         Lasso × CV+, Lasso × Split-Localized, RF × CV+, RF × Split-Localized
 
     All panels share x and y; y-limits follow the smooth curves (plus padding).
-    If ``save_path`` is set, write a PNG and print the path before showing.
+    If ``save_path`` is set, write the figure (suffix decides format) and print
+    the path before showing.
     """
 
     rows = list(model_rows or MODEL_CP_GRID_MODEL_ROWS)
@@ -1485,6 +1488,8 @@ def run_inter_config_and_ladder_spearman_for_system(
     spearman_output_dir: Path,
     smooth_window_by_system: Mapping[str, int] | None = None,
     x_axis_mode: PlotXAxisMode = "observed_dense",
+    inter_config_figure_dir: Path | str | None = None,
+    spearman_figure_dir: Path | str | None = None,
 ) -> None:
     """RQ2.1: per ladder Inter 1×4 grid, then ladder-local Spearman 2×2 + table.
 
@@ -1493,12 +1498,16 @@ def run_inter_config_and_ladder_spearman_for_system(
     2) 2×2 Inter Spearman heatmaps from persisted RQ1.3 ``all_workloads``
        matrices, restricted to that ladder's workloads (fixed order) plus
        Spearman summary with ``Scope=all`` / ``Scope=adj``
+
+    Optional ``inter_config_figure_dir`` / ``spearman_figure_dir`` write PNGs
+    (and Spearman summary CSVs next to the heatmaps).
     """
 
     from analysis.spearman_clustermap import (
         reorder_corr_matrix,
         show_spearman_model_cp_heatmap_grid_from_matrices,
     )
+    from analysis.spearman_workload_correlation import slugify_path_part
     from analysis.uncertainty_ladder_overlap import (
         ALL_WORKLOADS_SCOPE,
         UNCERTAINTY_METRIC_KIND,
@@ -1510,6 +1519,16 @@ def run_inter_config_and_ladder_spearman_for_system(
     spearman_output_dir = Path(spearman_output_dir)
     ensure_rq1_3_spearman_artifacts_available(spearman_output_dir)
     matrices_dir = spearman_output_dir / "matrices"
+    inter_out = (
+        Path(inter_config_figure_dir) if inter_config_figure_dir is not None else None
+    )
+    spearman_out = (
+        Path(spearman_figure_dir) if spearman_figure_dir is not None else None
+    )
+    if inter_out is not None:
+        inter_out.mkdir(parents=True, exist_ok=True)
+    if spearman_out is not None:
+        spearman_out.mkdir(parents=True, exist_ok=True)
 
     lookup_df, combinations_df, smooth_window, ladders, _workload_to_ladder = (
         _prepare_rq21_ladder_plot_context(
@@ -1640,6 +1659,14 @@ def run_inter_config_and_ladder_spearman_for_system(
                 f"Kombination: {system_name} | {target_col} | {ladder} | "
                 f"Anzahl Workloads: {len(entity_order)}"
             )
+            inter_save_path = None
+            if inter_out is not None:
+                inter_save_path = inter_out / (
+                    "inter_config_"
+                    f"{slugify_path_part(system_name)}_"
+                    f"{slugify_path_part(target_col)}_"
+                    f"{slugify_path_part(str(ladder))}.png"
+                )
             plot_encoded_inter_model_cp_grid(
                 panel_by_model_cp=inter_panels,
                 hue_col="workload_id",
@@ -1659,6 +1686,7 @@ def run_inter_config_and_ladder_spearman_for_system(
                     f"Rolling Mean (Fenster={smooth_window})"
                 ),
                 smooth_window=smooth_window,
+                save_path=inter_save_path,
             )
 
             if len(entity_order) < 2 or not spearman_matrix_jobs:
@@ -1671,7 +1699,15 @@ def run_inter_config_and_ladder_spearman_for_system(
             print(
                 f"\n=== Spearman 2x2 | {system_name} | {target_col} | {ladder} ==="
             )
-            show_spearman_model_cp_heatmap_grid_from_matrices(
+            spearman_save_path = None
+            if spearman_out is not None:
+                spearman_save_path = spearman_out / (
+                    "spearman_heatmap_ladder_"
+                    f"{slugify_path_part(system_name)}_"
+                    f"{slugify_path_part(target_col)}_"
+                    f"{slugify_path_part(str(ladder))}.png"
+                )
+            ladder_summary_df = show_spearman_model_cp_heatmap_grid_from_matrices(
                 spearman_matrix_jobs,
                 system=system_name,
                 target_col=target_col,
@@ -1679,7 +1715,18 @@ def run_inter_config_and_ladder_spearman_for_system(
                 metric_label="Inter",
                 scope_key=f"ladder::{ladder}",
                 show_yticklabels=True,
+                save_path=spearman_save_path,
             )
+            if (
+                spearman_save_path is not None
+                and ladder_summary_df is not None
+                and not ladder_summary_df.empty
+            ):
+                summary_csv = spearman_save_path.with_name(
+                    f"{spearman_save_path.stem}_summary.csv"
+                )
+                ladder_summary_df.to_csv(summary_csv, index=False)
+                print(f"gespeichert: {summary_csv}")
 
 
 def run_spearman_all_ladders_for_system(
@@ -1690,16 +1737,20 @@ def run_spearman_all_ladders_for_system(
     config_code_lookup_by_system: Mapping[str, pd.DataFrame],
     spearman_output_dir: Path,
     smooth_window_by_system: Mapping[str, int] | None = None,
+    spearman_figure_dir: Path | str | None = None,
 ) -> None:
     """RQ2.1: all-workload Inter Spearman heatmaps from RQ1.3 matrices.
 
     For each ``target × model × cp``: one heatmap over all workloads (ladder
     order + rectangles) and a Ladder×Scope (``all`` / ``adj``) summary table.
+
+    Optional ``spearman_figure_dir`` writes PNGs and matching summary CSVs.
     """
 
     from analysis.spearman_clustermap import (
         show_spearman_uncertainty_heatmap_all_ladders,
     )
+    from analysis.spearman_workload_correlation import slugify_path_part
 
     _lookup_df, combinations_df, _smooth_window, ladders, workload_to_ladder = (
         _prepare_rq21_ladder_plot_context(
@@ -1710,6 +1761,11 @@ def run_spearman_all_ladders_for_system(
             smooth_window_by_system=smooth_window_by_system,
         )
     )
+    spearman_out = (
+        Path(spearman_figure_dir) if spearman_figure_dir is not None else None
+    )
+    if spearman_out is not None:
+        spearman_out.mkdir(parents=True, exist_ok=True)
 
     print(
         f"Spearman (pro Modell×CP, alle Ladders) | {system_name}: "
@@ -1749,7 +1805,16 @@ def run_spearman_all_ladders_for_system(
                     )
                     continue
 
-                show_spearman_uncertainty_heatmap_all_ladders(
+                spearman_save_path = None
+                if spearman_out is not None:
+                    spearman_save_path = spearman_out / (
+                        "spearman_heatmap_all_ladders_"
+                        f"{slugify_path_part(system_name)}_"
+                        f"{slugify_path_part(target_col)}_"
+                        f"{slugify_path_part(str(job.model))}_"
+                        f"{slugify_path_part(str(job.cp_method))}.png"
+                    )
+                summary_df = show_spearman_uncertainty_heatmap_all_ladders(
                     run_key=str(job.run_key),
                     system=system_name,
                     target_col=target_col,
@@ -1758,7 +1823,18 @@ def run_spearman_all_ladders_for_system(
                     workload_to_ladder=workload_to_ladder,
                     spearman_output_dir=spearman_output_dir,
                     show_yticklabels=True,
+                    save_path=spearman_save_path,
                 )
+                if (
+                    spearman_save_path is not None
+                    and summary_df is not None
+                    and not summary_df.empty
+                ):
+                    summary_csv = spearman_save_path.with_name(
+                        f"{spearman_save_path.stem}_summary.csv"
+                    )
+                    summary_df.to_csv(summary_csv, index=False)
+                    print(f"gespeichert: {summary_csv}")
 
 
 def run_inter_and_spearman_grids_per_ladder(
@@ -1770,6 +1846,8 @@ def run_inter_and_spearman_grids_per_ladder(
     spearman_output_dir: Path,
     smooth_window_by_system: Mapping[str, int] | None = None,
     x_axis_mode: PlotXAxisMode = "observed_dense",
+    inter_config_figure_dir: Path | str | None = None,
+    spearman_figure_dir: Path | str | None = None,
 ) -> None:
     """Compatibility wrapper: ladder Inter+Spearman, then all-workload Spearman."""
 
@@ -1781,6 +1859,8 @@ def run_inter_and_spearman_grids_per_ladder(
         spearman_output_dir=spearman_output_dir,
         smooth_window_by_system=smooth_window_by_system,
         x_axis_mode=x_axis_mode,
+        inter_config_figure_dir=inter_config_figure_dir,
+        spearman_figure_dir=spearman_figure_dir,
     )
     run_spearman_all_ladders_for_system(
         system_name,
@@ -1789,4 +1869,5 @@ def run_inter_and_spearman_grids_per_ladder(
         config_code_lookup_by_system=config_code_lookup_by_system,
         spearman_output_dir=spearman_output_dir,
         smooth_window_by_system=smooth_window_by_system,
+        spearman_figure_dir=spearman_figure_dir,
     )

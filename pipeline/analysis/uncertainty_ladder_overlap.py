@@ -388,11 +388,15 @@ def run_uncertainty_groups_with_ladder_overlap(
     runs: Mapping[str, Any],
     spearman_output_dir: Path,
     show_yticklabels: bool = False,
+    output_dir: Path | str | None = None,
 ) -> None:
     """Per Model×CP: clustermap, Spearman summary, then ladder-overlap table.
 
     Uses fixed ``k`` from ``FIXED_K_CONFIG[system]['all_workloads']`` and
     persisted RQ1.3 Spearman matrices under ``spearman_output_dir``.
+
+    If ``output_dir`` is set, writes clustermap PNGs plus Spearman-summary and
+    ladder-overlap CSVs with matching stems.
     """
 
     if system_name not in LADDER_SYSTEMS:
@@ -404,6 +408,9 @@ def run_uncertainty_groups_with_ladder_overlap(
     spearman_output_dir = Path(spearman_output_dir)
     ensure_rq1_3_spearman_artifacts_available(spearman_output_dir)
     matrices_dir = spearman_output_dir / "matrices"
+    out_dir = Path(output_dir) if output_dir is not None else None
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
     scope_summary_df = pd.read_csv(spearman_output_dir / "scope_summary.csv")
     jobs_df = _load_uncertainty_jobs(scope_summary_df, system_name=system_name)
     n_clusters = get_fixed_k_for_scope(system_name, ALL_WORKLOADS_SCOPE)
@@ -516,6 +523,18 @@ def run_uncertainty_groups_with_ladder_overlap(
                     f"Einzel-Betrachtung | Spearman-Clustermap | {context} "
                     f"(n={len(workloads)})"
                 )
+                artifact_stem = (
+                    "uncertainty_group_"
+                    f"{slugify_path_part(system_name)}_"
+                    f"{slugify_path_part(target_col)}_"
+                    f"{slugify_path_part(str(job.model))}_"
+                    f"{slugify_path_part(str(job.cp_method))}"
+                )
+                clustermap_save_path = (
+                    None
+                    if out_dir is None
+                    else out_dir / f"{artifact_stem}_clustermap.png"
+                )
                 plot_spearman_clustermap_grid(
                     [
                         {
@@ -530,6 +549,7 @@ def run_uncertainty_groups_with_ladder_overlap(
                     context=context,
                     show_yticklabels=show_yticklabels,
                     n_clusters=n_clusters,
+                    save_path=clustermap_save_path,
                     show=True,
                 )
 
@@ -548,6 +568,10 @@ def run_uncertainty_groups_with_ladder_overlap(
                     f"(alle + Gruppen) | {context}"
                 )
                 display(summary_df)
+                if out_dir is not None:
+                    summary_csv = out_dir / f"{artifact_stem}_spearman_summary.csv"
+                    summary_df.to_csv(summary_csv, index=False)
+                    print(f"gespeichert: {summary_csv}")
 
                 overlap_df = summarize_ladder_cluster_overlap(
                     ladder_to_workloads=ladder_to_workloads,
@@ -558,3 +582,7 @@ def run_uncertainty_groups_with_ladder_overlap(
                     f"Ladder–Cluster-Overlap (naive max. Schnittmenge) | {context}"
                 )
                 display(overlap_df)
+                if out_dir is not None:
+                    overlap_csv = out_dir / f"{artifact_stem}_ladder_overlap.csv"
+                    overlap_df.to_csv(overlap_csv, index=False)
+                    print(f"gespeichert: {overlap_csv}")
