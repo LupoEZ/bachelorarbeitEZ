@@ -19,6 +19,9 @@ from IPython.display import display
 
 from analysis.spearman_workload_correlation import slugify_path_part
 
+# Display / CSV precision for Inter summary metrics (Mean, quantiles, …).
+INTER_SUMMARY_DECIMALS: int = 3
+
 _MODEL_CP_GRID_SCOPE_COLS: tuple[str, ...] = (
     "system",
     "analysis_workload_ladder",
@@ -61,9 +64,17 @@ def build_inter_ladder_overview_table(inter_long_df: pd.DataFrame) -> pd.DataFra
 
     Returns a display-oriented table with German column labels aligned to the
     RQ1.1 overview style, plus ``analysis_workload_ladder``.
+    Inter metric columns are rounded to ``INTER_SUMMARY_DECIMALS``.
     """
 
     prepared = prepare_inter_ladder_df(inter_long_df)
+    metric_cols = [
+        "Inter-Mean",
+        "Inter-Median",
+        "Inter-Min",
+        "Inter-Max",
+        "Inter-Std",
+    ]
     overview_df = (
         prepared.groupby(
             [
@@ -107,6 +118,7 @@ def build_inter_ladder_overview_table(inter_long_df: pd.DataFrame) -> pd.DataFra
         )
         .reset_index(drop=True)
     )
+    overview_df[metric_cols] = overview_df[metric_cols].round(INTER_SUMMARY_DECIMALS)
     return overview_df
 
 
@@ -119,7 +131,8 @@ def build_inter_per_workload_summary_table(
     violinplot (no separate pipeline artifact). Expects rows for a single
     ``system × analysis_workload_ladder × target_col``. Returns one row per
     Softwaresystem × Target × Modell × CP × Workload-Familie × workload_id.
-    ``Inter-Range`` is ``Inter-Max - Inter-Min``.
+    ``Inter-Range`` is ``Inter-Max - Inter-Min``. Metric columns are rounded
+    to ``INTER_SUMMARY_DECIMALS``.
     """
 
     required = {
@@ -194,6 +207,7 @@ def build_inter_per_workload_summary_table(
     )
     summary_df["workload_id"] = summary_df["workload_id"].astype(str)
     summary_df["Inter-Range"] = summary_df["Inter-Max"] - summary_df["Inter-Min"]
+    summary_df[metric_cols] = summary_df[metric_cols].round(INTER_SUMMARY_DECIMALS)
     return (
         summary_df.sort_values(
             [
