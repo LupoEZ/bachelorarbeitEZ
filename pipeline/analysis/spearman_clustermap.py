@@ -93,8 +93,17 @@ def heatmap_leaf_order_from_ward_links(links) -> list[int]:
     return list(reversed(list(dendro["leaves"])))
 
 
-# Overlay colors for dual-k Ward cuts: primary black, secondary green.
-N_CLUSTERS_OVERLAY_COLORS: tuple[str, str] = ("black", "green")
+# Dual-k Ward overlays: smaller k (coarser) black on top; larger k green under.
+N_CLUSTERS_OVERLAY_COLOR_SMALLER_K = "black"
+N_CLUSTERS_OVERLAY_COLOR_LARGER_K = "#FF8000"
+# Legacy alias: (smaller-k color, larger-k color). Prefer ``n_clusters_overlay_specs``.
+N_CLUSTERS_OVERLAY_COLORS: tuple[str, str] = (
+    N_CLUSTERS_OVERLAY_COLOR_SMALLER_K,
+    N_CLUSTERS_OVERLAY_COLOR_LARGER_K,
+)
+# Relative stroke width vs. caller base linewidth (green finer cut is thicker).
+N_CLUSTERS_OVERLAY_LINEWIDTH_SCALE_SMALLER_K = 1.0
+N_CLUSTERS_OVERLAY_LINEWIDTH_SCALE_LARGER_K = 2.0
 
 
 def normalize_n_clusters_list(
@@ -103,7 +112,7 @@ def normalize_n_clusters_list(
     """Normalize ``n_clusters`` to a list of 1–2 distinct positive ints.
 
     Accepts a single int (backward compatible) or a sequence of length 1 or 2.
-    Values must be ``>= 1`` and unique.
+    Values must be ``>= 1`` and of different size when two are given.
     """
 
     if isinstance(n_clusters, (bool, np.bool_)):
@@ -125,8 +134,50 @@ def normalize_n_clusters_list(
     if any(v < 1 for v in values):
         raise ValueError(f"n_clusters values must be >= 1, got {values}")
     if len(set(values)) != len(values):
-        raise ValueError(f"n_clusters values must be unique, got {values}")
+        raise ValueError(
+            "n_clusters values must be different sizes when two are given, "
+            f"got {values}"
+        )
     return values
+
+
+def n_clusters_overlay_specs(
+    n_clusters: int | Sequence[int],
+) -> list[dict[str, Any]]:
+    """Return draw specs ``{k, color, zorder, linewidth_scale}`` for overlays.
+
+    With one ``k``: black. With two: the larger ``k`` (finer cut) is green at
+    lower z-order with a thicker stroke; the smaller ``k`` (coarser cut) is
+    black at higher z-order so it stays visible on top. Specs are ordered for
+    drawing (ascending z-order). ``linewidth_scale`` multiplies the caller's
+    base linewidth.
+    """
+
+    values = normalize_n_clusters_list(n_clusters)
+    if len(values) == 1:
+        return [
+            {
+                "k": values[0],
+                "color": N_CLUSTERS_OVERLAY_COLOR_SMALLER_K,
+                "zorder": 5,
+                "linewidth_scale": N_CLUSTERS_OVERLAY_LINEWIDTH_SCALE_SMALLER_K,
+            }
+        ]
+    k_small, k_large = sorted(values)
+    return [
+        {
+            "k": k_large,
+            "color": N_CLUSTERS_OVERLAY_COLOR_LARGER_K,
+            "zorder": 3,
+            "linewidth_scale": N_CLUSTERS_OVERLAY_LINEWIDTH_SCALE_LARGER_K,
+        },
+        {
+            "k": k_small,
+            "color": N_CLUSTERS_OVERLAY_COLOR_SMALLER_K,
+            "zorder": 5,
+            "linewidth_scale": N_CLUSTERS_OVERLAY_LINEWIDTH_SCALE_SMALLER_K,
+        },
+    ]
 
 
 def format_n_clusters_slug(n_clusters: int | Sequence[int]) -> str:
@@ -866,8 +917,9 @@ def _draw_ward_heatmap_panel(
     """Draw one Ward dendrogram (left) + masked heatmap; labels optional on right.
 
     If ``n_clusters`` is set (int or sequence of 1–2 ints), L-brackets mark
-    each Ward group on the lower-triangle heatmap. The first cut is black; an
-    optional second cut is green (higher z-order).
+    each Ward group on the lower-triangle heatmap. With two cuts, the larger
+    ``k`` is green with a thicker stroke (under) and the smaller ``k`` is
+    black (on top).
     """
 
     if links is None:
@@ -920,18 +972,21 @@ def _draw_ward_heatmap_panel(
         linewidths=0.0,
     )
     if n_clusters is not None:
-        # Draw primary cut black, optional secondary cut green on top.
-        for cut_idx, k in enumerate(normalize_n_clusters_list(n_clusters)):
+        # Larger k (green, thicker) under; smaller k (black) on top.
+        bracket_base_linewidth = 1.0
+        for spec in n_clusters_overlay_specs(n_clusters):
             spans = group_spans_in_leaf_order(
                 links,
-                n_clusters=k,
+                n_clusters=int(spec["k"]),
                 leaf_order=leaf_order,
             )
             _draw_group_triangle_brackets(
                 ax_heat,
                 spans,
-                color=N_CLUSTERS_OVERLAY_COLORS[cut_idx],
-                zorder=3 + cut_idx,
+                color=str(spec["color"]),
+                linewidth=bracket_base_linewidth
+                * float(spec.get("linewidth_scale", 1.0)),
+                zorder=float(spec["zorder"]),
             )
     ax_heat.set_xlabel("")
     ax_heat.set_ylabel("")
@@ -962,12 +1017,13 @@ def plot_spearman_clustermap_grid(
 
     Each ``panels`` entry needs ``corr_matrix_df`` and ``panel_title``.
     Optional ``links`` reuses a precomputed Ward tree. Optional ``n_clusters``
-    (int or 1–2 ints; per panel or as grid default) draws solid L-brackets per
-    Ward group on the lower triangle (black, then optional green); omit to
-    leave plots unchanged (e.g. RQ1.2). Empty / missing panels leave the cell
-    blank. Per panel: dendrogram left; workload names (if ``show_yticklabels``)
-    on the right of the heatmap. X-ticklabels are always hidden. Without
-    labels, cells are more compact (for large all_workloads matrices).
+    (int or 1–2 distinct ints; per panel or as grid default) draws solid
+    L-brackets per Ward group on the lower triangle (larger ``k`` green,
+    thicker, under; smaller ``k`` black on top); omit to leave plots unchanged
+    (e.g. RQ1.2). Empty / missing panels leave the cell blank. Per panel:
+    dendrogram left; workload names (if ``show_yticklabels``) on the right of
+    the heatmap. X-ticklabels are always hidden. Without labels, cells are
+    more compact (for large all_workloads matrices).
     """
 
     if nrows < 1 or ncols < 1:
