@@ -93,6 +93,48 @@ def heatmap_leaf_order_from_ward_links(links) -> list[int]:
     return list(reversed(list(dendro["leaves"])))
 
 
+# Overlay colors for dual-k Ward cuts: primary black, secondary green.
+N_CLUSTERS_OVERLAY_COLORS: tuple[str, str] = ("black", "green")
+
+
+def normalize_n_clusters_list(
+    n_clusters: int | Sequence[int],
+) -> list[int]:
+    """Normalize ``n_clusters`` to a list of 1–2 distinct positive ints.
+
+    Accepts a single int (backward compatible) or a sequence of length 1 or 2.
+    Values must be ``>= 1`` and unique.
+    """
+
+    if isinstance(n_clusters, (bool, np.bool_)):
+        raise TypeError(
+            f"n_clusters must be int or sequence of ints, got {type(n_clusters)}"
+        )
+    if isinstance(n_clusters, (int, np.integer)):
+        values = [int(n_clusters)]
+    elif isinstance(n_clusters, Sequence) and not isinstance(n_clusters, (str, bytes)):
+        values = [int(v) for v in n_clusters]
+    else:
+        raise TypeError(
+            f"n_clusters must be int or sequence of ints, got {type(n_clusters)}"
+        )
+    if not (1 <= len(values) <= 2):
+        raise ValueError(
+            f"n_clusters must contain 1 or 2 values, got {len(values)}: {values}"
+        )
+    if any(v < 1 for v in values):
+        raise ValueError(f"n_clusters values must be >= 1, got {values}")
+    if len(set(values)) != len(values):
+        raise ValueError(f"n_clusters values must be unique, got {values}")
+    return values
+
+
+def format_n_clusters_slug(n_clusters: int | Sequence[int]) -> str:
+    """Filename slug for one or two k values, e.g. ``k8`` or ``k4_k8``."""
+
+    return "_".join(f"k{k}" for k in normalize_n_clusters_list(n_clusters))
+
+
 def group_spans_in_leaf_order(
     links,
     *,
@@ -151,6 +193,7 @@ def _draw_group_triangle_brackets(
     color: str = "black",
     linestyle: str = "-",
     linewidth: float = 1.0,
+    zorder: float = 3,
 ) -> None:
     """Draw solid L-brackets for each group on the lower-triangle heatmap.
 
@@ -195,7 +238,7 @@ def _draw_group_triangle_brackets(
             linestyle=linestyle,
             linewidth=linewidth,
             solid_capstyle="butt",
-            zorder=3,
+            zorder=zorder,
             clip_on=True,
         )
         # Horizontal: diagonal corner of Y -> lower-left corner of the block
@@ -206,7 +249,7 @@ def _draw_group_triangle_brackets(
             linestyle=linestyle,
             linewidth=linewidth,
             solid_capstyle="butt",
-            zorder=3,
+            zorder=zorder,
             clip_on=True,
         )
 
@@ -818,13 +861,13 @@ def _draw_ward_heatmap_panel(
     panel_title: str,
     links=None,
     show_yticklabels: bool = True,
-    n_clusters: int | None = None,
+    n_clusters: int | Sequence[int] | None = None,
 ) -> Any:
     """Draw one Ward dendrogram (left) + masked heatmap; labels optional on right.
 
-    If ``n_clusters`` is set, solid black L-brackets mark each Ward group on
-    the lower-triangle heatmap (vertical from the diagonal down, horizontal
-    from the diagonal left, each spanning the group size).
+    If ``n_clusters`` is set (int or sequence of 1–2 ints), L-brackets mark
+    each Ward group on the lower-triangle heatmap. The first cut is black; an
+    optional second cut is green (higher z-order).
     """
 
     if links is None:
@@ -877,12 +920,19 @@ def _draw_ward_heatmap_panel(
         linewidths=0.0,
     )
     if n_clusters is not None:
-        spans = group_spans_in_leaf_order(
-            links,
-            n_clusters=int(n_clusters),
-            leaf_order=leaf_order,
-        )
-        _draw_group_triangle_brackets(ax_heat, spans)
+        # Draw primary cut black, optional secondary cut green on top.
+        for cut_idx, k in enumerate(normalize_n_clusters_list(n_clusters)):
+            spans = group_spans_in_leaf_order(
+                links,
+                n_clusters=k,
+                leaf_order=leaf_order,
+            )
+            _draw_group_triangle_brackets(
+                ax_heat,
+                spans,
+                color=N_CLUSTERS_OVERLAY_COLORS[cut_idx],
+                zorder=3 + cut_idx,
+            )
     ax_heat.set_xlabel("")
     ax_heat.set_ylabel("")
     ax_heat.set_title(panel_title, fontsize=11)
@@ -903,7 +953,7 @@ def plot_spearman_clustermap_grid(
     ncols: int,
     context: str | None = None,
     show_yticklabels: bool = True,
-    n_clusters: int | None = None,
+    n_clusters: int | Sequence[int] | None = None,
     save_path: Path | None = None,
     show: bool = True,
     dpi: int = 200,
@@ -912,12 +962,12 @@ def plot_spearman_clustermap_grid(
 
     Each ``panels`` entry needs ``corr_matrix_df`` and ``panel_title``.
     Optional ``links`` reuses a precomputed Ward tree. Optional ``n_clusters``
-    (per panel or as grid default) draws solid L-brackets per Ward group on
-    the lower triangle; omit to leave plots unchanged (e.g. RQ1.2). Empty /
-    missing panels leave the cell blank. Per panel: dendrogram left; workload
-    names (if ``show_yticklabels``) on the right of the heatmap. X-ticklabels
-    are always hidden. Without labels, cells are more compact (for large
-    all_workloads matrices).
+    (int or 1–2 ints; per panel or as grid default) draws solid L-brackets per
+    Ward group on the lower triangle (black, then optional green); omit to
+    leave plots unchanged (e.g. RQ1.2). Empty / missing panels leave the cell
+    blank. Per panel: dendrogram left; workload names (if ``show_yticklabels``)
+    on the right of the heatmap. X-ticklabels are always hidden. Without
+    labels, cells are more compact (for large all_workloads matrices).
     """
 
     if nrows < 1 or ncols < 1:
@@ -977,9 +1027,7 @@ def plot_spearman_clustermap_grid(
             panel_title=str(panel.get("panel_title", "")),
             links=panel.get("links"),
             show_yticklabels=show_yticklabels,
-            n_clusters=(
-                None if panel_n_clusters is None else int(panel_n_clusters)
-            ),
+            n_clusters=panel_n_clusters,
         )
 
     cax = fig.add_subplot(outer[:, -1])

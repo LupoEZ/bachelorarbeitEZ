@@ -32,7 +32,7 @@ import platform
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -1790,6 +1790,7 @@ def _draw_kld_group_rectangles(
     *,
     color: str = "black",
     linewidth: float = 1.0,
+    zorder: float = 4,
 ) -> None:
     """Draw group rectangles on a seaborn KLD heatmap (cell ``i`` in ``[i, i+1]``).
 
@@ -1829,7 +1830,7 @@ def _draw_kld_group_rectangles(
                 edgecolor=color,
                 linewidth=linewidth,
                 linestyle="-",
-                zorder=4,
+                zorder=zorder,
                 clip_on=True,
             )
         )
@@ -1844,6 +1845,7 @@ def plot_kld_heatmap(
     show: bool = True,
     dpi: int = 200,
     group_spans: Sequence[tuple[int, int]] | None = None,
+    group_overlays: Sequence[Mapping[str, Any]] | None = None,
     annot: bool = True,
     show_xticklabels: bool = True,
     show_yticklabels: bool = True,
@@ -1857,8 +1859,11 @@ def plot_kld_heatmap(
 
     Defaults match the classic annotated single-heatmap style (RQ1.1
     ``plot_kld_heatmap`` callers). Optional ``group_spans`` draws black
-    rectangles around contiguous workload blocks. Label/annotation flags let
-    callers switch to the dense all-workload look (no numbers / no tick labels).
+    rectangles around contiguous workload blocks. Optional ``group_overlays``
+    draws multiple span sets (each mapping needs ``spans``; optional ``color``,
+    ``linewidth``, ``zorder``) and takes precedence over ``group_spans``.
+    Label/annotation flags let callers switch to the dense all-workload look
+    (no numbers / no tick labels).
     """
 
     if matrix_df.empty:
@@ -1866,6 +1871,10 @@ def plot_kld_heatmap(
     if matrix_df.isna().any().any():
         missing = int(matrix_df.isna().sum().sum())
         raise ValueError(f"Cannot plot KLD matrix with {missing} NaN cells.")
+    if group_overlays is not None and group_spans is not None:
+        raise ValueError(
+            "Pass either group_overlays or group_spans, not both."
+        )
 
     fig_width = max(7.0, 0.5 * matrix_df.shape[1])
     fig_height = max(6.0, 0.45 * matrix_df.shape[0])
@@ -1887,7 +1896,17 @@ def plot_kld_heatmap(
         yticklabels=show_yticklabels,
         cbar_kws={"label": "KLD"},
     )
-    if group_spans is not None:
+    if group_overlays is not None:
+        for overlay_idx, overlay in enumerate(group_overlays):
+            spans = overlay["spans"]
+            _draw_kld_group_rectangles(
+                ax,
+                spans,
+                color=str(overlay.get("color", "black")),
+                linewidth=float(overlay.get("linewidth", group_linewidth)),
+                zorder=float(overlay.get("zorder", 4 + overlay_idx)),
+            )
+    elif group_spans is not None:
         _draw_kld_group_rectangles(
             ax,
             group_spans,
