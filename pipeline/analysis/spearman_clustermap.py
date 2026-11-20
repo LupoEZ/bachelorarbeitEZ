@@ -5,7 +5,7 @@ Reusable plotting helpers for correlation matrices produced by
 
 - Lesoil-style upper-triangle mask in Ward leaf order (clustermaps)
 - Fixed-order heatmaps without dendrogram reorder (RQ2.1 ladder checks)
-- Single all-workload heatmaps in ladder order with ladder rectangles (RQ2.1)
+- Single all-workload heatmaps in ladder order with triangle brackets (RQ2.1)
 - Single clustermaps (RQ1.3 save/show) and multi-panel grids (RQ1.2)
 - Optional Inter Model×CP corr-matrix CSV export next to RQ1.2 figures
 - Horizontal Lesoil-style correlation + p-value summary tables
@@ -31,7 +31,6 @@ import seaborn as sns
 from IPython.display import FileLink, display
 from matplotlib.colors import Normalize
 from matplotlib.cm import ScalarMappable
-from matplotlib.patches import Rectangle
 from scipy.cluster.hierarchy import cut_tree, dendrogram, leaves_list
 
 from analysis.config_code_scatter_plots import (
@@ -467,56 +466,6 @@ def _draw_fixed_order_heatmap_panel(
     return ax_heat
 
 
-def _draw_corr_group_rectangles(
-    ax: Any,
-    spans: Sequence[tuple[int, int]],
-    *,
-    color: str = "black",
-    linewidth: float = 2.0,
-) -> None:
-    """Draw group rectangles on a seaborn corr heatmap (cell ``i`` in ``[i, i+1]``).
-
-    Spans are half-open ``[start, end)`` in the plotted row/column order. Border
-    sides are inset by ~1 screen pixel so strokes stay visible (same idea as KLD).
-    """
-
-    x_max = float(max(ax.get_xlim()))
-    y_max = float(max(ax.get_ylim()))
-    n_edge = max(x_max, y_max)
-    dx_px, dy_px = _pixel_offsets_in_data(ax, pixels=1.0)
-
-    for start, end in spans:
-        if end <= start:
-            continue
-        x0 = float(start)
-        y0 = float(start)
-        x1 = float(end)
-        y1 = float(end)
-        if start == 0:
-            x0 += dx_px
-            y0 += dy_px
-        if abs(float(end) - n_edge) < 1e-9:
-            x1 -= dx_px
-            y1 -= dy_px
-        width = x1 - x0
-        height = y1 - y0
-        if width <= 0.0 or height <= 0.0:
-            continue
-        ax.add_patch(
-            Rectangle(
-                (x0, y0),
-                width,
-                height,
-                fill=False,
-                edgecolor=color,
-                linewidth=linewidth,
-                linestyle="-",
-                zorder=4,
-                clip_on=True,
-            )
-        )
-
-
 def plot_spearman_heatmap_with_group_spans(
     corr_matrix_df: pd.DataFrame,
     *,
@@ -532,9 +481,10 @@ def plot_spearman_heatmap_with_group_spans(
     """Plot one fixed-order Spearman heatmap (Lesoil upper-triangle mask).
 
     ``corr_matrix_df`` must already be in the desired row/column order.
-    Optional ``group_spans`` draw ladder rectangles on the lower triangle
-    (``draw_group_spans=True``). Right-side workload labels get a dedicated
-    gutter so they do not collide with the colorbar.
+    Optional ``group_spans`` draw L-brackets on the lower triangle
+    (``draw_group_spans=True``), matching RQ1.3 Ward group outlines but for
+    fixed ladder blocks. Right-side workload labels get a dedicated gutter so
+    they do not collide with the colorbar.
     """
 
     if corr_matrix_df.empty or corr_matrix_df.shape[0] < 2:
@@ -612,7 +562,8 @@ def plot_spearman_heatmap_with_group_spans(
         ax.set_yticklabels([])
 
     if draw_group_spans and group_spans:
-        _draw_corr_group_rectangles(
+        # Same L-brackets as RQ1.3 Ward panels; spans come from ladder order.
+        _draw_group_triangle_brackets(
             ax, group_spans, linewidth=group_linewidth
         )
 
@@ -1930,7 +1881,7 @@ def show_spearman_uncertainty_heatmap_all_ladders(
     """One all-workload Inter Spearman heatmap in ladder order + summary table.
 
     Loads the persisted RQ1.3 ``all_workloads`` / uncertainty matrices, reorders
-    by ``order_workloads_by_ladder``, draws ladder rectangles on the visible
+    by ``order_workloads_by_ladder``, draws ladder L-brackets on the visible
     (lower) triangle, and displays a Ladder×Scope (``all``/``adj``) summary.
     """
 
