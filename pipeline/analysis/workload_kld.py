@@ -2513,7 +2513,7 @@ def plot_persisted_kld_heatmap_grids_by_ladder(
     figure_root: Path | None = None,
     systems: list[str] | tuple[str, ...] | None = None,
     dpi: int = 200,
-    group_linewidth: float = 2.0,
+    group_linewidth: float = 8.0,
     summary_df: pd.DataFrame | None = None,
 ) -> list[Path]:
     """One all-workload KLD heatmap per system×target×model×cp (ladder-ordered).

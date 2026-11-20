@@ -8,6 +8,7 @@ postgresql/xz; plotting orchestration stays in the calling notebook.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Sequence
 
@@ -18,6 +19,8 @@ import seaborn as sns
 from IPython.display import display
 
 from analysis.spearman_workload_correlation import slugify_path_part
+
+_EW8_PERCENT_PATTERN = re.compile(r"^ew8_p(?P<pct>\d{3})$")
 
 # Display / CSV precision for Inter summary metrics (Mean, quantiles, …).
 INTER_SUMMARY_DECIMALS: int = 3
@@ -41,6 +44,44 @@ _KDE_MODEL_CP_GRID_PANELS: tuple[tuple[str, str, str, str], ...] = (
     ("random_forest", "cv_plus", "Random Forest", "CV+"),
     ("random_forest", "split_localized", "Random Forest", "Split-Localized"),
 )
+
+
+def _ew8_workload_percent(workload_id: str) -> int | None:
+    """Return enwik8 keep-percent for ``ew8`` / ``ew8_pXXX``, else ``None``."""
+
+    if workload_id == "ew8":
+        return 100
+    match = _EW8_PERCENT_PATTERN.fullmatch(workload_id)
+    if match is None:
+        return None
+    return int(match.group("pct"))
+
+
+def order_workload_ids_within_ladder(workload_ids: Sequence[str]) -> list[str]:
+    """Order workload ids for side-by-side ladder plots (e.g. violins).
+
+    Lexicographic order is fine for most ladders. For enwik8 variants the bare
+    corpus ``ew8`` is 100% and must follow ``ew8_p010`` … ``ew8_p090`` instead
+    of sorting before them.
+    """
+
+    unique_ids = list(dict.fromkeys(str(workload_id) for workload_id in workload_ids))
+    ew8_ids = [
+        workload_id
+        for workload_id in unique_ids
+        if _ew8_workload_percent(workload_id) is not None
+    ]
+    other_ids = [
+        workload_id for workload_id in unique_ids if workload_id not in set(ew8_ids)
+    ]
+    ew8_ordered = sorted(
+        ew8_ids,
+        key=lambda workload_id: (
+            int(_ew8_workload_percent(workload_id) or 0),
+            workload_id,
+        ),
+    )
+    return sorted(other_ids) + ew8_ordered
 
 
 def prepare_inter_ladder_df(inter_long_df: pd.DataFrame) -> pd.DataFrame:
@@ -318,7 +359,8 @@ def plot_inter_violins_for_system_by_ladder(
 
     Panel order (top → bottom): Lasso/CV+, RF/CV+, Lasso/Split-Localized,
     RF/Split-Localized. Shared y-axis across panels. One violin per
-    ``workload_id`` inside the ladder. Grid tables reuse matching rows from
+    ``workload_id`` inside the ladder (enwik8: ``ew8_p010`` … ``ew8_p090``,
+    then full ``ew8``). Grid tables reuse matching rows from
     ``overview_df`` (tabellarische Inter-Uebersicht).
 
     When ``connect_medians`` is True, each panel also draws a line through the
@@ -371,7 +413,7 @@ def plot_inter_violins_for_system_by_ladder(
         if scope_data_df.empty:
             continue
 
-        workload_order = sorted(
+        workload_order = order_workload_ids_within_ladder(
             scope_data_df["workload_id"].astype(str).unique().tolist()
         )
         panel_frames: list[pd.DataFrame] = []
