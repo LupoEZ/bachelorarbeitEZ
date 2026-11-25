@@ -472,7 +472,7 @@ def plot_spearman_heatmap_with_group_spans(
     title: str,
     group_spans: Sequence[tuple[int, int]] | None = None,
     show_yticklabels: bool = True,
-    group_linewidth: float = 2.0,
+    group_linewidth: float = 4.0,
     draw_group_spans: bool = True,
     save_path: Path | None = None,
     show: bool = True,
@@ -1875,7 +1875,7 @@ def show_spearman_uncertainty_heatmap_all_ladders(
     workload_to_ladder: Mapping[str, str | Sequence[str]],
     spearman_output_dir: Path,
     show_yticklabels: bool = True,
-    group_linewidth: float = 2.0,
+    group_linewidth: float = 4.0,
     save_path: Path | None = None,
 ) -> pd.DataFrame | None:
     """One all-workload Inter Spearman heatmap in ladder order + summary table.

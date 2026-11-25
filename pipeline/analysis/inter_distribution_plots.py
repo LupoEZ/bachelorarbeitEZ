@@ -2,8 +2,9 @@
 
 Builds tabular Inter overviews and renders ladder-scoped distribution figures
 per ``system × analysis_workload_ladder × target_col``. Violins use a vertical
-4×1 Model×CP grid; KDEs use a 2×2 Model×CP grid (RQ1.1 layout). Intended for
-postgresql/xz; plotting orchestration stays in the calling notebook.
+4×1 Model×CP grid with shared deep style (``plot_inter_category_violin``)
+and y-limits ``[0, data-max·1.05]``; KDEs use a 2×2 Model×CP grid (RQ1.1 layout).
+Intended for postgresql/xz; plotting orchestration stays in the calling notebook.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 from IPython.display import display
+from matplotlib.axes import Axes
 
 from analysis.spearman_workload_correlation import slugify_path_part
 
@@ -307,6 +309,151 @@ def _resolve_split_localized_cp(cp_methods: pd.Series) -> str:
     )
 
 
+# Shared Inter-violin look (supervisor Explore style, adapted for light bg):
+# deep hue per category, filled bodies; Seaborn defaults for width/inner/linewidth.
+INTER_VIOLIN_PALETTE: str = "deep"
+INTER_VIOLIN_METRIC_LABEL: str = "PIW"
+_MODEL_CP_GRID_ROW_LABELS: tuple[str, str] = (
+    "Lasso-Regression",
+    "Random Forest",
+)
+_MODEL_CP_GRID_COL_LABELS: tuple[str, str] = (
+    "CV+",
+    "Split-Localized-CP",
+)
+
+
+def plot_inter_category_violin(
+    data: pd.DataFrame,
+    *,
+    x_col: str,
+    y_col: str = "Inter",
+    order: Sequence[str] | None = None,
+    ax: Axes | None = None,
+) -> Axes:
+    """Draw one Inter violin panel with the shared BA visual style.
+
+    Categories on ``x_col`` get distinct deep fills via ``hue=x_col``. Layout
+    and axis scaling stay with the caller.
+    """
+
+    plot_kwargs: dict[str, object] = {
+        "data": data,
+        "x": x_col,
+        "y": y_col,
+        "hue": x_col,
+        "fill": True,
+        "palette": INTER_VIOLIN_PALETTE,
+        "legend": False,
+        "dodge": False,
+        "ax": ax,
+    }
+    if order is not None:
+        plot_kwargs["order"] = list(order)
+        plot_kwargs["hue_order"] = list(order)
+    return sns.violinplot(**plot_kwargs)
+
+
+def shared_inter_ylim_from_values(
+    values: np.ndarray | Sequence[float],
+    *,
+    pad_frac: float = 0.05,
+) -> tuple[float, float]:
+    """Return shared y-limits as ``[0, data_max · (1 + pad_frac)]``."""
+
+    finite = np.asarray(values, dtype=float)
+    finite = finite[np.isfinite(finite)]
+    if finite.size == 0:
+        raise ValueError("No finite Inter values for shared y-limits.")
+
+    y_max = float(np.nanmax(finite))
+    if not np.isfinite(y_max) or y_max < 0.0:
+        raise ValueError(f"Invalid Inter data max for shared y-limits: {y_max}")
+    if y_max == 0.0:
+        y_top = pad_frac if pad_frac > 0.0 else 1e-6
+    else:
+        y_top = y_max * (1.0 + pad_frac)
+    return 0.0, y_top
+
+
+def apply_shared_inter_ylim(
+    axes: Sequence[Axes],
+    values: np.ndarray | Sequence[float],
+    *,
+    pad_frac: float = 0.05,
+) -> tuple[float, float]:
+    """Set all axes in a grid to the same Inter y-limits ``[0, max·(1+pad)]``."""
+
+    y_min, y_max = shared_inter_ylim_from_values(values, pad_frac=pad_frac)
+    axes_list = list(axes)
+    if not axes_list:
+        raise ValueError("apply_shared_inter_ylim requires at least one axis.")
+    axes_list[0].set_ylim(y_min, y_max)
+    return y_min, y_max
+
+
+def label_model_cp_violin_grid_2x2(
+    axes: np.ndarray | Sequence[Sequence[Axes]],
+    *,
+    fig: plt.Figure | None = None,
+    row_labels: Sequence[str] = _MODEL_CP_GRID_ROW_LABELS,
+    col_labels: Sequence[str] = _MODEL_CP_GRID_COL_LABELS,
+    metric_label: str = INTER_VIOLIN_METRIC_LABEL,
+    metric_labelpad: float = 4.0,
+    model_to_metric_gap_points: float = 8.0,
+) -> None:
+    """Label a 2×2 Model×CP violin grid without a figure suptitle.
+
+    Top row gets column headers (``CV+`` / ``Split-Localized-CP``). Left column
+    shows ``metric_label`` (``PIW``) as y-label plus vertical row labels
+    (``Lasso-Regression`` / ``Random Forest``).
+
+    Spacing (points):
+    - ``metric_labelpad``: gap between ``PIW`` and the y-axis spine
+    - ``model_to_metric_gap_points``: minimum gap between model title and ``PIW``
+      (model label is anchored to the left edge of the y-label)
+    """
+
+    _ = fig  # call sites may pass fig; spacing is point-based via the y-label
+    axes_arr = np.asarray(axes, dtype=object)
+    if axes_arr.shape != (2, 2):
+        raise ValueError(
+            f"label_model_cp_violin_grid_2x2 expects axes shape (2, 2), "
+            f"got {axes_arr.shape}."
+        )
+    if len(row_labels) != 2 or len(col_labels) != 2:
+        raise ValueError("row_labels and col_labels must each have length 2.")
+
+    for col_idx, col_label in enumerate(col_labels):
+        axes_arr[0, col_idx].set_title(col_label)
+        axes_arr[1, col_idx].set_title("")
+
+    for row_idx in range(2):
+        for col_idx in range(2):
+            ax = axes_arr[row_idx, col_idx]
+            if col_idx == 0:
+                ax.set_ylabel(metric_label, labelpad=metric_labelpad)
+            else:
+                ax.set_ylabel("")
+
+    for row_idx, row_label in enumerate(row_labels):
+        ax = axes_arr[row_idx, 0]
+        # Anchor to PIW's left edge so the model↔PIW gap stays constant
+        # across panels with different tick-label widths.
+        ax.annotate(
+            row_label,
+            xy=(0.0, 0.5),
+            xycoords=ax.yaxis.label,
+            xytext=(-model_to_metric_gap_points, 0.0),
+            textcoords="offset points",
+            rotation=90,
+            va="center",
+            ha="right",
+            fontsize=12,
+            annotation_clip=False,
+        )
+
+
 def _slice_overview_for_grid(
     overview_df: pd.DataFrame,
     *,
@@ -358,10 +505,12 @@ def plot_inter_violins_for_system_by_ladder(
     """Violinplots in a 4×1 Model×CP grid per ladder×target.
 
     Panel order (top → bottom): Lasso/CV+, RF/CV+, Lasso/Split-Localized,
-    RF/Split-Localized. Shared y-axis across panels. One violin per
-    ``workload_id`` inside the ladder (enwik8: ``ew8_p010`` … ``ew8_p090``,
-    then full ``ew8``). Grid tables reuse matching rows from
-    ``overview_df`` (tabellarische Inter-Uebersicht).
+    RF/Split-Localized. Shared y-axis across panels (``[0, data-max·1.05]``).
+    One violin per ``workload_id`` inside the ladder (enwik8: ``ew8_p010`` …
+    ``ew8_p090``, then full ``ew8``). Visual style via
+    ``plot_inter_category_violin`` (deep fill per category). No figure
+    suptitle; panel titles keep ``Modell | CP``. Grid tables reuse matching
+    rows from ``overview_df`` (tabellarische Inter-Uebersicht).
 
     When ``connect_medians`` is True, each panel also draws a line through the
     Inter median of every violin (left → right) to ease visual median comparison.
@@ -457,12 +606,8 @@ def plot_inter_violins_for_system_by_ladder(
             sharey=True,
             constrained_layout=True,
         )
-        fig.suptitle(
-            "Violinplot prozentualer Intervallbreiten | "
-            f"{scope.system} | {scope.analysis_workload_ladder} | {scope.target_col}",
-            fontsize=13,
-        )
 
+        panel_inter_values: list[np.ndarray] = []
         for ax, panel_df, (_, _, model_label, cp_label) in zip(
             axes, panel_frames, panel_specs
         ):
@@ -477,17 +622,14 @@ def plot_inter_violins_for_system_by_ladder(
                     transform=ax.transAxes,
                 )
                 ax.set_xticks([])
-                ax.set_ylabel("Inter")
+                ax.set_ylabel(INTER_VIOLIN_METRIC_LABEL)
                 continue
 
-            sns.violinplot(
-                data=panel_df,
-                x="workload_id",
-                y="Inter",
+            panel_inter_values.append(panel_df["Inter"].to_numpy())
+            plot_inter_category_violin(
+                panel_df,
+                x_col="workload_id",
                 order=workload_order,
-                inner="box",
-                density_norm="width",
-                linewidth=1,
                 ax=ax,
             )
             if connect_medians:
@@ -509,19 +651,14 @@ def plot_inter_violins_for_system_by_ladder(
                     zorder=5,
                 )
             ax.set_xlabel("")
-            ax.set_ylabel("Inter")
+            ax.set_ylabel(INTER_VIOLIN_METRIC_LABEL)
             ax.tick_params(axis="x", labelrotation=45)
             for tick in ax.get_xticklabels():
                 tick.set_ha("right")
 
-        # Align shared y-lim across all panels (including empty ones).
-        y_max = 0.0
-        for ax in axes:
-            _, top = ax.get_ylim()
-            if np.isfinite(top):
-                y_max = max(y_max, float(top))
-        if y_max > 0.0:
-            axes[0].set_ylim(0.0, y_max * 1.05)
+        # Align shared y-lim across all panels: data min/max ±5%.
+        if panel_inter_values:
+            apply_shared_inter_ylim(axes, np.concatenate(panel_inter_values))
 
         axes[-1].set_xlabel("Workload-ID")
         if out_dir is not None:
