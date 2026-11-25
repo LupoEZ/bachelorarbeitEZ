@@ -3,7 +3,8 @@
 Builds tabular Inter overviews and renders ladder-scoped distribution figures
 per ``system × analysis_workload_ladder × target_col``. Violins use a vertical
 4×1 Model×CP grid with shared deep style (``plot_inter_category_violin``)
-and y-limits ``[0, data-max·1.05]``; KDEs use a 2×2 Model×CP grid (RQ1.1 layout).
+and y-limits ``[0, data-max·1.05]``; KDEs use a 2×2 Model×CP grid (RQ1.1 layout,
+shared panel labels, ``palette="deep"``, x-label ``PIW``).
 Intended for postgresql/xz; plotting orchestration stays in the calling notebook.
 """
 
@@ -706,10 +707,12 @@ def plot_inter_kdes_for_system_by_ladder(
 ) -> list[Path]:
     """KDE plots in a 2×2 Model×CP grid per ladder×target (RQ1.1 layout).
 
-    Visual style follows RQ1.1 (filled KDE, ``cut=0``, clipped to shared x-lim).
-    Layout: Lasso top / RF bottom; CV+ left / Split-Localized right.
-    Shared y-lim is derived from all panels except Lasso/CV+ and then applied
-    to the whole grid. Grid tables reuse matching rows from ``overview_df``.
+    Visual style follows RQ1.1 (filled KDE, ``palette="deep"``, ``cut=0``,
+    clipped to shared x-lim). No figure suptitle; panel labels match the
+    shared 2×2 helper (CP titles on top, vertical model titles on the left,
+    y-label ``Dichte``, x-label ``PIW``). Shared y-lim is derived from all
+    four panels (including Lasso/CV+) and then applied to the whole grid.
+    Grid tables reuse matching rows from ``overview_df``.
 
     If ``figure_dir`` is set, each figure is written as PNG:
     ``kde_{system}_{ladder}_{target}.png``.
@@ -730,9 +733,6 @@ def plot_inter_kdes_for_system_by_ladder(
         )
         for model_key, cp_kind, model_label, cp_label in _KDE_MODEL_CP_GRID_PANELS
     ]
-    # Row-major index 0 is Lasso/CV+; y-scale uses the other three panels.
-    y_scale_panel_indices = (1, 2, 3)
-
     scope_df = (
         system_df[list(_MODEL_CP_GRID_SCOPE_COLS)]
         .drop_duplicates()
@@ -741,10 +741,7 @@ def plot_inter_kdes_for_system_by_ladder(
     )
     print(f"Anzahl Plot-Kombinationen ({system_name}): {len(scope_df)}")
     print(f"Split-Localized-Variante: {split_localized_method}")
-    print(
-        "Y-Achsen-Skalierung ohne Lasso/CV+ "
-        "(Referenz: Lasso/Split-Localized, RF/CV+, RF/Split-Localized)."
-    )
+    print("Y-Achsen-Skalierung gemeinsam über alle 4 Panels (inkl. Lasso/CV+).")
 
     out_dir = Path(figure_dir) if figure_dir is not None else None
     if out_dir is not None:
@@ -807,24 +804,18 @@ def plot_inter_kdes_for_system_by_ladder(
             ncols=2,
             figsize=(16, 10),
             sharex=True,
-            # Independent y during draw so Lasso/CV+ spikes do not inflate others.
+            # Independent y during draw; shared ylim applied after all panels.
             sharey=False,
             constrained_layout=True,
-        )
-        fig.suptitle(
-            "KDE prozentualer Intervallbreiten | "
-            f"{scope.system} | {scope.analysis_workload_ladder} | {scope.target_col}",
-            fontsize=13,
         )
 
         legend_handles = None
         legend_labels = None
-        for panel_idx, (panel_df, (_, _, model_label, cp_label)) in enumerate(
+        for panel_idx, (panel_df, (_, _, _model_label, _cp_label)) in enumerate(
             zip(panel_frames, panel_specs)
         ):
             row_idx, col_idx = divmod(panel_idx, 2)
             ax = axes[row_idx, col_idx]
-            ax.set_title(f"{model_label} | {cp_label}")
             if panel_df.empty:
                 ax.text(
                     0.5,
@@ -834,6 +825,7 @@ def plot_inter_kdes_for_system_by_ladder(
                     va="center",
                     transform=ax.transAxes,
                 )
+                ax.set_xlabel(INTER_VIOLIN_METRIC_LABEL if row_idx == 1 else "")
                 continue
 
             create_legend = legend_handles is None
@@ -847,6 +839,7 @@ def plot_inter_kdes_for_system_by_ladder(
                 common_norm=False,
                 cut=0,
                 clip=(x_min, x_max),
+                palette=INTER_VIOLIN_PALETTE,
                 warn_singular=False,
                 legend=create_legend,
                 ax=ax,
@@ -857,18 +850,15 @@ def plot_inter_kdes_for_system_by_ladder(
                 legend_labels = [text.get_text() for text in legend.texts]
                 legend.remove()
 
-            ax.set_xlabel(
-                "Prozentuale Intervallbreite (Inter)" if row_idx == 1 else ""
-            )
-            ax.set_ylabel("Dichte" if col_idx == 0 else "")
+            ax.set_xlabel(INTER_VIOLIN_METRIC_LABEL if row_idx == 1 else "")
 
+        label_model_cp_violin_grid_2x2(axes, fig=fig, metric_label="Dichte")
         axes[0, 0].set_xlim(x_min, x_max)
 
-        # Shared y-lim from panels without Lasso/CV+; apply to the whole grid.
+        # Shared y-lim from all panels (including Lasso/CV+).
         y_max = 0.0
-        for panel_idx in y_scale_panel_indices:
-            row_idx, col_idx = divmod(panel_idx, 2)
-            _, top = axes[row_idx, col_idx].get_ylim()
+        for ax in axes.flat:
+            _, top = ax.get_ylim()
             if np.isfinite(top):
                 y_max = max(y_max, float(top))
         if y_max > 0.0:
@@ -879,17 +869,15 @@ def plot_inter_kdes_for_system_by_ladder(
             axes[0, 1].legend(
                 legend_handles,
                 legend_labels,
-                title="workload_id",
-                loc="upper left",
-                bbox_to_anchor=(1.02, 1.0),
-                borderaxespad=0.0,
+                title="Workload-ID",
+                loc="upper right",
                 frameon=True,
             )
 
         print(
             f"x-lim [0, P{x_percentile:g}={x_max:.4g}] | "
             f"{n_above_px} Werte ({pct_above_px:.1f}%) oberhalb ausgeblendet | "
-            f"y-lim aus Panels ohne Lasso/CV+"
+            f"y-lim aus allen 4 Panels (inkl. Lasso/CV+)"
         )
         if out_dir is not None:
             save_path = out_dir / (
