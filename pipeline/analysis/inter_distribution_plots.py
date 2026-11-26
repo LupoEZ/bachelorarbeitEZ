@@ -399,20 +399,24 @@ def label_model_cp_violin_grid_2x2(
     fig: plt.Figure | None = None,
     row_labels: Sequence[str] = _MODEL_CP_GRID_ROW_LABELS,
     col_labels: Sequence[str] = _MODEL_CP_GRID_COL_LABELS,
-    metric_label: str = INTER_VIOLIN_METRIC_LABEL,
+    metric_label: str | None = INTER_VIOLIN_METRIC_LABEL,
     metric_labelpad: float = 4.0,
     model_to_metric_gap_points: float = 8.0,
 ) -> None:
-    """Label a 2×2 Model×CP violin grid without a figure suptitle.
+    """Label a 2×2 Model×CP grid without a figure suptitle.
 
     Top row gets column headers (``CV+`` / ``Split-Localized-CP``). Left column
-    shows ``metric_label`` (``PIW``) as y-label plus vertical row labels
-    (``Lasso-Regression`` / ``Random Forest``).
+    gets vertical row labels (``Lasso-Regression`` / ``Random Forest``).
+
+    If ``metric_label`` is set (default ``PIW`` for violin grids), it is drawn as
+    the left-column y-label and model titles are anchored to its left edge. Pass
+    ``metric_label=None`` for heatmap-style grids (no metric y-label; model
+    titles are anchored to the axes).
 
     Spacing (points):
-    - ``metric_labelpad``: gap between ``PIW`` and the y-axis spine
-    - ``model_to_metric_gap_points``: minimum gap between model title and ``PIW``
-      (model label is anchored to the left edge of the y-label)
+    - ``metric_labelpad``: gap between metric y-label and the y-axis spine
+    - ``model_to_metric_gap_points``: gap left of the metric label (or axes when
+      ``metric_label`` is ``None``)
     """
 
     _ = fig  # call sites may pass fig; spacing is point-based via the y-label
@@ -432,27 +436,41 @@ def label_model_cp_violin_grid_2x2(
     for row_idx in range(2):
         for col_idx in range(2):
             ax = axes_arr[row_idx, col_idx]
-            if col_idx == 0:
+            if col_idx == 0 and metric_label is not None:
                 ax.set_ylabel(metric_label, labelpad=metric_labelpad)
             else:
                 ax.set_ylabel("")
 
     for row_idx, row_label in enumerate(row_labels):
         ax = axes_arr[row_idx, 0]
-        # Anchor to PIW's left edge so the model↔PIW gap stays constant
-        # across panels with different tick-label widths.
-        ax.annotate(
-            row_label,
-            xy=(0.0, 0.5),
-            xycoords=ax.yaxis.label,
-            xytext=(-model_to_metric_gap_points, 0.0),
-            textcoords="offset points",
-            rotation=90,
-            va="center",
-            ha="right",
-            fontsize=12,
-            annotation_clip=False,
-        )
+        if metric_label is not None:
+            # Anchor to metric label's left edge so the model↔metric gap stays
+            # constant across panels with different tick-label widths.
+            ax.annotate(
+                row_label,
+                xy=(0.0, 0.5),
+                xycoords=ax.yaxis.label,
+                xytext=(-model_to_metric_gap_points, 0.0),
+                textcoords="offset points",
+                rotation=90,
+                va="center",
+                ha="right",
+                fontsize=12,
+                annotation_clip=False,
+            )
+        else:
+            ax.annotate(
+                row_label,
+                xy=(0.0, 0.5),
+                xycoords="axes fraction",
+                xytext=(-model_to_metric_gap_points, 0.0),
+                textcoords="offset points",
+                rotation=90,
+                va="center",
+                ha="right",
+                fontsize=12,
+                annotation_clip=False,
+            )
 
 
 def _slice_overview_for_grid(

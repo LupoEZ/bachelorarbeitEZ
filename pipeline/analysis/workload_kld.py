@@ -43,6 +43,8 @@ from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
 from matplotlib.patches import Rectangle
 from scipy.spatial import cKDTree
 
+from analysis.inter_distribution_plots import label_model_cp_violin_grid_2x2
+
 DEFAULT_METRIC_COL = "Inter"
 DEFAULT_KLD_THRESHOLD = 0.5
 DEFAULT_SATURATION_FRACTION = 0.10
@@ -1839,7 +1841,7 @@ def _draw_kld_group_rectangles(
 def plot_kld_heatmap(
     matrix_df: pd.DataFrame,
     *,
-    title: str,
+    title: str | None = None,
     threshold: float = DEFAULT_KLD_THRESHOLD,
     save_path: Path | None = None,
     show: bool = True,
@@ -1847,8 +1849,8 @@ def plot_kld_heatmap(
     group_spans: Sequence[tuple[int, int]] | None = None,
     group_overlays: Sequence[Mapping[str, Any]] | None = None,
     annot: bool = True,
-    show_xticklabels: bool = True,
-    show_yticklabels: bool = True,
+    show_xticklabels: bool = False,
+    show_yticklabels: bool = False,
     group_linewidth: float = 2.0,
 ) -> Path | None:
     """Plot one workload KLD heatmap from a precomputed matrix.
@@ -1857,15 +1859,18 @@ def plot_kld_heatmap(
     saturated high values, custom diverging colormap). Row/column order of
     ``matrix_df`` is left unchanged.
 
-    Defaults match the classic annotated single-heatmap style (RQ1.1
-    ``plot_kld_heatmap`` callers). Optional ``group_spans`` draws black
-    rectangles around contiguous workload blocks. Optional ``group_overlays``
-    draws multiple span sets (each mapping needs ``spans``; optional ``color``,
-    ``linewidth``, ``zorder``) and takes precedence over ``group_spans``.
-    Label/annotation flags let callers switch to the dense all-workload look
-    (no numbers / no tick labels).
+    Thesis figures omit plot titles and workload tick labels (captions live in
+    the written work; IDs are unreadable at thesis scale). ``title`` is accepted
+    for call-site compatibility but never drawn. Tick labels default to off;
+    pass ``show_xticklabels`` / ``show_yticklabels`` only for exploratory use.
+
+    Optional ``group_spans`` draws black rectangles around contiguous workload
+    blocks. Optional ``group_overlays`` draws multiple span sets (each mapping
+    needs ``spans``; optional ``color``, ``linewidth``, ``zorder``) and takes
+    precedence over ``group_spans``. ``annot`` controls cell value numbers.
     """
 
+    _ = title  # kept for API compatibility; thesis captions replace plot titles
     if matrix_df.empty:
         raise ValueError("Cannot plot an empty KLD matrix.")
     if matrix_df.isna().any().any():
@@ -1892,8 +1897,8 @@ def plot_kld_heatmap(
         fmt=".1f",
         linewidths=cell_linewidths,
         linecolor="white",
-        xticklabels=show_xticklabels,
-        yticklabels=show_yticklabels,
+        xticklabels=bool(show_xticklabels),
+        yticklabels=bool(show_yticklabels),
         cbar_kws={"label": "KLD"},
     )
     if group_overlays is not None:
@@ -1912,9 +1917,8 @@ def plot_kld_heatmap(
             group_spans,
             linewidth=float(group_linewidth),
         )
-    ax.set_title(title)
-    ax.set_xlabel("workload_b" if show_xticklabels else "")
-    ax.set_ylabel("workload_a" if show_yticklabels else "")
+    ax.set_xlabel("")
+    ax.set_ylabel("")
     if show_xticklabels:
         plt.xticks(rotation=60, ha="right")
     else:
@@ -2104,13 +2108,13 @@ def plot_persisted_kld_heatmap_grids(
 ) -> list[Path] | tuple[list[Path], list[dict[str, Any]]]:
     """Render 2x2 Model×CP KLD grids for all workloads from persisted matrices.
 
-    Layout per ``system × target_col`` figure:
-    - rows: Lasso-Regression (top), Random Forest (bottom)
-    - cols: CV+ (left), Split-Localized (right)
+    Layout per ``system × target_col`` figure (same labeling as RQ1.1 violin
+    grids, without a metric y-label):
+    - rows: Lasso-Regression (top), Random Forest (bottom), vertical left labels
+    - cols: CV+ (left), Split-Localized-CP (right), column headers on top
+    - no figure suptitle; no workload tick labels; no cell annotations
 
-    Cells have no numeric annotations and axes omit workload names (dense
-    all-workload matrices are not readable otherwise). One shared colorbar is
-    attached per figure.
+    One shared colorbar is attached per figure.
 
     If ``figure_root`` is set, PNGs are written there as
     ``pairwise_kld_heatmap_grid_{system}_{target_col}.png``. Otherwise they are
@@ -2218,17 +2222,12 @@ def plot_persisted_kld_heatmap_grids(
                 figsize=(fig_width, fig_height),
                 constrained_layout=True,
             )
-            fig.suptitle(
-                f"KLD Heatmap (Inter / alle Workloads) | {system} | {target_col}",
-                fontsize=14,
-            )
 
             heatmap_mappable = None
             panel_coverage_results: list[dict[str, Any]] = []
             for row_idx, (model_key, model_label) in enumerate(_KLD_GRID_MODEL_ROWS):
                 for col_idx, (cp_key, cp_label) in enumerate(cp_cols):
                     ax = axes[row_idx, col_idx]
-                    ax.set_title(f"{model_label} | {cp_label}")
                     matrix_df = panel_matrices.get((model_key, cp_key))
 
                     if matrix_df is None or matrix_df.empty:
@@ -2258,6 +2257,7 @@ def plot_persisted_kld_heatmap_grids(
                     heatmap_mappable = hm.collections[0]
                     ax.set_xlabel("")
                     ax.set_ylabel("")
+                    ax.tick_params(axis="both", which="both", length=0)
 
                     if compute_coverage_sets:
                         coverage_result = build_coverage_sets_from_kld_matrix(
@@ -2281,6 +2281,8 @@ def plot_persisted_kld_heatmap_grids(
                                 label=f"  {model_label} | {cp_label}",
                             )
                         )
+
+            label_model_cp_violin_grid_2x2(axes, fig=fig, metric_label=None)
 
             if heatmap_mappable is not None:
                 cbar = fig.colorbar(
