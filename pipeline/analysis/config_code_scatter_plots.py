@@ -5,7 +5,9 @@ and interval width (``Inter``). Supports:
 
 - Scatter + rolling-mean guide vs Mixed-Radix ``config_code`` / observed-dense rank
 - 2x2 comparison grids: ``config_rank`` (left) vs Mixed-Radix (right)
-- Stacked model × CP panels for Inter vs Mixed-Radix (shared x for visual comparison)
+- Stacked model × CP panels for Inter vs Mixed-Radix (shared x; thesis layout:
+  no title, PIW + Modell|CP at fixed axes gaps, axes-anchored legend,
+  palette deep, Mixed-Radix x-label)
 - RQ2.1: per ladder Inter model×CP grids immediately followed by a ladder-local
   Inter Spearman 2×2 heatmap grid (Scope ``all``/``adj``); separately, per
   Model×CP one all-workload Inter Spearman heatmap (ladder-ordered + rectangles)
@@ -262,6 +264,33 @@ MODEL_CP_GRID_MODEL_ROWS: tuple[tuple[str, str], ...] = (
     ("random_forest", "Random Forest"),
 )
 
+# Thesis styling for Inter Mixed-Radix Model×CP grids (1×N stack).
+INTER_MODEL_CP_FIG_WIDTH: float = 14.0
+INTER_MODEL_CP_PANEL_HEIGHT: float = 3.2
+INTER_MODEL_CP_FONTSIZE: float = 12.0
+INTER_MODEL_CP_METRIC_LABEL: str = "PIW"
+MIXED_RADIX_X_LABEL: str = "Mixed-Radix-Konfigurations-Ordnung"
+# Same hue palette as Inter violin/KDE grids (inter_distribution_plots).
+WORKLOAD_HUE_PALETTE: str = "deep"
+# Left labels in axes coordinates (independent of y-tick label width).
+# Spine at x=0; equal gap spine→PIW and PIW→Modell|CP (label centers).
+INTER_MODEL_CP_LABEL_GAP: float = 0.06
+INTER_MODEL_CP_PIW_LABEL_X: float = -INTER_MODEL_CP_LABEL_GAP
+INTER_MODEL_CP_MODEL_LABEL_X: float = -2.0 * INTER_MODEL_CP_LABEL_GAP
+# Legend: left edge anchored just right of the top axes (axes fraction).
+INTER_MODEL_CP_LEGEND_ANCHOR: tuple[float, float] = (1.02, 1.0)
+# Dark axes frame (spines); grid lines stay light gray in the panel drawers.
+INTER_MODEL_CP_SPINE_COLOR: str = "black"
+INTER_MODEL_CP_SPINE_LINEWIDTH: float = 1.0
+# Fixed figure margins: room for left labels + right single-column legend.
+INTER_MODEL_CP_SUBPLOTS_ADJUST: dict[str, float] = {
+    "left": 0.18,
+    "right": 0.78,
+    "top": 0.98,
+    "bottom": 0.06,
+    "hspace": 0.08,
+}
+
 
 def resolve_split_localized_cp(cp_methods: Sequence[Any]) -> str:
     """Pick the split-localized CP method key (unique or most frequent label)."""
@@ -355,6 +384,7 @@ def draw_line_smooth_panel(
     hue_col: str,
     hue_order: Sequence[Any],
     collect_legend: bool = False,
+    palette: str = WORKLOAD_HUE_PALETTE,
 ) -> None:
     """Draw raw (transparent) + smoothed line series onto ``ax``."""
 
@@ -365,6 +395,7 @@ def draw_line_smooth_panel(
         y=y_col,
         hue=hue_col,
         hue_order=hue_order_list,
+        palette=palette,
         linewidth=0.8,
         alpha=0.25,
         legend=False,
@@ -376,6 +407,7 @@ def draw_line_smooth_panel(
         y=y_smooth_col,
         hue=hue_col,
         hue_order=hue_order_list,
+        palette=palette,
         linewidth=2.0,
         legend=collect_legend,
         ax=ax,
@@ -393,6 +425,7 @@ def draw_scatter_smooth_panel(
     hue_col: str,
     hue_order: Sequence[Any],
     collect_legend: bool = False,
+    palette: str = WORKLOAD_HUE_PALETTE,
 ) -> None:
     """Draw scatter points + smoothed guide line onto ``ax``."""
 
@@ -403,6 +436,7 @@ def draw_scatter_smooth_panel(
         y=y_col,
         hue=hue_col,
         hue_order=hue_order_list,
+        palette=palette,
         s=16,
         alpha=0.25,
         legend=False,
@@ -414,6 +448,7 @@ def draw_scatter_smooth_panel(
         y=y_smooth_col,
         hue=hue_col,
         hue_order=hue_order_list,
+        palette=palette,
         linewidth=2.0,
         legend=collect_legend,
         ax=ax,
@@ -427,33 +462,110 @@ def _show_figure_with_shared_legend(
     legend_ax: Any,
     legend_title: str,
     n_groups: int,
-    title: str,
+    title: str | None,
     axes_to_clear: Sequence[Any],
     save_path: Path | str | None = None,
     dpi: int = 200,
+    fontsize: float | None = None,
+    legend_ncol: int | None = None,
+    legend_bbox_to_anchor: tuple[float, float] = (1.02, 0.98),
+    legend_loc: str = "upper left",
+    legend_bbox_transform: Any | None = None,
+    use_tight_layout: bool = True,
+    tight_layout_rect: Sequence[float] | None = (0.0, 0.0, 0.88, 0.96),
+    subplots_adjust: Mapping[str, float] | None = None,
+    bbox_inches: str | None = "tight",
 ) -> None:
-    """Attach one shared legend, optionally save, then display the figure."""
+    """Attach one shared legend, optionally save, then display the figure.
+
+    Defaults preserve the older rank/encoded comparison layout. Thesis Inter
+    Model×CP grids pass fixed margins, ``fontsize``, ``legend_ncol=1``, no
+    title, axes-anchored legend, and ``bbox_inches=None`` so exported PNGs keep
+    a stable canvas and a constant plot↔legend gap.
+    """
 
     handles, labels = legend_ax.get_legend_handles_labels()
     for ax in axes_to_clear:
         if ax.legend_ is not None:
             ax.legend_.remove()
-    fig.legend(
-        handles,
-        labels,
-        title=legend_title,
-        bbox_to_anchor=(1.02, 0.98),
-        loc="upper left",
-        ncol=1 if n_groups <= 12 else 2,
+
+    ncol = (
+        int(legend_ncol)
+        if legend_ncol is not None
+        else (1 if n_groups <= 12 else 2)
     )
-    fig.suptitle(title)
-    plt.tight_layout(rect=[0, 0, 0.88, 0.96])
+    legend_kwargs: dict[str, Any] = {
+        "title": legend_title,
+        "bbox_to_anchor": legend_bbox_to_anchor,
+        "loc": legend_loc,
+        "ncol": ncol,
+        "borderaxespad": 0.0,
+    }
+    if legend_bbox_transform is not None:
+        legend_kwargs["bbox_transform"] = legend_bbox_transform
+    if fontsize is not None:
+        legend_kwargs["fontsize"] = float(fontsize)
+        legend_kwargs["title_fontsize"] = float(fontsize)
+    fig.legend(handles, labels, **legend_kwargs)
+
+    if title:
+        if fontsize is not None:
+            fig.suptitle(title, fontsize=float(fontsize))
+        else:
+            fig.suptitle(title)
+
+    if subplots_adjust is not None:
+        fig.subplots_adjust(**dict(subplots_adjust))
+    elif use_tight_layout:
+        plt.tight_layout(rect=list(tight_layout_rect or (0.0, 0.0, 0.88, 0.96)))
+
     if save_path is not None:
         save_path = Path(save_path)
         save_path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(save_path, dpi=dpi, bbox_inches="tight")
+        save_kwargs: dict[str, Any] = {"dpi": dpi}
+        if bbox_inches is not None:
+            save_kwargs["bbox_inches"] = bbox_inches
+        fig.savefig(save_path, **save_kwargs)
         print(f"gespeichert: {save_path}")
     plt.show()
+
+
+def _label_inter_model_cp_stack_panel(
+    ax: Any,
+    model_cp_label: str,
+    *,
+    fontsize: float,
+    piw_x: float = INTER_MODEL_CP_PIW_LABEL_X,
+    model_x: float = INTER_MODEL_CP_MODEL_LABEL_X,
+) -> None:
+    """Place ``PIW`` and ``Modell | CP`` left of ``ax`` with equal axes gaps.
+
+    Both labels use the same ``ax.text`` placement (axes coordinates), so
+    spine→PIW and PIW→Modell|CP center gaps match and stay independent of
+    y-tick widths. The native y-label is cleared.
+    """
+
+    ax.set_ylabel("")
+    text_kwargs: dict[str, Any] = {
+        "transform": ax.transAxes,
+        "rotation": 90,
+        "va": "center",
+        "ha": "center",
+        "fontsize": float(fontsize),
+        "clip_on": False,
+    }
+    ax.text(float(piw_x), 0.5, INTER_MODEL_CP_METRIC_LABEL, **text_kwargs)
+    ax.text(float(model_x), 0.5, model_cp_label, **text_kwargs)
+
+
+def _style_inter_model_cp_axes_frame(ax: Any) -> None:
+    """Use a dark coordinate-system border; leave inner grid lines unchanged."""
+
+    for spine in ax.spines.values():
+        spine.set_visible(True)
+        spine.set_color(INTER_MODEL_CP_SPINE_COLOR)
+        spine.set_linewidth(INTER_MODEL_CP_SPINE_LINEWIDTH)
+    ax.tick_params(colors=INTER_MODEL_CP_SPINE_COLOR)
 
 
 def attach_config_rank_by_reference_performance(
@@ -790,10 +902,20 @@ def plot_encoded_inter_model_cp_grid(
     Layout (top → bottom):
         Lasso × CV+, Lasso × Split-Localized, RF × CV+, RF × Split-Localized
 
-    All panels share x and y; y-limits follow the smooth curves (plus padding).
-    If ``save_path`` is set, write the figure (suffix decides format) and print
-    the path before showing.
+    Thesis styling (stable canvas):
+    - no figure title (``title`` is ignored for display)
+    - x-label fixed to ``MIXED_RADIX_X_LABEL`` (``x_label`` ignored for display)
+    - y-side: ``PIW`` and ``Modell | CP`` at fixed axes-fraction offsets
+    - shared fontsize; single-column legend anchored to the top axes
+      (``loc='upper left'``) so the plot↔legend gap stays constant
+    - hue palette ``deep`` (same as Inter violin/KDE)
+    - figsize width fixed; height scales with the number of available panels
+
+    ``inter_label`` is kept for call-site compatibility; the drawn metric label
+    is always ``INTER_MODEL_CP_METRIC_LABEL`` (``PIW``).
     """
+
+    _ = (x_label, inter_label, title)  # API compat; thesis labels are fixed below
 
     rows = list(model_rows or MODEL_CP_GRID_MODEL_ROWS)
     if cp_cols is None:
@@ -810,16 +932,25 @@ def plot_encoded_inter_model_cp_grid(
     panel_specs: list[tuple[str, str, str, str]] = []
     for model_key, model_label in rows:
         for cp_key, cp_label in cp_cols:
-            panel_specs.append((model_key, cp_key, model_label, cp_label))
+            if (model_key, cp_key) in panel_by_model_cp:
+                panel_specs.append((model_key, cp_key, model_label, cp_label))
+
+    if not panel_specs:
+        print("Kein Inter Model×CP-Panel verfuegbar — Plot uebersprungen.")
+        return
 
     hue_order_list = list(hue_order)
     n_panels = len(panel_specs)
+    fontsize = INTER_MODEL_CP_FONTSIZE
     fig, axes = plt.subplots(
         n_panels,
         1,
         sharex=True,
         sharey=True,
-        figsize=(14, max(3.2 * n_panels, 10)),
+        figsize=(
+            INTER_MODEL_CP_FIG_WIDTH,
+            INTER_MODEL_CP_PANEL_HEIGHT * n_panels,
+        ),
         constrained_layout=False,
     )
     if n_panels == 1:
@@ -827,12 +958,8 @@ def plot_encoded_inter_model_cp_grid(
 
     legend_ax = axes[0]
     prepared_frames: list[pd.DataFrame] = []
-    visible_axes: list[Any] = []
     for ax, (model_key, cp_key, model_label, cp_label) in zip(axes, panel_specs):
         panel_key = (model_key, cp_key)
-        if panel_key not in panel_by_model_cp:
-            ax.set_visible(False)
-            continue
         panel_df = add_rolling_mean(
             panel_by_model_cp[panel_key],
             group_col=hue_col,
@@ -842,7 +969,6 @@ def plot_encoded_inter_model_cp_grid(
             x_col=x_col,
         )
         prepared_frames.append(panel_df)
-        visible_axes.append(ax)
         draw_scatter_smooth_panel(
             ax,
             panel_df,
@@ -852,28 +978,48 @@ def plot_encoded_inter_model_cp_grid(
             hue_col=hue_col,
             hue_order=hue_order_list,
             collect_legend=(ax is legend_ax),
+            palette=WORKLOAD_HUE_PALETTE,
         )
-        ax.set_ylabel(f"{inter_label}\n{model_label} | {cp_label}")
+        _label_inter_model_cp_stack_panel(
+            ax,
+            f"{model_label} | {cp_label}",
+            fontsize=fontsize,
+        )
         ax.set_xlabel("")
 
-    if visible_axes:
-        visible_axes[-1].set_xlabel(x_label)
-        apply_ylim_from_smooth(
-            visible_axes,
-            prepared_frames,
-            y_smooth_col="inter_value_smooth",
-            log_scale=False,
-        )
+    axes[-1].set_xlabel(MIXED_RADIX_X_LABEL, fontsize=fontsize)
+    apply_ylim_from_smooth(
+        list(axes),
+        prepared_frames,
+        y_smooth_col="inter_value_smooth",
+        log_scale=False,
+    )
+    # No x-padding: curves start/end at the first/last observed config rank.
+    x_min = min(float(frame[x_col].min()) for frame in prepared_frames)
+    x_max = max(float(frame[x_col].max()) for frame in prepared_frames)
+    for ax in axes:
+        ax.margins(x=0.0)
+        ax.set_xlim(x_min, x_max)
+        ax.tick_params(axis="both", labelsize=fontsize)
+        _style_inter_model_cp_axes_frame(ax)
 
     _show_figure_with_shared_legend(
         fig,
         legend_ax=legend_ax,
         legend_title=legend_title,
         n_groups=len(hue_order_list),
-        title=title,
+        title=None,
         axes_to_clear=list(axes),
         save_path=save_path,
         dpi=dpi,
+        fontsize=fontsize,
+        legend_ncol=1,
+        legend_bbox_to_anchor=INTER_MODEL_CP_LEGEND_ANCHOR,
+        legend_loc="upper left",
+        legend_bbox_transform=axes[0].transAxes,
+        use_tight_layout=False,
+        subplots_adjust=INTER_MODEL_CP_SUBPLOTS_ADJUST,
+        bbox_inches=None,
     )
 
 
