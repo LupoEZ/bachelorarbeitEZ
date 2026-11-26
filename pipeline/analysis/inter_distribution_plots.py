@@ -402,6 +402,7 @@ def label_model_cp_violin_grid_2x2(
     metric_label: str | None = INTER_VIOLIN_METRIC_LABEL,
     metric_labelpad: float = 4.0,
     model_to_metric_gap_points: float = 8.0,
+    fontsize: float = 12.0,
 ) -> None:
     """Label a 2×2 Model×CP grid without a figure suptitle.
 
@@ -417,6 +418,7 @@ def label_model_cp_violin_grid_2x2(
     - ``metric_labelpad``: gap between metric y-label and the y-axis spine
     - ``model_to_metric_gap_points``: gap left of the metric label (or axes when
       ``metric_label`` is ``None``)
+    - ``fontsize``: shared size for column titles, metric y-label, and model labels
     """
 
     _ = fig  # call sites may pass fig; spacing is point-based via the y-label
@@ -429,15 +431,20 @@ def label_model_cp_violin_grid_2x2(
     if len(row_labels) != 2 or len(col_labels) != 2:
         raise ValueError("row_labels and col_labels must each have length 2.")
 
+    label_fontsize = float(fontsize)
     for col_idx, col_label in enumerate(col_labels):
-        axes_arr[0, col_idx].set_title(col_label)
+        axes_arr[0, col_idx].set_title(col_label, fontsize=label_fontsize)
         axes_arr[1, col_idx].set_title("")
 
     for row_idx in range(2):
         for col_idx in range(2):
             ax = axes_arr[row_idx, col_idx]
             if col_idx == 0 and metric_label is not None:
-                ax.set_ylabel(metric_label, labelpad=metric_labelpad)
+                ax.set_ylabel(
+                    metric_label,
+                    labelpad=metric_labelpad,
+                    fontsize=label_fontsize,
+                )
             else:
                 ax.set_ylabel("")
 
@@ -455,7 +462,7 @@ def label_model_cp_violin_grid_2x2(
                 rotation=90,
                 va="center",
                 ha="right",
-                fontsize=12,
+                fontsize=label_fontsize,
                 annotation_clip=False,
             )
         else:
@@ -468,7 +475,7 @@ def label_model_cp_violin_grid_2x2(
                 rotation=90,
                 va="center",
                 ha="right",
-                fontsize=12,
+                fontsize=label_fontsize,
                 annotation_clip=False,
             )
 

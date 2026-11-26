@@ -60,6 +60,13 @@ _KLD_GRID_MODEL_ROWS: tuple[tuple[str, str], ...] = (
     ("lasso_regression", "Lasso-Regression"),
     ("random_forest", "Random Forest"),
 )
+# Typography reference: selected KLD 2×2 with 7 workloads → figsize width 12 in,
+# fontsize 12 (matches PostgreSQL violin/selected-KLD look).
+KLD_REF_FIG_WIDTH = 12.0
+KLD_REF_FONTSIZE = 12.0
+KLD_CBAR_SHRINK = 0.25
+KLD_CBAR_FRACTION = 0.046
+KLD_CBAR_PAD = 0.04
 
 
 def slugify_path_part(value: str) -> str:
@@ -1770,6 +1777,45 @@ def _dorn_style_kld_cmap() -> LinearSegmentedColormap:
     return LinearSegmentedColormap.from_list("CustomRedBlue", colors)
 
 
+def kld_label_fontsize(fig_width: float) -> float:
+    """Scale label fontsize with figure width relative to the 7-workload reference."""
+
+    width = float(fig_width)
+    if not np.isfinite(width) or width <= 0.0:
+        raise ValueError(f"fig_width must be a positive finite number, got {fig_width!r}.")
+    return float(KLD_REF_FONTSIZE * (width / KLD_REF_FIG_WIDTH))
+
+
+def add_kld_colorbar(
+    fig: Any,
+    mappable: Any,
+    ax: Any,
+    *,
+    fontsize: float,
+    shrink: float = KLD_CBAR_SHRINK,
+    fraction: float = KLD_CBAR_FRACTION,
+    pad: float = KLD_CBAR_PAD,
+) -> Any:
+    """Attach a short top-right KLD colorbar with scaled tick/label fonts.
+
+    ``shrink`` defaults to about one quarter of the parent axes height; the bar
+    stays on the right and is anchored at the top.
+    """
+
+    cbar = fig.colorbar(
+        mappable,
+        ax=ax,
+        fraction=float(fraction),
+        pad=float(pad),
+        shrink=float(shrink),
+        anchor=(0.0, 1.0),
+        panchor=(1.0, 1.0),
+    )
+    cbar.set_label("KLD", fontsize=float(fontsize))
+    cbar.ax.tick_params(labelsize=float(fontsize))
+    return cbar
+
+
 def _pixel_offsets_in_data(ax: Any, *, pixels: float = 1.0) -> tuple[float, float]:
     """Return ``(|dx|, |dy|)`` data units corresponding to ``pixels`` screen px."""
 
@@ -1883,12 +1929,13 @@ def plot_kld_heatmap(
 
     fig_width = max(7.0, 0.5 * matrix_df.shape[1])
     fig_height = max(6.0, 0.45 * matrix_df.shape[0])
+    label_fontsize = kld_label_fontsize(fig_width)
     # Saturate all values above the threshold (Dorn et al. paper style).
     vmax = threshold * (1 + 10**-10)
     norm = TwoSlopeNorm(vmin=0.0, vcenter=threshold, vmax=vmax)
 
     cell_linewidths = 0.5 if annot else 0.0
-    plt.figure(figsize=(fig_width, fig_height))
+    fig = plt.figure(figsize=(fig_width, fig_height))
     ax = sns.heatmap(
         matrix_df,
         cmap=_dorn_style_kld_cmap(),
@@ -1899,7 +1946,7 @@ def plot_kld_heatmap(
         linecolor="white",
         xticklabels=bool(show_xticklabels),
         yticklabels=bool(show_yticklabels),
-        cbar_kws={"label": "KLD"},
+        cbar=False,
     )
     if group_overlays is not None:
         for overlay_idx, overlay in enumerate(group_overlays):
@@ -1929,6 +1976,12 @@ def plot_kld_heatmap(
     else:
         ax.set_yticklabels([])
         ax.tick_params(axis="y", which="both", length=0)
+    add_kld_colorbar(
+        fig,
+        ax.collections[0],
+        ax,
+        fontsize=label_fontsize,
+    )
     plt.tight_layout()
 
     if save_path is not None:
@@ -2282,16 +2335,21 @@ def plot_persisted_kld_heatmap_grids(
                             )
                         )
 
-            label_model_cp_violin_grid_2x2(axes, fig=fig, metric_label=None)
+            label_fontsize = kld_label_fontsize(fig_width)
+            label_model_cp_violin_grid_2x2(
+                axes,
+                fig=fig,
+                metric_label=None,
+                fontsize=label_fontsize,
+            )
 
             if heatmap_mappable is not None:
-                cbar = fig.colorbar(
+                add_kld_colorbar(
+                    fig,
                     heatmap_mappable,
-                    ax=axes,
-                    fraction=0.046,
-                    pad=0.04,
+                    axes,
+                    fontsize=label_fontsize,
                 )
-                cbar.set_label("KLD")
 
             saved_path: Path | None = None
             if save:
