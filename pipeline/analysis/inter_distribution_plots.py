@@ -11,6 +11,7 @@ Intended for postgresql/xz; plotting orchestration stays in the calling notebook
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Sequence
 
@@ -22,6 +23,9 @@ from IPython.display import display
 from matplotlib.axes import Axes
 
 from analysis.spearman_workload_correlation import slugify_path_part
+
+LabelFormatter = Callable[[str], str]
+_PLOT_WORKLOAD_LABEL_COL = "_plot_workload_label"
 
 _EW8_PERCENT_PATTERN = re.compile(r"^ew8_p(?P<pct>\d{3})$")
 
@@ -520,6 +524,18 @@ def _slice_overview_for_grid(
     return pd.concat(sliced_rows, ignore_index=True)
 
 
+def _plot_workload_labels(
+    workload_ids: Sequence[str],
+    *,
+    formatter: LabelFormatter | None,
+) -> list[str]:
+    """Map raw workload IDs to plot labels (identity when formatter is unset)."""
+
+    if formatter is None:
+        return [str(workload_id) for workload_id in workload_ids]
+    return [formatter(str(workload_id)) for workload_id in workload_ids]
+
+
 def plot_inter_violins_for_system_by_ladder(
     inter_long_df: pd.DataFrame,
     system_name: str,
@@ -527,6 +543,7 @@ def plot_inter_violins_for_system_by_ladder(
     overview_df: pd.DataFrame,
     connect_medians: bool = False,
     figure_dir: Path | str | None = None,
+    workload_label_formatter: LabelFormatter | None = None,
 ) -> list[Path]:
     """Violinplots in a 4×1 Model×CP grid per ladder×target.
 
@@ -541,6 +558,9 @@ def plot_inter_violins_for_system_by_ladder(
     When ``connect_medians`` is True, each panel also draws a line through the
     Inter median of every violin (left → right) to ease visual median comparison.
     Default is False so other callers keep the previous look.
+
+    Optional ``workload_label_formatter`` remaps tick labels only; overview
+    tables and CSV exports keep machine-readable ``workload_id`` values.
 
     If ``figure_dir`` is set, each figure is written as PNG
     (``violinplot_{system}_{ladder}_{target}.png``) and a matching
@@ -590,6 +610,10 @@ def plot_inter_violins_for_system_by_ladder(
 
         workload_order = order_workload_ids_within_ladder(
             scope_data_df["workload_id"].astype(str).unique().tolist()
+        )
+        plot_workload_order = _plot_workload_labels(
+            workload_order,
+            formatter=workload_label_formatter,
         )
         panel_frames: list[pd.DataFrame] = []
 
@@ -652,10 +676,16 @@ def plot_inter_violins_for_system_by_ladder(
                 continue
 
             panel_inter_values.append(panel_df["Inter"].to_numpy())
+            # Plot-only labels; keep raw workload_id for medians/tables/CSV.
+            plot_df = panel_df.copy()
+            plot_df[_PLOT_WORKLOAD_LABEL_COL] = _plot_workload_labels(
+                plot_df["workload_id"].astype(str).tolist(),
+                formatter=workload_label_formatter,
+            )
             plot_inter_category_violin(
-                panel_df,
-                x_col="workload_id",
-                order=workload_order,
+                plot_df,
+                x_col=_PLOT_WORKLOAD_LABEL_COL,
+                order=plot_workload_order,
                 ax=ax,
             )
             if connect_medians:
@@ -729,6 +759,7 @@ def plot_inter_kdes_for_system_by_ladder(
     overview_df: pd.DataFrame,
     x_percentile: float = 99.0,
     figure_dir: Path | str | None = None,
+    workload_label_formatter: LabelFormatter | None = None,
 ) -> list[Path]:
     """KDE plots in a 2×2 Model×CP grid per ladder×target (RQ1.1 layout).
 
@@ -738,6 +769,9 @@ def plot_inter_kdes_for_system_by_ladder(
     y-label ``Dichte``, x-label ``PIW``). Shared y-lim is derived from all
     four panels (including Lasso/CV+) and then applied to the whole grid.
     Grid tables reuse matching rows from ``overview_df``.
+
+    Optional ``workload_label_formatter`` remaps legend labels only; overview
+    tables keep machine-readable ``workload_id`` values.
 
     If ``figure_dir`` is set, each figure is written as PNG:
     ``kde_{system}_{ladder}_{target}.png``.
@@ -784,6 +818,10 @@ def plot_inter_kdes_for_system_by_ladder(
 
         workload_order = sorted(
             scope_data_df["workload_id"].astype(str).unique().tolist()
+        )
+        plot_workload_order = _plot_workload_labels(
+            workload_order,
+            formatter=workload_label_formatter,
         )
         panel_frames: list[pd.DataFrame] = []
 
@@ -854,11 +892,17 @@ def plot_inter_kdes_for_system_by_ladder(
                 continue
 
             create_legend = legend_handles is None
+            # Plot-only legend labels; keep raw workload_id elsewhere.
+            plot_df = panel_df.copy()
+            plot_df[_PLOT_WORKLOAD_LABEL_COL] = _plot_workload_labels(
+                plot_df["workload_id"].astype(str).tolist(),
+                formatter=workload_label_formatter,
+            )
             sns.kdeplot(
-                data=panel_df,
+                data=plot_df,
                 x="Inter",
-                hue="workload_id",
-                hue_order=workload_order,
+                hue=_PLOT_WORKLOAD_LABEL_COL,
+                hue_order=plot_workload_order,
                 fill=True,
                 alpha=0.3,
                 common_norm=False,

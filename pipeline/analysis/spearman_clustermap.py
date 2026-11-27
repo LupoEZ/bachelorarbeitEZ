@@ -20,6 +20,7 @@ in (to reuse the same Ward tree as group cuts) or is built via
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -38,6 +39,28 @@ from analysis.config_code_scatter_plots import (
     MODEL_CP_GRID_MODEL_ROWS,
     resolve_split_localized_cp,
 )
+from analysis.workload_display_names import relabel_square_matrix
+
+LabelFormatter = Callable[[str], str]
+
+
+def _relabel_plot_panels(
+    panels: Sequence[Mapping[str, Any]],
+    formatter: LabelFormatter | None,
+) -> list[dict[str, Any]]:
+    """Copy panels and remap matrix index/columns for plot display only."""
+
+    if formatter is None:
+        return [dict(panel) for panel in panels]
+    relabeled: list[dict[str, Any]] = []
+    for panel in panels:
+        plot_panel = dict(panel)
+        plot_panel["corr_matrix_df"] = relabel_square_matrix(
+            panel.get("corr_matrix_df"),
+            formatter,
+        )
+        relabeled.append(plot_panel)
+    return relabeled
 from analysis.inter_distribution_plots import label_model_cp_violin_grid_2x2
 from analysis.rq1_3_performance_groups import build_ward_linkage
 from analysis.spearman_workload_correlation import (
@@ -90,7 +113,8 @@ SPEARMAN_STYLE_SCALE_RQ21_HEATMAP_GRID = 1.05
 SPEARMAN_STYLE_SCALE_RQ21_SINGLE = 1.25
 # 2×2 clustermap column gap (no dendrogram): tighter than the legacy layout.
 SPEARMAN_CLUSTERMAP_2X2_WSPACE = 0.18
-SPEARMAN_CLUSTERMAP_2X2_WSPACE_LABELED = 0.40
+# Labeled 2×2 (RQ1.2 selected workloads): extra column gap for longer display names.
+SPEARMAN_CLUSTERMAP_2X2_WSPACE_LABELED = 0.80
 
 
 def _spearman_corr_mappable() -> ScalarMappable:
@@ -1782,10 +1806,12 @@ def show_spearman_clustermaps_for_plot(
     analysis_scope_value: str,
     selected_entities: list[str] | None = None,
     save_path: Path | None = None,
+    entity_label_formatter: LabelFormatter | None = None,
 ) -> pd.DataFrame | None:
     """Show Performance|Inter Spearman pair (1x2) plus a 2-row summary table.
 
     If ``save_path`` is set, the grid PNG is written and the path is printed.
+    Optional ``entity_label_formatter`` remaps tick labels on the plot only.
     """
 
     context = f"{system} | {target_col} | {model} | {cp_method} | {scope_key}"
@@ -1835,7 +1861,7 @@ def show_spearman_clustermaps_for_plot(
         return None
 
     plot_spearman_clustermap_grid(
-        panels,
+        _relabel_plot_panels(panels, entity_label_formatter),
         nrows=1,
         ncols=len(panels),
         context=context,
@@ -1856,6 +1882,7 @@ def show_spearman_model_cp_grid_from_matrices(
     style_scale: float | None = None,
     save_path: Path | None = None,
     model_rows: Sequence[tuple[str, str]] | None = None,
+    entity_label_formatter: LabelFormatter | None = None,
 ) -> pd.DataFrame | None:
     """Show a 2x2 Model×CP Spearman grid from precomputed corr/pvalue matrices.
 
@@ -1868,6 +1895,8 @@ def show_spearman_model_cp_grid_from_matrices(
     If ``save_path`` points to an RQ1.2 figure under ``.../figures/<scope>/``,
     each Inter subplot matrix is also written as CSV under
     ``.../matrices/<scope>/`` and the four CSV locations are shown below the grid.
+
+    Optional ``entity_label_formatter`` remaps tick labels on the plot only.
     """
 
     if not jobs:
@@ -1950,7 +1979,7 @@ def show_spearman_model_cp_grid_from_matrices(
         )
     )
     plot_spearman_clustermap_grid(
-        panels,
+        _relabel_plot_panels(panels, entity_label_formatter),
         nrows=2,
         ncols=2,
         context=context,
@@ -1980,6 +2009,7 @@ def show_spearman_model_cp_heatmap_grid_from_matrices(
     style_scale: float = SPEARMAN_STYLE_SCALE_RQ21_HEATMAP_GRID,
     save_path: Path | None = None,
     model_rows: Sequence[tuple[str, str]] | None = None,
+    entity_label_formatter: LabelFormatter | None = None,
 ) -> pd.DataFrame | None:
     """Show a 2x2 Model×CP Spearman heatmap grid with fixed ``entity_order``.
 
@@ -1988,6 +2018,8 @@ def show_spearman_model_cp_heatmap_grid_from_matrices(
 
     The summary table has two rows per Model×CP: ``Scope=all`` (full upper
     triangle) then ``Scope=adj`` (consecutive neighbors in ``entity_order``).
+
+    Optional ``entity_label_formatter`` remaps tick labels on the plot only.
     """
 
     if not jobs:
@@ -2070,7 +2102,7 @@ def show_spearman_model_cp_heatmap_grid_from_matrices(
         return None
 
     plot_spearman_heatmap_grid(
-        panels,
+        _relabel_plot_panels(panels, entity_label_formatter),
         nrows=2,
         ncols=2,
         context=context,
@@ -2099,6 +2131,7 @@ def show_spearman_uncertainty_model_cp_grid(
     model_rows: Sequence[tuple[str, str]] | None = None,
     show_yticklabels: bool = True,
     save_path: Path | None = None,
+    entity_label_formatter: LabelFormatter | None = None,
 ) -> pd.DataFrame | None:
     """Show 2x2 Inter Spearman clustermaps (Model×CP) plus a 4-row summary table.
 
@@ -2107,6 +2140,8 @@ def show_spearman_uncertainty_model_cp_grid(
     If ``save_path`` is set, the grid PNG is written, each subplot corr matrix
     is persisted as CSV under the sibling ``matrices/<scope>/`` directory, and
     the four CSV locations are shown below the grid.
+
+    Optional ``entity_label_formatter`` remaps tick labels on the plot only.
     """
 
     if not jobs:
@@ -2161,6 +2196,7 @@ def show_spearman_uncertainty_model_cp_grid(
         show_yticklabels=show_yticklabels,
         save_path=save_path,
         model_rows=model_rows,
+        entity_label_formatter=entity_label_formatter,
     )
 
 

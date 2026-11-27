@@ -31,7 +31,7 @@ Orchestration (paths, naming) stays in the notebook.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -39,6 +39,38 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
 from IPython.display import display
+
+LabelFormatter = Callable[[str], str]
+_PLOT_HUE_LABEL_COL = "_plot_hue_label"
+
+
+def _with_plot_hue_labels(
+    df: pd.DataFrame,
+    *,
+    hue_col: str,
+    formatter: LabelFormatter | None,
+) -> tuple[pd.DataFrame, str]:
+    """Return a plot frame and hue column; remap only when formatter is set."""
+
+    if formatter is None:
+        return df, hue_col
+    plot_df = df.copy()
+    plot_df[_PLOT_HUE_LABEL_COL] = [
+        formatter(str(value)) for value in plot_df[hue_col].tolist()
+    ]
+    return plot_df, _PLOT_HUE_LABEL_COL
+
+
+def _map_hue_order(
+    hue_order: Sequence[Any],
+    *,
+    formatter: LabelFormatter | None,
+) -> list[Any]:
+    """Map hue order values with an optional display-name formatter."""
+
+    if formatter is None:
+        return list(hue_order)
+    return [formatter(str(value)) for value in hue_order]
 
 LADDER_SYSTEMS = frozenset({"postgresql", "xz"})
 PlotXAxisMode = Literal["config_code", "observed_dense"]
@@ -741,6 +773,7 @@ def plot_rank_and_encoded_comparison_grid(
     rank_x_col: str = "config_rank",
     save_path: Path | str | None = None,
     dpi: int = 200,
+    hue_label_formatter: LabelFormatter | None = None,
 ) -> None:
     """Render a 2x2 Performance/Inter grid: config_rank | Mixed-Radix.
 
@@ -754,12 +787,37 @@ def plot_rank_and_encoded_comparison_grid(
     Y-limits follow the smooth curves (plus padding), not raw/scatter outliers.
     If ``save_path`` is set, write the figure (suffix decides format) and print
     the path before showing.
+
+    Optional ``hue_label_formatter`` remaps legend/hue labels only.
     """
 
-    hue_order_list = list(hue_order)
+    rank_performance_df, plot_hue_col = _with_plot_hue_labels(
+        rank_performance_df,
+        hue_col=hue_col,
+        formatter=hue_label_formatter,
+    )
+    rank_inter_df, _ = _with_plot_hue_labels(
+        rank_inter_df,
+        hue_col=hue_col,
+        formatter=hue_label_formatter,
+    )
+    encoded_performance_df, _ = _with_plot_hue_labels(
+        encoded_performance_df,
+        hue_col=hue_col,
+        formatter=hue_label_formatter,
+    )
+    encoded_inter_df, _ = _with_plot_hue_labels(
+        encoded_inter_df,
+        hue_col=hue_col,
+        formatter=hue_label_formatter,
+    )
+    hue_order_list = _map_hue_order(
+        hue_order,
+        formatter=hue_label_formatter,
+    )
     rank_performance_df = add_rolling_mean(
         rank_performance_df,
-        group_col=hue_col,
+        group_col=plot_hue_col,
         value_col="y_value",
         out_col="y_value_smooth",
         window=rank_smooth_window,
@@ -767,7 +825,7 @@ def plot_rank_and_encoded_comparison_grid(
     )
     rank_inter_df = add_rolling_mean(
         rank_inter_df,
-        group_col=hue_col,
+        group_col=plot_hue_col,
         value_col="inter_value",
         out_col="inter_value_smooth",
         window=rank_smooth_window,
@@ -775,7 +833,7 @@ def plot_rank_and_encoded_comparison_grid(
     )
     encoded_performance_df = add_rolling_mean(
         encoded_performance_df,
-        group_col=hue_col,
+        group_col=plot_hue_col,
         value_col="y_value",
         out_col="y_value_smooth",
         window=encoded_smooth_window,
@@ -783,7 +841,7 @@ def plot_rank_and_encoded_comparison_grid(
     )
     encoded_inter_df = add_rolling_mean(
         encoded_inter_df,
-        group_col=hue_col,
+        group_col=plot_hue_col,
         value_col="inter_value",
         out_col="inter_value_smooth",
         window=encoded_smooth_window,
@@ -807,7 +865,7 @@ def plot_rank_and_encoded_comparison_grid(
         x_col=rank_x_col,
         y_col="y_value",
         y_smooth_col="y_value_smooth",
-        hue_col=hue_col,
+        hue_col=plot_hue_col,
         hue_order=hue_order_list,
         collect_legend=True,
     )
@@ -817,7 +875,7 @@ def plot_rank_and_encoded_comparison_grid(
         x_col=rank_x_col,
         y_col="inter_value",
         y_smooth_col="inter_value_smooth",
-        hue_col=hue_col,
+        hue_col=plot_hue_col,
         hue_order=hue_order_list,
         collect_legend=False,
     )
@@ -827,7 +885,7 @@ def plot_rank_and_encoded_comparison_grid(
         x_col=encoded_x_col,
         y_col="y_value",
         y_smooth_col="y_value_smooth",
-        hue_col=hue_col,
+        hue_col=plot_hue_col,
         hue_order=hue_order_list,
         collect_legend=False,
     )
@@ -837,7 +895,7 @@ def plot_rank_and_encoded_comparison_grid(
         x_col=encoded_x_col,
         y_col="inter_value",
         y_smooth_col="inter_value_smooth",
-        hue_col=hue_col,
+        hue_col=plot_hue_col,
         hue_order=hue_order_list,
         collect_legend=False,
     )
@@ -896,6 +954,7 @@ def plot_encoded_inter_model_cp_grid(
     cp_cols: Sequence[tuple[str, str]] | None = None,
     save_path: Path | str | None = None,
     dpi: int = 200,
+    hue_label_formatter: LabelFormatter | None = None,
 ) -> None:
     """Render Inter vs Mixed-Radix for all model × CP combinations (stacked).
 
@@ -913,6 +972,8 @@ def plot_encoded_inter_model_cp_grid(
 
     ``inter_label`` is kept for call-site compatibility; the drawn metric label
     is always ``INTER_MODEL_CP_METRIC_LABEL`` (``PIW``).
+
+    Optional ``hue_label_formatter`` remaps legend/hue labels only.
     """
 
     _ = (x_label, inter_label, title)  # API compat; thesis labels are fixed below
@@ -939,7 +1000,19 @@ def plot_encoded_inter_model_cp_grid(
         print("Kein Inter Model×CP-Panel verfuegbar — Plot uebersprungen.")
         return
 
-    hue_order_list = list(hue_order)
+    remapped_panels: dict[tuple[str, str], pd.DataFrame] = {}
+    plot_hue_col = hue_col
+    for panel_key, panel_df in panel_by_model_cp.items():
+        remapped_df, plot_hue_col = _with_plot_hue_labels(
+            panel_df,
+            hue_col=hue_col,
+            formatter=hue_label_formatter,
+        )
+        remapped_panels[panel_key] = remapped_df
+    hue_order_list = _map_hue_order(
+        hue_order,
+        formatter=hue_label_formatter,
+    )
     n_panels = len(panel_specs)
     fontsize = INTER_MODEL_CP_FONTSIZE
     fig, axes = plt.subplots(
@@ -961,8 +1034,8 @@ def plot_encoded_inter_model_cp_grid(
     for ax, (model_key, cp_key, model_label, cp_label) in zip(axes, panel_specs):
         panel_key = (model_key, cp_key)
         panel_df = add_rolling_mean(
-            panel_by_model_cp[panel_key],
-            group_col=hue_col,
+            remapped_panels[panel_key],
+            group_col=plot_hue_col,
             value_col="inter_value",
             out_col="inter_value_smooth",
             window=smooth_window,
@@ -975,7 +1048,7 @@ def plot_encoded_inter_model_cp_grid(
             x_col=x_col,
             y_col="inter_value",
             y_smooth_col="inter_value_smooth",
-            hue_col=hue_col,
+            hue_col=plot_hue_col,
             hue_order=hue_order_list,
             collect_legend=(ax is legend_ax),
             palette=WORKLOAD_HUE_PALETTE,
@@ -1636,6 +1709,7 @@ def run_inter_config_and_ladder_spearman_for_system(
     x_axis_mode: PlotXAxisMode = "observed_dense",
     inter_config_figure_dir: Path | str | None = None,
     spearman_figure_dir: Path | str | None = None,
+    workload_label_formatter: LabelFormatter | None = None,
 ) -> None:
     """RQ2.1: per ladder Inter 1×4 grid, then ladder-local Spearman 2×2 + table.
 
@@ -1647,6 +1721,8 @@ def run_inter_config_and_ladder_spearman_for_system(
 
     Optional ``inter_config_figure_dir`` / ``spearman_figure_dir`` write PNGs
     (and Spearman summary CSVs next to the heatmaps).
+    Optional ``workload_label_formatter`` remaps plot labels only (legends /
+    heatmap tick labels), not summary tables.
     """
 
     from analysis.spearman_clustermap import (
@@ -1839,6 +1915,7 @@ def run_inter_config_and_ladder_spearman_for_system(
                 ),
                 smooth_window=smooth_window,
                 save_path=inter_save_path,
+                hue_label_formatter=workload_label_formatter,
             )
 
             if len(entity_order) < 2 or not spearman_matrix_jobs:
@@ -1868,6 +1945,7 @@ def run_inter_config_and_ladder_spearman_for_system(
                 scope_key=f"ladder::{ladder}",
                 show_yticklabels=True,
                 save_path=spearman_save_path,
+                entity_label_formatter=workload_label_formatter,
             )
             if (
                 spearman_save_path is not None
