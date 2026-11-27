@@ -539,7 +539,7 @@ def run_uncertainty_groups_with_ladder_overlap(
                     [
                         {
                             "corr_matrix_df": corr_matrix_df,
-                            "panel_title": f"{panel_label} (n={len(workloads)})",
+                            "panel_title": "",
                             "links": links,
                             "n_clusters": n_clusters,
                         }

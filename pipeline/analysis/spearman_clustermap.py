@@ -31,12 +31,14 @@ import seaborn as sns
 from IPython.display import FileLink, display
 from matplotlib.colors import Normalize
 from matplotlib.cm import ScalarMappable
+from mpl_toolkits.axes_grid1.inset_locator import inset_axes
 from scipy.cluster.hierarchy import cut_tree, dendrogram, leaves_list
 
 from analysis.config_code_scatter_plots import (
     MODEL_CP_GRID_MODEL_ROWS,
     resolve_split_localized_cp,
 )
+from analysis.inter_distribution_plots import label_model_cp_violin_grid_2x2
 from analysis.rq1_3_performance_groups import build_ward_linkage
 from analysis.spearman_workload_correlation import (
     DEFAULT_METRIC_COLUMNS,
@@ -55,6 +57,139 @@ METRIC_KIND_LABELS: dict[str, str] = {
     "performance": "Performance",
     "uncertainty": "Inter",
 }
+
+# Shared colorbar ylabel for all Spearman clustermap / heatmap figures.
+SPEARMAN_COLORBAR_LABEL = "Spearman-Rangkorrelation"
+# Short colorbars (~40% height) on the right of 2×2 grids.
+SPEARMAN_CBAR_SHRINK = 0.40
+SPEARMAN_CBAR_FRACTION = 0.046
+# Heatmap 2×2 pad (distance to right panels is already good).
+SPEARMAN_CBAR_PAD_HEATMAP = 0.12
+SPEARMAN_CBAR_PAD_HEATMAP_LABELED = 0.22
+# Clustermap 2×2: slightly tighter than heatmaps.
+SPEARMAN_CBAR_PAD_CLUSTERMAP = 0.08
+SPEARMAN_CBAR_PAD_CLUSTERMAP_LABELED = 0.16
+# Vertical anchors for fig.colorbar (y in [0, 1], bottom→top).
+SPEARMAN_CBAR_ANCHOR_CENTER = (0.0, 0.5)
+SPEARMAN_CBAR_PANCHOR_CENTER = (1.0, 0.5)
+# Inset colorbar inside the masked triangle (single plots).
+SPEARMAN_CBAR_INSET_WIDTH = "4%"
+SPEARMAN_CBAR_INSET_HEIGHT = "25%"
+# RQ1.3 singles match the 2×2 short-bar height (~40%).
+SPEARMAN_CBAR_INSET_HEIGHT_RQ13 = "40%"
+# Larger borderpad moves the inset further left (away from the right spine).
+SPEARMAN_CBAR_INSET_BORDERPAD_UPPER = 5.6
+SPEARMAN_CBAR_INSET_BORDERPAD_CENTER = 2.5
+# RQ1.3 single: slightly above true center (~60% axes height).
+SPEARMAN_CBAR_INSET_Y_RQ13 = 0.60
+# 2×2 clustermap column gap (no dendrogram): tighter than the legacy layout.
+SPEARMAN_CLUSTERMAP_2X2_WSPACE = 0.18
+SPEARMAN_CLUSTERMAP_2X2_WSPACE_LABELED = 0.40
+
+
+def _spearman_corr_mappable() -> ScalarMappable:
+    """Shared vlag ScalarMappable for Spearman corr in [-1, 1]."""
+
+    sm = ScalarMappable(norm=Normalize(vmin=-1.0, vmax=1.0), cmap="vlag")
+    sm.set_array([])
+    return sm
+
+
+def _add_spearman_colorbar_full_height(fig: Any, cax: Any) -> Any:
+    """Attach a full-height colorbar to a dedicated axes (legacy 1×N grids)."""
+
+    cbar = fig.colorbar(_spearman_corr_mappable(), cax=cax)
+    cax.set_ylabel(SPEARMAN_COLORBAR_LABEL, rotation=90)
+    return cbar
+
+
+def _add_spearman_colorbar_right_short(
+    fig: Any,
+    axes: Any,
+    *,
+    shrink: float = SPEARMAN_CBAR_SHRINK,
+    fraction: float = SPEARMAN_CBAR_FRACTION,
+    pad: float = SPEARMAN_CBAR_PAD_HEATMAP,
+    anchor: tuple[float, float] = SPEARMAN_CBAR_ANCHOR_CENTER,
+    panchor: tuple[float, float] = SPEARMAN_CBAR_PANCHOR_CENTER,
+) -> Any:
+    """Attach a short right-side colorbar (~40% height).
+
+    Default vertical placement is mid-right (``anchor`` / ``panchor`` y=0.5).
+    """
+
+    axes_arr = np.atleast_1d(np.asarray(axes, dtype=object)).ravel()
+    ax_list = [ax for ax in axes_arr.tolist() if ax is not None]
+    if not ax_list:
+        raise ValueError("Need at least one axes for the short Spearman colorbar.")
+    cbar = fig.colorbar(
+        _spearman_corr_mappable(),
+        ax=ax_list,
+        fraction=float(fraction),
+        pad=float(pad),
+        shrink=float(shrink),
+        anchor=tuple(anchor),
+        panchor=tuple(panchor),
+    )
+    cbar.set_label(SPEARMAN_COLORBAR_LABEL, rotation=90)
+    return cbar
+
+
+def _parse_inset_height_fraction(height: str | float) -> float:
+    """Parse inset height like ``'40%'`` or ``0.4`` to an axes fraction."""
+
+    if isinstance(height, (int, float)):
+        return float(height)
+    text = str(height).strip()
+    if text.endswith("%"):
+        return float(text[:-1]) / 100.0
+    return float(text)
+
+
+def _add_spearman_colorbar_inset_triangle(
+    ax: Any,
+    *,
+    width: str = SPEARMAN_CBAR_INSET_WIDTH,
+    height: str = SPEARMAN_CBAR_INSET_HEIGHT,
+    loc: str = "upper right",
+    borderpad: float = SPEARMAN_CBAR_INSET_BORDERPAD_UPPER,
+    y: float | None = None,
+) -> Any:
+    """Place a colorbar inside the masked triangle region.
+
+    If ``y`` is set (axes fraction, bottom→top), the inset is centered on that
+    height at the right. Relative ``width``/``height`` then require a 4-tuple
+    ``bbox_to_anchor`` (matplotlib), so a horizontal band around ``y`` is used.
+    """
+
+    inset_kwargs: dict[str, Any] = {
+        "width": width,
+        "height": height,
+        "loc": loc,
+        "borderpad": float(borderpad),
+    }
+    if y is not None:
+        # Band of inset height around ``y``; fill it vertically (height=100%).
+        h_frac = _parse_inset_height_fraction(height)
+        y0 = float(y) - 0.5 * h_frac
+        inset_kwargs["bbox_to_anchor"] = (0.0, y0, 1.0, h_frac)
+        inset_kwargs["bbox_transform"] = ax.transAxes
+        inset_kwargs["height"] = "100%"
+        inset_kwargs["loc"] = "center right"
+    cax = inset_axes(ax, **inset_kwargs)
+    cbar = ax.figure.colorbar(_spearman_corr_mappable(), cax=cax)
+    cbar.set_label(SPEARMAN_COLORBAR_LABEL, rotation=90)
+    return cbar
+
+
+def _apply_model_cp_outer_labels(fig: Any, axes_2x2: np.ndarray) -> None:
+    """Apply KLD-style Model×CP row/column labels to a 2×2 Spearman grid."""
+
+    label_model_cp_violin_grid_2x2(
+        axes_2x2,
+        fig=fig,
+        metric_label=None,
+    )
 
 
 def build_leaf_order_triangle_mask(
@@ -455,7 +590,8 @@ def _draw_fixed_order_heatmap_panel(
     )
     ax_heat.set_xlabel("")
     ax_heat.set_ylabel("")
-    ax_heat.set_title(panel_title, fontsize=11)
+    if panel_title:
+        ax_heat.set_title(panel_title, fontsize=11)
     if show_yticklabels:
         ax_heat.yaxis.tick_right()
         ax_heat.tick_params(axis="y", which="both", length=0, pad=2)
@@ -469,7 +605,7 @@ def _draw_fixed_order_heatmap_panel(
 def plot_spearman_heatmap_with_group_spans(
     corr_matrix_df: pd.DataFrame,
     *,
-    title: str,
+    title: str = "",
     group_spans: Sequence[tuple[int, int]] | None = None,
     show_yticklabels: bool = True,
     group_linewidth: float = 4.0,
@@ -483,8 +619,8 @@ def plot_spearman_heatmap_with_group_spans(
     ``corr_matrix_df`` must already be in the desired row/column order.
     Optional ``group_spans`` draw L-brackets on the lower triangle
     (``draw_group_spans=True``), matching RQ1.3 Ward group outlines but for
-    fixed ladder blocks. Right-side workload labels get a dedicated gutter so
-    they do not collide with the colorbar.
+    fixed ladder blocks. Right-side workload labels get a dedicated gutter.
+    The colorbar is inset (~1/4 height) in the masked upper-right triangle.
     """
 
     if corr_matrix_df.empty or corr_matrix_df.shape[0] < 2:
@@ -503,10 +639,8 @@ def plot_spearman_heatmap_with_group_spans(
         if show_yticklabels
         else 0
     )
-    # Wide gutter for long workload ids between heatmap and colorbar.
-    label_gutter_ratio = (
-        0.25
-    )
+    # Optional right gutter for long workload ids (colorbar sits inset in-plot).
+    label_gutter_ratio = 0.25
     label_extra = min(4.0, 0.12 * max(max_label_len - 10, 0)) if show_yticklabels else 0.0
     fig_w = max(10.0, 0.24 * n + 5.0 + label_extra)
     fig_h = max(7.0, 0.22 * n + 3.5)
@@ -515,25 +649,16 @@ def plot_spearman_heatmap_with_group_spans(
     if show_yticklabels:
         outer = gridspec.GridSpec(
             1,
-            3,
+            2,
             figure=fig,
-            width_ratios=[1.0, label_gutter_ratio, 0.07],
+            width_ratios=[1.0, label_gutter_ratio],
             wspace=0.08,
         )
         ax = fig.add_subplot(outer[0, 0])
         ax_gutter = fig.add_subplot(outer[0, 1])
         ax_gutter.set_axis_off()
-        cax = fig.add_subplot(outer[0, 2])
     else:
-        outer = gridspec.GridSpec(
-            1,
-            2,
-            figure=fig,
-            width_ratios=[1.0, 0.05],
-            wspace=0.08,
-        )
-        ax = fig.add_subplot(outer[0, 0])
-        cax = fig.add_subplot(outer[0, 1])
+        ax = fig.add_subplot(111)
 
     sns.heatmap(
         ordered,
@@ -545,14 +670,13 @@ def plot_spearman_heatmap_with_group_spans(
         center=0.0,
         xticklabels=False,
         yticklabels=show_yticklabels,
-        cbar=True,
-        cbar_ax=cax,
-        cbar_kws={"label": "Spearman corr"},
+        cbar=False,
         linewidths=0.0,
     )
     ax.set_xlabel("")
     ax.set_ylabel("")
-    ax.set_title(title, fontsize=12)
+    if title:
+        ax.set_title(title, fontsize=12)
     if show_yticklabels:
         ax.yaxis.tick_right()
         ax.tick_params(axis="y", which="both", length=0, pad=4)
@@ -566,6 +690,11 @@ def plot_spearman_heatmap_with_group_spans(
         _draw_group_triangle_brackets(
             ax, group_spans, linewidth=group_linewidth
         )
+    _add_spearman_colorbar_inset_triangle(
+        ax,
+        loc="upper right",
+        borderpad=SPEARMAN_CBAR_INSET_BORDERPAD_UPPER,
+    )
 
     if save_path is not None:
         save_path = Path(save_path)
@@ -863,9 +992,14 @@ def _draw_ward_heatmap_panel(
     panel_title: str,
     links=None,
     show_yticklabels: bool = True,
+    show_dendrogram: bool = True,
     n_clusters: int | Sequence[int] | None = None,
 ) -> Any:
-    """Draw one Ward dendrogram (left) + masked heatmap; labels optional on right.
+    """Draw one Ward-ordered masked heatmap; optional dendrogram on the left.
+
+    With ``show_dendrogram=True`` (default), a left dendrogram mirrors the
+    historical clustermap layout (RQ1.3 single plots). With ``False``, only the
+    heatmap is drawn, still in the same Ward leaf order (RQ1.2 Model×CP grids).
 
     If ``n_clusters`` is set (int or sequence of 1–2 ints), L-brackets mark
     each Ward group on the lower-triangle heatmap. With two cuts, the larger
@@ -876,31 +1010,35 @@ def _draw_ward_heatmap_panel(
     if links is None:
         links = build_ward_linkage(corr_matrix_df)
 
-    # Dendrogram left of the heatmap; workload names (if shown) sit on the right
-    # so they do not cover the clustering branches.
-    dend_ratio = 0.22 if show_yticklabels else 0.14
-    inner = gridspec.GridSpecFromSubplotSpec(
-        1,
-        2,
-        subplot_spec=subplot_spec,
-        width_ratios=(dend_ratio, 1.0),
-        wspace=0.08 if show_yticklabels else 0.04,
-    )
-    ax_dend = fig.add_subplot(inner[0, 0])
-    ax_heat = fig.add_subplot(inner[0, 1])
+    if show_dendrogram:
+        # Dendrogram left of the heatmap; workload names (if shown) sit on the
+        # right so they do not cover the clustering branches.
+        dend_ratio = 0.22 if show_yticklabels else 0.14
+        inner = gridspec.GridSpecFromSubplotSpec(
+            1,
+            2,
+            subplot_spec=subplot_spec,
+            width_ratios=(dend_ratio, 1.0),
+            wspace=0.08 if show_yticklabels else 0.04,
+        )
+        ax_dend = fig.add_subplot(inner[0, 0])
+        ax_heat = fig.add_subplot(inner[0, 1])
+        dendro = dendrogram(
+            links,
+            ax=ax_dend,
+            orientation="left",
+            no_labels=True,
+            color_threshold=0,
+            above_threshold_color="0.3",
+        )
+        ax_dend.set_axis_off()
+        # Dendrogram leaves are bottom→top for orientation='left'; heatmap
+        # row 0 is top.
+        leaf_order = list(reversed(dendro["leaves"]))
+    else:
+        ax_heat = fig.add_subplot(subplot_spec)
+        leaf_order = heatmap_leaf_order_from_ward_links(links)
 
-    dendro = dendrogram(
-        links,
-        ax=ax_dend,
-        orientation="left",
-        no_labels=True,
-        color_threshold=0,
-        above_threshold_color="0.3",
-    )
-    ax_dend.set_axis_off()
-
-    # Dendrogram leaves are bottom→top for orientation='left'; heatmap row 0 is top.
-    leaf_order = list(reversed(dendro["leaves"]))
     labels = [str(x) for x in corr_matrix_df.index.astype(str)]
     ordered_labels = [labels[i] for i in leaf_order]
     ordered = corr_matrix_df.copy()
@@ -941,7 +1079,8 @@ def _draw_ward_heatmap_panel(
             )
     ax_heat.set_xlabel("")
     ax_heat.set_ylabel("")
-    ax_heat.set_title(panel_title, fontsize=11)
+    if panel_title:
+        ax_heat.set_title(panel_title, fontsize=11)
     if show_yticklabels:
         ax_heat.yaxis.tick_right()
         ax_heat.tick_params(axis="y", which="both", length=0, pad=2)
@@ -959,6 +1098,8 @@ def plot_spearman_clustermap_grid(
     ncols: int,
     context: str | None = None,
     show_yticklabels: bool = True,
+    show_dendrogram: bool = True,
+    model_cp_outer_labels: bool = False,
     n_clusters: int | Sequence[int] | None = None,
     save_path: Path | None = None,
     show: bool = True,
@@ -966,15 +1107,24 @@ def plot_spearman_clustermap_grid(
 ) -> Any:
     """Plot a grid of Ward Spearman heatmaps with one shared colorbar.
 
-    Each ``panels`` entry needs ``corr_matrix_df`` and ``panel_title``.
+    Each ``panels`` entry needs ``corr_matrix_df`` and optional ``panel_title``.
     Optional ``links`` reuses a precomputed Ward tree. Optional ``n_clusters``
     (int or 1–2 distinct ints; per panel or as grid default) draws solid
     L-brackets per Ward group on the lower triangle (larger ``k`` green,
     thicker, under; smaller ``k`` black on top); omit to leave plots unchanged
     (e.g. RQ1.2). Empty / missing panels leave the cell blank. Per panel:
-    dendrogram left; workload names (if ``show_yticklabels``) on the right of
-    the heatmap. X-ticklabels are always hidden. Without labels, cells are
-    more compact (for large all_workloads matrices).
+    optional dendrogram left (``show_dendrogram``); workload names (if
+    ``show_yticklabels``) on the right of the heatmap. X-ticklabels are always
+    hidden. Without labels, cells are more compact (for large all_workloads
+    matrices).
+
+    With ``model_cp_outer_labels=True`` (2×2 only), per-panel titles are
+    suppressed and KLD-style Model×CP row/column labels are drawn instead.
+    Prefer ``show_dendrogram=False`` in that mode so left row labels clear the
+    panels.
+
+    Colorbar: 2×2 uses a short (~40%) mid-right bar; 1×1 insets into the
+    masked upper triangle; other shapes keep a full-height right bar.
     """
 
     if nrows < 1 or ncols < 1:
@@ -983,9 +1133,18 @@ def plot_spearman_clustermap_grid(
         raise ValueError(
             f"Need at most {nrows * ncols} panels, got {len(panels)}"
         )
+    if model_cp_outer_labels and (nrows, ncols) != (2, 2):
+        raise ValueError(
+            "model_cp_outer_labels requires a 2x2 grid, "
+            f"got nrows={nrows}, ncols={ncols}"
+        )
 
     if context:
         print(f"Spearman-Clustermaps | {context}")
+
+    is_2x2 = (nrows, ncols) == (2, 2)
+    is_single = (nrows, ncols) == (1, 1)
+    use_full_height_cbar = not is_2x2 and not is_single
 
     max_n = 0
     for panel in panels:
@@ -994,7 +1153,8 @@ def plot_spearman_clustermap_grid(
             max_n = max(max_n, int(corr_matrix_df.shape[0]))
 
     if show_yticklabels:
-        # Wide cells + large wspace: right-side labels must clear the next dendrogram.
+        # Wide cells + large wspace: right-side labels must clear the next panel
+        # (esp. when the next cell still draws a dendrogram).
         cell_w = 6.0
         cell_h = 3.8
         fig_w_pad = 2.4
@@ -1005,43 +1165,101 @@ def plot_spearman_clustermap_grid(
         # Compact unlabeled layout; grow slightly with matrix size.
         cell_w = min(5.5, max(3.6, 0.035 * max_n + 3.2))
         cell_h = cell_w
-        fig_w_pad = 1.0
+        # Extra left pad when Model×CP row labels sit outside the axes.
+        fig_w_pad = 1.6 if model_cp_outer_labels else 1.0
         wspace = 0.35
-        hspace = 0.35
+        hspace = 0.45 if model_cp_outer_labels else 0.35
         cbar_ratio = 0.04
+    if is_2x2:
+        # No dendrogram in Model×CP grids: tighten the middle column gap.
+        wspace = (
+            SPEARMAN_CLUSTERMAP_2X2_WSPACE_LABELED
+            if show_yticklabels
+            else SPEARMAN_CLUSTERMAP_2X2_WSPACE
+        )
 
     fig = plt.figure(figsize=(cell_w * ncols + fig_w_pad, cell_h * nrows))
-    outer = gridspec.GridSpec(
-        nrows,
-        ncols + 1,
-        figure=fig,
-        width_ratios=[1.0] * ncols + [cbar_ratio],
-        wspace=wspace,
-        hspace=hspace,
-    )
+    if use_full_height_cbar:
+        outer = gridspec.GridSpec(
+            nrows,
+            ncols + 1,
+            figure=fig,
+            width_ratios=[1.0] * ncols + [cbar_ratio],
+            wspace=wspace,
+            hspace=hspace,
+        )
+    else:
+        outer = gridspec.GridSpec(
+            nrows,
+            ncols,
+            figure=fig,
+            width_ratios=[1.0] * ncols,
+            wspace=wspace,
+            hspace=hspace,
+        )
 
+    collect_axes = model_cp_outer_labels or is_2x2 or is_single
+    axes_grid: np.ndarray | None = (
+        np.empty((nrows, ncols), dtype=object) if collect_axes else None
+    )
+    heat_axes: list[Any] = []
     for idx, panel in enumerate(panels):
         row = idx // ncols
         col = idx % ncols
         corr_matrix_df = panel["corr_matrix_df"]
+        panel_title = (
+            ""
+            if model_cp_outer_labels
+            else str(panel.get("panel_title", ""))
+        )
         if corr_matrix_df is None or corr_matrix_df.empty:
+            if axes_grid is not None:
+                ax_empty = fig.add_subplot(outer[row, col])
+                ax_empty.set_axis_off()
+                axes_grid[row, col] = ax_empty
             continue
         panel_n_clusters = panel.get("n_clusters", n_clusters)
-        _draw_ward_heatmap_panel(
+        ax_heat = _draw_ward_heatmap_panel(
             fig,
             outer[row, col],
             corr_matrix_df,
-            panel_title=str(panel.get("panel_title", "")),
+            panel_title=panel_title,
             links=panel.get("links"),
             show_yticklabels=show_yticklabels,
+            show_dendrogram=show_dendrogram,
             n_clusters=panel_n_clusters,
         )
+        heat_axes.append(ax_heat)
+        if axes_grid is not None:
+            axes_grid[row, col] = ax_heat
 
-    cax = fig.add_subplot(outer[:, -1])
-    sm = ScalarMappable(norm=Normalize(vmin=-1.0, vmax=1.0), cmap="vlag")
-    sm.set_array([])
-    fig.colorbar(sm, cax=cax)
-    cax.set_ylabel("Spearman corr", rotation=90)
+    if model_cp_outer_labels and axes_grid is not None:
+        _apply_model_cp_outer_labels(fig, axes_grid)
+
+    if is_2x2:
+        if heat_axes:
+            _add_spearman_colorbar_right_short(
+                fig,
+                heat_axes,
+                pad=(
+                    SPEARMAN_CBAR_PAD_CLUSTERMAP_LABELED
+                    if show_yticklabels
+                    else SPEARMAN_CBAR_PAD_CLUSTERMAP
+                ),
+            )
+    elif is_single:
+        if heat_axes:
+            # Slightly above center (~60%); height matches 2×2 short bars.
+            _add_spearman_colorbar_inset_triangle(
+                heat_axes[0],
+                height=SPEARMAN_CBAR_INSET_HEIGHT_RQ13,
+                loc="center right",
+                borderpad=SPEARMAN_CBAR_INSET_BORDERPAD_CENTER,
+                y=SPEARMAN_CBAR_INSET_Y_RQ13,
+            )
+    else:
+        cax = fig.add_subplot(outer[:, -1])
+        _add_spearman_colorbar_full_height(fig, cax)
 
     if save_path is not None:
         save_path = Path(save_path)
@@ -1062,16 +1280,22 @@ def plot_spearman_heatmap_grid(
     ncols: int,
     context: str | None = None,
     show_yticklabels: bool = True,
+    model_cp_outer_labels: bool = False,
     save_path: Path | None = None,
     show: bool = True,
     dpi: int = 200,
 ) -> Any:
     """Plot a grid of Spearman heatmaps in fixed matrix order (no Ward reorder).
 
-    Each ``panels`` entry needs ``corr_matrix_df`` and ``panel_title``. Matrices
-    should already be reindexed to the desired entity order. Empty / missing
-    panels leave the cell blank. Shared colorbar on the right; x-ticklabels
-    always hidden.
+    Each ``panels`` entry needs ``corr_matrix_df`` and optional ``panel_title``.
+    Matrices should already be reindexed to the desired entity order. Empty /
+    missing panels leave the cell blank. X-ticklabels always hidden.
+
+    With ``model_cp_outer_labels=True`` (2×2 only), per-panel titles are
+    suppressed and KLD-style Model×CP row/column labels are drawn instead.
+
+    Colorbar: 2×2 uses a short (~40%) mid-right bar; 1×1 insets into the
+    masked upper triangle; other shapes keep a full-height right bar.
     """
 
     if nrows < 1 or ncols < 1:
@@ -1080,9 +1304,18 @@ def plot_spearman_heatmap_grid(
         raise ValueError(
             f"Need at most {nrows * ncols} panels, got {len(panels)}"
         )
+    if model_cp_outer_labels and (nrows, ncols) != (2, 2):
+        raise ValueError(
+            "model_cp_outer_labels requires a 2x2 grid, "
+            f"got nrows={nrows}, ncols={ncols}"
+        )
 
     if context:
         print(f"Spearman-Heatmaps (feste Reihenfolge) | {context}")
+
+    is_2x2 = (nrows, ncols) == (2, 2)
+    is_single = (nrows, ncols) == (1, 1)
+    use_full_height_cbar = not is_2x2 and not is_single
 
     max_n = 0
     max_label_len = 0
@@ -1110,22 +1343,31 @@ def plot_spearman_heatmap_grid(
     else:
         cell_w = min(5.5, max(3.6, 0.035 * max_n + 3.2))
         cell_h = cell_w
-        fig_w_pad = 1.0
+        fig_w_pad = 1.6 if model_cp_outer_labels else 1.0
         wspace = 0.35
-        hspace = 0.35
+        hspace = 0.45 if model_cp_outer_labels else 0.35
         cbar_ratio = 0.04
         cbar_gap_ratio = 0.0
 
-    # Optional spacer column before the colorbar so right-panel labels clear it.
-    n_outer_cols = ncols + (2 if show_yticklabels else 1)
-    width_ratios = [1.0] * ncols
-    if show_yticklabels:
-        width_ratios.extend([cbar_gap_ratio, cbar_ratio])
+    if use_full_height_cbar:
+        # Optional spacer column before the colorbar so right-panel labels clear it.
+        n_outer_cols = ncols + (2 if show_yticklabels else 1)
+        width_ratios = [1.0] * ncols
+        if show_yticklabels:
+            width_ratios.extend([cbar_gap_ratio, cbar_ratio])
+        else:
+            width_ratios.append(cbar_ratio)
     else:
-        width_ratios.append(cbar_ratio)
+        n_outer_cols = ncols
+        width_ratios = [1.0] * ncols
 
     fig = plt.figure(
-        figsize=(cell_w * ncols + fig_w_pad + (1.2 if show_yticklabels else 0.0), cell_h * nrows)
+        figsize=(
+            cell_w * ncols
+            + fig_w_pad
+            + (1.2 if show_yticklabels and use_full_height_cbar else 0.0),
+            cell_h * nrows,
+        )
     )
     outer = gridspec.GridSpec(
         nrows,
@@ -1136,25 +1378,62 @@ def plot_spearman_heatmap_grid(
         hspace=hspace,
     )
 
+    collect_axes = model_cp_outer_labels or is_2x2 or is_single
+    axes_grid: np.ndarray | None = (
+        np.empty((nrows, ncols), dtype=object) if collect_axes else None
+    )
+    heat_axes: list[Any] = []
     for idx, panel in enumerate(panels):
         row = idx // ncols
         col = idx % ncols
         corr_matrix_df = panel["corr_matrix_df"]
+        panel_title = (
+            ""
+            if model_cp_outer_labels
+            else str(panel.get("panel_title", ""))
+        )
         if corr_matrix_df is None or corr_matrix_df.empty:
+            if axes_grid is not None:
+                ax_empty = fig.add_subplot(outer[row, col])
+                ax_empty.set_axis_off()
+                axes_grid[row, col] = ax_empty
             continue
-        _draw_fixed_order_heatmap_panel(
+        ax_heat = _draw_fixed_order_heatmap_panel(
             fig,
             outer[row, col],
             corr_matrix_df,
-            panel_title=str(panel.get("panel_title", "")),
+            panel_title=panel_title,
             show_yticklabels=show_yticklabels,
         )
+        heat_axes.append(ax_heat)
+        if axes_grid is not None:
+            axes_grid[row, col] = ax_heat
 
-    cax = fig.add_subplot(outer[:, -1])
-    sm = ScalarMappable(norm=Normalize(vmin=-1.0, vmax=1.0), cmap="vlag")
-    sm.set_array([])
-    fig.colorbar(sm, cax=cax)
-    cax.set_ylabel("Spearman corr", rotation=90)
+    if model_cp_outer_labels and axes_grid is not None:
+        _apply_model_cp_outer_labels(fig, axes_grid)
+
+    if is_2x2:
+        if heat_axes:
+            # Keep middle wspace and current pad; center the short colorbar.
+            _add_spearman_colorbar_right_short(
+                fig,
+                heat_axes,
+                pad=(
+                    SPEARMAN_CBAR_PAD_HEATMAP_LABELED
+                    if show_yticklabels
+                    else SPEARMAN_CBAR_PAD_HEATMAP
+                ),
+            )
+    elif is_single:
+        if heat_axes:
+            _add_spearman_colorbar_inset_triangle(
+                heat_axes[0],
+                loc="upper right",
+                borderpad=SPEARMAN_CBAR_INSET_BORDERPAD_UPPER,
+            )
+    else:
+        cax = fig.add_subplot(outer[:, -1])
+        _add_spearman_colorbar_full_height(fig, cax)
 
     if save_path is not None:
         save_path = Path(save_path)
@@ -1171,7 +1450,7 @@ def plot_spearman_heatmap_grid(
 def plot_spearman_clustermap(
     corr_matrix_df: pd.DataFrame,
     *,
-    title: str,
+    title: str = "",
     links=None,
     axis_label: str = "workload_id",
     save_path: Path | None = None,
@@ -1180,8 +1459,9 @@ def plot_spearman_clustermap(
 ) -> Any:
     """Plot one Ward Spearman clustermap; optionally save to ``save_path``.
 
-    Kept for RQ1.3 single-figure exports (full title + axis labels via
-    ``sns.clustermap``).
+    Kept for RQ1.3 single-figure exports (optional title + axis labels via
+    ``sns.clustermap``). Colorbar is inset (~1/4 height) in the masked
+    upper-right triangle.
     """
 
     if links is None:
@@ -1203,12 +1483,22 @@ def plot_spearman_clustermap(
         figsize=(fig_width, fig_height),
         xticklabels=True,
         yticklabels=True,
+        # Disable the default full-height colorbar; inset replaces it below.
+        cbar_pos=None,
     )
-    cg.ax_heatmap.set_title(title)
+    if title:
+        cg.ax_heatmap.set_title(title)
     cg.ax_heatmap.set_xlabel(axis_label)
     cg.ax_heatmap.set_ylabel(axis_label)
     plt.setp(cg.ax_heatmap.get_xticklabels(), rotation=60, ha="right")
     plt.setp(cg.ax_heatmap.get_yticklabels(), rotation=0)
+    _add_spearman_colorbar_inset_triangle(
+        cg.ax_heatmap,
+        height=SPEARMAN_CBAR_INSET_HEIGHT_RQ13,
+        loc="center right",
+        borderpad=SPEARMAN_CBAR_INSET_BORDERPAD_CENTER,
+        y=SPEARMAN_CBAR_INSET_Y_RQ13,
+    )
 
     if save_path is not None:
         save_path = Path(save_path)
@@ -1356,10 +1646,7 @@ def plot_performance_clustermap(
     )
     plot_spearman_clustermap(
         corr_matrix_df,
-        title=(
-            f"Spearman-Clustermap (Performance / Ward)\n"
-            f"{system} | {target_col} | {scope_key}"
-        ),
+        title="",
         links=links,
         axis_label="workload_id",
         save_path=figure_path,
@@ -1386,7 +1673,7 @@ def plot_uncertainty_clustermap(
     )
     plot_spearman_clustermap(
         corr_matrix_df,
-        title=f"Spearman-Clustermap (Uncertainty / Ward)\n{run_key} | {scope_key}",
+        title="",
         links=links,
         axis_label="workload_id",
         save_path=figure_path,
@@ -1489,7 +1776,9 @@ def show_spearman_model_cp_grid_from_matrices(
 
     ``jobs`` entries need ``corr_matrix_df``, ``pvalue_matrix_df``, ``model``,
     ``cp_method``. Panel order matches Lasso/RF × CV+/Split. Useful for large
-    all_workloads matrices (typically ``show_yticklabels=False``).
+    all_workloads matrices (typically ``show_yticklabels=False``). Panels keep
+    Ward leaf order but omit dendrograms (RQ1.2); RQ1.3 single plots keep the
+    tree via ``plot_spearman_clustermap_grid`` defaults.
 
     If ``save_path`` points to an RQ1.2 figure under ``.../figures/<scope>/``,
     each Inter subplot matrix is also written as CSV under
@@ -1520,29 +1809,23 @@ def show_spearman_model_cp_grid_from_matrices(
     for model_key, model_label in rows:
         for cp_key, cp_label in cp_cols:
             job = job_by_key.get((model_key, cp_key))
-            panel_title = f"{model_label} | {cp_label}"
+            slot_label = f"{model_label} | {cp_label}"
             if job is None:
-                panels.append(
-                    {"corr_matrix_df": pd.DataFrame(), "panel_title": panel_title}
-                )
-                csv_slots.append((panel_title, None))
+                panels.append({"corr_matrix_df": pd.DataFrame(), "panel_title": ""})
+                csv_slots.append((slot_label, None))
                 continue
 
             corr_matrix_df = job["corr_matrix_df"]
             pvalue_matrix_df = job["pvalue_matrix_df"]
             if corr_matrix_df is None or corr_matrix_df.empty or corr_matrix_df.shape[0] < 2:
-                panels.append(
-                    {"corr_matrix_df": pd.DataFrame(), "panel_title": panel_title}
-                )
-                csv_slots.append((panel_title, None))
+                panels.append({"corr_matrix_df": pd.DataFrame(), "panel_title": ""})
+                csv_slots.append((slot_label, None))
                 continue
 
-            n_entities = int(corr_matrix_df.shape[0])
-            titled_panel = f"{panel_title} (n={n_entities})"
             panels.append(
                 {
                     "corr_matrix_df": corr_matrix_df,
-                    "panel_title": titled_panel,
+                    "panel_title": "",
                 }
             )
             summary_rows.append(
@@ -1565,7 +1848,7 @@ def show_spearman_model_cp_grid_from_matrices(
                     model=str(job["model"]),
                     cp_method=str(job["cp_method"]),
                 )
-            csv_slots.append((titled_panel, csv_path))
+            csv_slots.append((slot_label, csv_path))
 
     plotable = [p for p in panels if not p["corr_matrix_df"].empty]
     if not plotable:
@@ -1578,6 +1861,8 @@ def show_spearman_model_cp_grid_from_matrices(
         ncols=2,
         context=context,
         show_yticklabels=show_yticklabels,
+        show_dendrogram=False,
+        model_cp_outer_labels=True,
         save_path=save_path,
         show=True,
     )
@@ -1636,11 +1921,8 @@ def show_spearman_model_cp_heatmap_grid_from_matrices(
     for model_key, model_label in rows:
         for cp_key, cp_label in cp_cols:
             job = job_by_key.get((model_key, cp_key))
-            panel_title = f"{model_label} | {cp_label}"
             if job is None:
-                panels.append(
-                    {"corr_matrix_df": pd.DataFrame(), "panel_title": panel_title}
-                )
+                panels.append({"corr_matrix_df": pd.DataFrame(), "panel_title": ""})
                 continue
 
             corr_matrix_df = job["corr_matrix_df"]
@@ -1650,9 +1932,7 @@ def show_spearman_model_cp_heatmap_grid_from_matrices(
                 or corr_matrix_df.empty
                 or corr_matrix_df.shape[0] < 2
             ):
-                panels.append(
-                    {"corr_matrix_df": pd.DataFrame(), "panel_title": panel_title}
-                )
+                panels.append({"corr_matrix_df": pd.DataFrame(), "panel_title": ""})
                 continue
 
             # Keep only entity_order (ladder workloads); do not append the rest.
@@ -1666,11 +1946,10 @@ def show_spearman_model_cp_heatmap_grid_from_matrices(
                 ordered_corr.index.tolist(),
                 include_remainder=False,
             )
-            n_entities = int(ordered_corr.shape[0])
             panels.append(
                 {
                     "corr_matrix_df": ordered_corr,
-                    "panel_title": f"{panel_title} (n={n_entities})",
+                    "panel_title": "",
                 }
             )
             for scope in (SPEARMAN_PAIR_SCOPE_ALL, SPEARMAN_PAIR_SCOPE_ADJ):
@@ -1700,6 +1979,7 @@ def show_spearman_model_cp_heatmap_grid_from_matrices(
         ncols=2,
         context=context,
         show_yticklabels=show_yticklabels,
+        model_cp_outer_labels=True,
         save_path=save_path,
         show=True,
     )
@@ -1962,10 +2242,7 @@ def show_spearman_uncertainty_heatmap_all_ladders(
     print(f"Ladder-Spans: {span_text}")
     plot_spearman_heatmap_with_group_spans(
         ordered_corr,
-        title=(
-            f"Inter Spearman | {system} | {target_col} | {panel_label}\n"
-            f"feste Ladder-Order | n={ordered_corr.shape[0]}"
-        ),
+        title="",
         group_spans=group_spans,
         show_yticklabels=show_yticklabels,
         group_linewidth=group_linewidth,
