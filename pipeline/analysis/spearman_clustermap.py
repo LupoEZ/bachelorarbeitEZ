@@ -60,6 +60,7 @@ METRIC_KIND_LABELS: dict[str, str] = {
 
 # Shared colorbar ylabel for all Spearman clustermap / heatmap figures.
 SPEARMAN_COLORBAR_LABEL = "Spearman-Rangkorrelation"
+SPEARMAN_LABEL_FONTSIZE = 12.0
 # Short colorbars (~40% height) on the right of 2×2 grids.
 SPEARMAN_CBAR_SHRINK = 0.40
 SPEARMAN_CBAR_FRACTION = 0.046
@@ -75,13 +76,18 @@ SPEARMAN_CBAR_PANCHOR_CENTER = (1.0, 0.5)
 # Inset colorbar inside the masked triangle (single plots).
 SPEARMAN_CBAR_INSET_WIDTH = "4%"
 SPEARMAN_CBAR_INSET_HEIGHT = "25%"
-# RQ1.3 singles match the 2×2 short-bar height (~40%).
-SPEARMAN_CBAR_INSET_HEIGHT_RQ13 = "40%"
+# RQ1.3 singles: slightly taller than the 2×2 short-bar baseline.
+SPEARMAN_CBAR_INSET_HEIGHT_RQ13 = "45%"
 # Larger borderpad moves the inset further left (away from the right spine).
-SPEARMAN_CBAR_INSET_BORDERPAD_UPPER = 5.6
+# RQ2.1 single: further left after prior 5.6→9.5 step (double that delta).
+SPEARMAN_CBAR_INSET_BORDERPAD_UPPER = 17.3
 SPEARMAN_CBAR_INSET_BORDERPAD_CENTER = 2.5
 # RQ1.3 single: slightly above true center (~60% axes height).
 SPEARMAN_CBAR_INSET_Y_RQ13 = 0.60
+# Per-view style scales (fonts + colorbar footprint, unless noted otherwise).
+SPEARMAN_STYLE_SCALE_RQ12_ALL_WORKLOADS = 1.10
+SPEARMAN_STYLE_SCALE_RQ21_HEATMAP_GRID = 1.05
+SPEARMAN_STYLE_SCALE_RQ21_SINGLE = 1.25
 # 2×2 clustermap column gap (no dendrogram): tighter than the legacy layout.
 SPEARMAN_CLUSTERMAP_2X2_WSPACE = 0.18
 SPEARMAN_CLUSTERMAP_2X2_WSPACE_LABELED = 0.40
@@ -95,11 +101,55 @@ def _spearman_corr_mappable() -> ScalarMappable:
     return sm
 
 
-def _add_spearman_colorbar_full_height(fig: Any, cax: Any) -> Any:
+def _parse_inset_height_fraction(height: str | float) -> float:
+    """Parse inset height like ``'40%'`` or ``0.4`` to an axes fraction."""
+
+    if isinstance(height, (int, float)):
+        return float(height)
+    text = str(height).strip()
+    if text.endswith("%"):
+        return float(text[:-1]) / 100.0
+    return float(text)
+
+
+def _scale_percent_size(size: str | float, scale: float) -> str:
+    """Scale a percent-like inset size (``'4%'`` / ``0.04``) by ``scale``."""
+
+    return f"{_parse_inset_height_fraction(size) * float(scale) * 100.0:.4g}%"
+
+
+def _style_spearman_colorbar(cbar: Any, *, fontsize: float) -> None:
+    """Apply shared label/tick fonts on a Spearman colorbar.
+
+    Uses both ``set_label`` and direct axis label/tick setters because inset
+    colorbars sometimes keep the default label size after ``set_label`` alone.
+    """
+
+    size = float(fontsize)
+    cbar.set_label(SPEARMAN_COLORBAR_LABEL, rotation=90, fontsize=size, labelpad=10)
+    cbar.ax.set_ylabel(
+        SPEARMAN_COLORBAR_LABEL,
+        fontsize=size,
+        rotation=90,
+        labelpad=10,
+    )
+    cbar.ax.tick_params(labelsize=size)
+    cbar.ax.yaxis.label.set_fontsize(size)
+    cbar.ax.yaxis.label.set_size(size)
+    cbar.ax.yaxis.get_offset_text().set_size(size)
+    plt.setp(cbar.ax.get_yticklabels(), fontsize=size)
+
+
+def _add_spearman_colorbar_full_height(
+    fig: Any,
+    cax: Any,
+    *,
+    fontsize: float = SPEARMAN_LABEL_FONTSIZE,
+) -> Any:
     """Attach a full-height colorbar to a dedicated axes (legacy 1×N grids)."""
 
     cbar = fig.colorbar(_spearman_corr_mappable(), cax=cax)
-    cax.set_ylabel(SPEARMAN_COLORBAR_LABEL, rotation=90)
+    _style_spearman_colorbar(cbar, fontsize=fontsize)
     return cbar
 
 
@@ -112,8 +162,10 @@ def _add_spearman_colorbar_right_short(
     pad: float = SPEARMAN_CBAR_PAD_HEATMAP,
     anchor: tuple[float, float] = SPEARMAN_CBAR_ANCHOR_CENTER,
     panchor: tuple[float, float] = SPEARMAN_CBAR_PANCHOR_CENTER,
+    fontsize: float = SPEARMAN_LABEL_FONTSIZE,
+    style_scale: float = 1.0,
 ) -> Any:
-    """Attach a short right-side colorbar (~40% height).
+    """Attach a short right-side colorbar (~40% height × ``style_scale``).
 
     Default vertical placement is mid-right (``anchor`` / ``panchor`` y=0.5).
     """
@@ -122,28 +174,18 @@ def _add_spearman_colorbar_right_short(
     ax_list = [ax for ax in axes_arr.tolist() if ax is not None]
     if not ax_list:
         raise ValueError("Need at least one axes for the short Spearman colorbar.")
+    scale = float(style_scale)
     cbar = fig.colorbar(
         _spearman_corr_mappable(),
         ax=ax_list,
-        fraction=float(fraction),
+        fraction=float(fraction) * scale,
         pad=float(pad),
-        shrink=float(shrink),
+        shrink=float(shrink) * scale,
         anchor=tuple(anchor),
         panchor=tuple(panchor),
     )
-    cbar.set_label(SPEARMAN_COLORBAR_LABEL, rotation=90)
+    _style_spearman_colorbar(cbar, fontsize=float(fontsize) * scale)
     return cbar
-
-
-def _parse_inset_height_fraction(height: str | float) -> float:
-    """Parse inset height like ``'40%'`` or ``0.4`` to an axes fraction."""
-
-    if isinstance(height, (int, float)):
-        return float(height)
-    text = str(height).strip()
-    if text.endswith("%"):
-        return float(text[:-1]) / 100.0
-    return float(text)
 
 
 def _add_spearman_colorbar_inset_triangle(
@@ -154,23 +196,29 @@ def _add_spearman_colorbar_inset_triangle(
     loc: str = "upper right",
     borderpad: float = SPEARMAN_CBAR_INSET_BORDERPAD_UPPER,
     y: float | None = None,
+    fontsize: float = SPEARMAN_LABEL_FONTSIZE,
+    style_scale: float = 1.0,
 ) -> Any:
     """Place a colorbar inside the masked triangle region.
 
     If ``y`` is set (axes fraction, bottom→top), the inset is centered on that
     height at the right. Relative ``width``/``height`` then require a 4-tuple
     ``bbox_to_anchor`` (matplotlib), so a horizontal band around ``y`` is used.
+    ``style_scale`` grows width/height; pass the final ``fontsize`` absolutely.
     """
 
+    scale = float(style_scale)
+    scaled_width = _scale_percent_size(width, scale)
+    scaled_height = _scale_percent_size(height, scale)
     inset_kwargs: dict[str, Any] = {
-        "width": width,
-        "height": height,
+        "width": scaled_width,
+        "height": scaled_height,
         "loc": loc,
         "borderpad": float(borderpad),
     }
     if y is not None:
         # Band of inset height around ``y``; fill it vertically (height=100%).
-        h_frac = _parse_inset_height_fraction(height)
+        h_frac = _parse_inset_height_fraction(scaled_height)
         y0 = float(y) - 0.5 * h_frac
         inset_kwargs["bbox_to_anchor"] = (0.0, y0, 1.0, h_frac)
         inset_kwargs["bbox_transform"] = ax.transAxes
@@ -178,17 +226,24 @@ def _add_spearman_colorbar_inset_triangle(
         inset_kwargs["loc"] = "center right"
     cax = inset_axes(ax, **inset_kwargs)
     cbar = ax.figure.colorbar(_spearman_corr_mappable(), cax=cax)
-    cbar.set_label(SPEARMAN_COLORBAR_LABEL, rotation=90)
+    # ``fontsize`` is absolute (caller applies style_scale); geometry uses scale.
+    _style_spearman_colorbar(cbar, fontsize=float(fontsize))
     return cbar
 
 
-def _apply_model_cp_outer_labels(fig: Any, axes_2x2: np.ndarray) -> None:
+def _apply_model_cp_outer_labels(
+    fig: Any,
+    axes_2x2: np.ndarray,
+    *,
+    fontsize: float = SPEARMAN_LABEL_FONTSIZE,
+) -> None:
     """Apply KLD-style Model×CP row/column labels to a 2×2 Spearman grid."""
 
     label_model_cp_violin_grid_2x2(
         axes_2x2,
         fig=fig,
         metric_label=None,
+        fontsize=float(fontsize),
     )
 
 
@@ -546,6 +601,7 @@ def _draw_fixed_order_heatmap_panel(
     *,
     panel_title: str,
     show_yticklabels: bool = True,
+    tick_fontsize: float = SPEARMAN_LABEL_FONTSIZE,
 ) -> Any:
     """Draw one masked Spearman heatmap in the matrix's existing row/column order.
 
@@ -595,7 +651,12 @@ def _draw_fixed_order_heatmap_panel(
     if show_yticklabels:
         ax_heat.yaxis.tick_right()
         ax_heat.tick_params(axis="y", which="both", length=0, pad=2)
-        plt.setp(ax_heat.get_yticklabels(), rotation=0, ha="left")
+        plt.setp(
+            ax_heat.get_yticklabels(),
+            rotation=0,
+            ha="left",
+            fontsize=float(tick_fontsize),
+        )
     else:
         ax_heat.tick_params(axis="y", which="both", length=0, labelleft=False)
         ax_heat.set_yticklabels([])
@@ -610,6 +671,7 @@ def plot_spearman_heatmap_with_group_spans(
     show_yticklabels: bool = True,
     group_linewidth: float = 4.0,
     draw_group_spans: bool = True,
+    style_scale: float = 1.0,
     save_path: Path | None = None,
     show: bool = True,
     dpi: int = 200,
@@ -690,10 +752,19 @@ def plot_spearman_heatmap_with_group_spans(
         _draw_group_triangle_brackets(
             ax, group_spans, linewidth=group_linewidth
         )
+    # Large all-workload figures make a flat 12→15pt bump invisible; scale with
+    # figure height, then apply the view ``style_scale`` (e.g. +25% for RQ2.1).
+    fig_h_in = float(fig.get_size_inches()[1])
+    base_fontsize = max(SPEARMAN_LABEL_FONTSIZE, min(24.0, 1.05 * fig_h_in))
+    label_fontsize = base_fontsize * float(style_scale)
     _add_spearman_colorbar_inset_triangle(
         ax,
+        # ~30% of the previous 7% inset width; height/fonts unchanged.
+        width="2.1%",
         loc="upper right",
         borderpad=SPEARMAN_CBAR_INSET_BORDERPAD_UPPER,
+        fontsize=label_fontsize,
+        style_scale=style_scale,
     )
 
     if save_path is not None:
@@ -1100,6 +1171,7 @@ def plot_spearman_clustermap_grid(
     show_yticklabels: bool = True,
     show_dendrogram: bool = True,
     model_cp_outer_labels: bool = False,
+    style_scale: float = 1.0,
     n_clusters: int | Sequence[int] | None = None,
     save_path: Path | None = None,
     show: bool = True,
@@ -1233,8 +1305,9 @@ def plot_spearman_clustermap_grid(
         if axes_grid is not None:
             axes_grid[row, col] = ax_heat
 
+    label_fontsize = SPEARMAN_LABEL_FONTSIZE * float(style_scale)
     if model_cp_outer_labels and axes_grid is not None:
-        _apply_model_cp_outer_labels(fig, axes_grid)
+        _apply_model_cp_outer_labels(fig, axes_grid, fontsize=label_fontsize)
 
     if is_2x2:
         if heat_axes:
@@ -1246,20 +1319,24 @@ def plot_spearman_clustermap_grid(
                     if show_yticklabels
                     else SPEARMAN_CBAR_PAD_CLUSTERMAP
                 ),
+                fontsize=SPEARMAN_LABEL_FONTSIZE,
+                style_scale=style_scale,
             )
     elif is_single:
         if heat_axes:
-            # Slightly above center (~60%); height matches 2×2 short bars.
+            # Slightly above center (~60%); height a bit above the 2×2 baseline.
             _add_spearman_colorbar_inset_triangle(
                 heat_axes[0],
                 height=SPEARMAN_CBAR_INSET_HEIGHT_RQ13,
                 loc="center right",
                 borderpad=SPEARMAN_CBAR_INSET_BORDERPAD_CENTER,
                 y=SPEARMAN_CBAR_INSET_Y_RQ13,
+                fontsize=SPEARMAN_LABEL_FONTSIZE,
+                style_scale=1.0,
             )
     else:
         cax = fig.add_subplot(outer[:, -1])
-        _add_spearman_colorbar_full_height(fig, cax)
+        _add_spearman_colorbar_full_height(fig, cax, fontsize=label_fontsize)
 
     if save_path is not None:
         save_path = Path(save_path)
@@ -1281,6 +1358,7 @@ def plot_spearman_heatmap_grid(
     context: str | None = None,
     show_yticklabels: bool = True,
     model_cp_outer_labels: bool = False,
+    style_scale: float = 1.0,
     save_path: Path | None = None,
     show: bool = True,
     dpi: int = 200,
@@ -1404,13 +1482,15 @@ def plot_spearman_heatmap_grid(
             corr_matrix_df,
             panel_title=panel_title,
             show_yticklabels=show_yticklabels,
+            tick_fontsize=SPEARMAN_LABEL_FONTSIZE * float(style_scale),
         )
         heat_axes.append(ax_heat)
         if axes_grid is not None:
             axes_grid[row, col] = ax_heat
 
+    label_fontsize = SPEARMAN_LABEL_FONTSIZE * float(style_scale)
     if model_cp_outer_labels and axes_grid is not None:
-        _apply_model_cp_outer_labels(fig, axes_grid)
+        _apply_model_cp_outer_labels(fig, axes_grid, fontsize=label_fontsize)
 
     if is_2x2:
         if heat_axes:
@@ -1423,6 +1503,8 @@ def plot_spearman_heatmap_grid(
                     if show_yticklabels
                     else SPEARMAN_CBAR_PAD_HEATMAP
                 ),
+                fontsize=SPEARMAN_LABEL_FONTSIZE,
+                style_scale=style_scale,
             )
     elif is_single:
         if heat_axes:
@@ -1430,10 +1512,12 @@ def plot_spearman_heatmap_grid(
                 heat_axes[0],
                 loc="upper right",
                 borderpad=SPEARMAN_CBAR_INSET_BORDERPAD_UPPER,
+                fontsize=label_fontsize,
+                style_scale=style_scale,
             )
     else:
         cax = fig.add_subplot(outer[:, -1])
-        _add_spearman_colorbar_full_height(fig, cax)
+        _add_spearman_colorbar_full_height(fig, cax, fontsize=label_fontsize)
 
     if save_path is not None:
         save_path = Path(save_path)
@@ -1769,6 +1853,7 @@ def show_spearman_model_cp_grid_from_matrices(
     metric_label: str = "Inter",
     scope_key: str = "all_workloads",
     show_yticklabels: bool = False,
+    style_scale: float | None = None,
     save_path: Path | None = None,
     model_rows: Sequence[tuple[str, str]] | None = None,
 ) -> pd.DataFrame | None:
@@ -1855,6 +1940,15 @@ def show_spearman_model_cp_grid_from_matrices(
         print(f"Ueberspringe Model×CP-Spearman-Grid: keine Matrizen | {context}")
         return None
 
+    resolved_style_scale = (
+        float(style_scale)
+        if style_scale is not None
+        else (
+            SPEARMAN_STYLE_SCALE_RQ12_ALL_WORKLOADS
+            if str(scope_key) == "all_workloads"
+            else 1.0
+        )
+    )
     plot_spearman_clustermap_grid(
         panels,
         nrows=2,
@@ -1863,6 +1957,7 @@ def show_spearman_model_cp_grid_from_matrices(
         show_yticklabels=show_yticklabels,
         show_dendrogram=False,
         model_cp_outer_labels=True,
+        style_scale=resolved_style_scale,
         save_path=save_path,
         show=True,
     )
@@ -1882,6 +1977,7 @@ def show_spearman_model_cp_heatmap_grid_from_matrices(
     metric_label: str = "Inter",
     scope_key: str = "all_workloads",
     show_yticklabels: bool = True,
+    style_scale: float = SPEARMAN_STYLE_SCALE_RQ21_HEATMAP_GRID,
     save_path: Path | None = None,
     model_rows: Sequence[tuple[str, str]] | None = None,
 ) -> pd.DataFrame | None:
@@ -1980,6 +2076,7 @@ def show_spearman_model_cp_heatmap_grid_from_matrices(
         context=context,
         show_yticklabels=show_yticklabels,
         model_cp_outer_labels=True,
+        style_scale=style_scale,
         save_path=save_path,
         show=True,
     )
@@ -2140,6 +2237,7 @@ def show_spearman_uncertainty_model_cp_heatmap_grid(
         metric_label=_metric_label(metric_kind),
         scope_key=scope_key,
         show_yticklabels=show_yticklabels,
+        style_scale=SPEARMAN_STYLE_SCALE_RQ21_HEATMAP_GRID,
         save_path=save_path,
         model_rows=model_rows,
     )
@@ -2154,7 +2252,8 @@ def show_spearman_uncertainty_heatmap_all_ladders(
     cp_method: str,
     workload_to_ladder: Mapping[str, str | Sequence[str]],
     spearman_output_dir: Path,
-    show_yticklabels: bool = True,
+    show_yticklabels: bool = False,
+    style_scale: float = SPEARMAN_STYLE_SCALE_RQ21_SINGLE,
     group_linewidth: float = 4.0,
     save_path: Path | None = None,
 ) -> pd.DataFrame | None:
@@ -2247,6 +2346,7 @@ def show_spearman_uncertainty_heatmap_all_ladders(
         show_yticklabels=show_yticklabels,
         group_linewidth=group_linewidth,
         draw_group_spans=True,
+        style_scale=style_scale,
         save_path=save_path,
         show=True,
     )

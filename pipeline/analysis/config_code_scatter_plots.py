@@ -1974,7 +1974,7 @@ def run_spearman_all_ladders_for_system(
                     cp_method=str(job.cp_method),
                     workload_to_ladder=workload_to_ladder,
                     spearman_output_dir=spearman_output_dir,
-                    show_yticklabels=True,
+                    show_yticklabels=False,
                     save_path=spearman_save_path,
                 )
                 if (
