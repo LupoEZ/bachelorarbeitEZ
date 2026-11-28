@@ -1947,7 +1947,9 @@ def plot_kld_heatmap(
         xticklabels=bool(show_xticklabels),
         yticklabels=bool(show_yticklabels),
         cbar=False,
+        square=True,
     )
+    ax.set_box_aspect(1)
     if group_overlays is not None:
         for overlay_idx, overlay in enumerate(group_overlays):
             spans = overlay["spans"]
@@ -2305,9 +2307,11 @@ def plot_persisted_kld_heatmap_grids(
                         yticklabels=False,
                         linewidths=0.0,
                         cbar=False,
+                        square=True,
                         ax=ax,
                     )
                     heatmap_mappable = hm.collections[0]
+                    ax.set_box_aspect(1)
                     ax.set_xlabel("")
                     ax.set_ylabel("")
                     ax.tick_params(axis="both", which="both", length=0)

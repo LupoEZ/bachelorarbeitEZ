@@ -667,6 +667,7 @@ def _draw_fixed_order_heatmap_panel(
         yticklabels=show_yticklabels,
         cbar=False,
         linewidths=0.0,
+        square=True,
     )
     ax_heat.set_xlabel("")
     ax_heat.set_ylabel("")
@@ -758,6 +759,7 @@ def plot_spearman_heatmap_with_group_spans(
         yticklabels=show_yticklabels,
         cbar=False,
         linewidths=0.0,
+        square=True,
     )
     ax.set_xlabel("")
     ax.set_ylabel("")
@@ -1154,6 +1156,7 @@ def _draw_ward_heatmap_panel(
         yticklabels=show_yticklabels,
         cbar=False,
         linewidths=0.0,
+        square=True,
     )
     if n_clusters is not None:
         # Larger k (green, thicker) under; smaller k (black) on top.
