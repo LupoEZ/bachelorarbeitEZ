@@ -10,7 +10,6 @@
 venv/
 
 # Results / data (raw sources live elsewhere)
-pipeline/data/**
 pipeline/results/**
 **/vm-results/**
 postgresql-messungen/job-liste/experimente/messungen/**

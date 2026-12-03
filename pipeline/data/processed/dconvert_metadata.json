@@ -1,0 +1,146 @@
+{
+  "columns": {
+    "feature_columns": [
+      "iosCreateImagesetFolders",
+      "bmp",
+      "gif",
+      "android",
+      "ios",
+      "androidMipmapInsteadOfDrawable",
+      "scaleIsHeightDp",
+      "web",
+      "jpeg",
+      "floor",
+      "win",
+      "antiAliasing",
+      "skipUpscaling",
+      "androidIncludeLdpiTvdpi",
+      "png",
+      "ceil",
+      "round",
+      "threads"
+    ],
+    "id_columns": [
+      "system",
+      "source",
+      "workload_id",
+      "config_id"
+    ],
+    "metric_columns": [
+      "time"
+    ]
+  },
+  "generated_at_utc": "2026-10-12T09:15:22+00:00",
+  "notes": {
+    "units": {
+      "time": "second"
+    }
+  },
+  "output_paths": {
+    "processed_csv": "/home/ericz/Documents/Bachelorarbeit/Coding/BachelorarbeitEZ/pipeline/data/processed/dconvert.csv"
+  },
+  "quality_checks": {
+    "duplicate_pairs_config_workload": 0,
+    "expected_pairs_config_workload": 81168,
+    "filtering": {
+      "dropped_measurements_per_workload": {},
+      "measurements_per_workload_after_row_filtering": {
+        "jpeg-large": 6764,
+        "jpeg-medium": 6764,
+        "jpeg-small": 6764,
+        "png-large": 6764,
+        "png-medium": 6764,
+        "png-small": 6764,
+        "psd-large": 6764,
+        "psd-medium": 6764,
+        "psd-small": 6764,
+        "svg-large": 6764,
+        "svg-medium": 6764,
+        "svg-small": 6764
+      },
+      "measurements_per_workload_after_workload_filtering": {
+        "jpeg-large": 6764,
+        "jpeg-medium": 6764,
+        "jpeg-small": 6764,
+        "png-large": 6764,
+        "png-medium": 6764,
+        "png-small": 6764,
+        "psd-large": 6764,
+        "psd-medium": 6764,
+        "psd-small": 6764,
+        "svg-large": 6764,
+        "svg-medium": 6764,
+        "svg-small": 6764
+      },
+      "measurements_per_workload_before_filtering": {
+        "jpeg-large": 6764,
+        "jpeg-medium": 6764,
+        "jpeg-small": 6764,
+        "png-large": 6764,
+        "png-medium": 6764,
+        "png-small": 6764,
+        "psd-large": 6764,
+        "psd-medium": 6764,
+        "psd-small": 6764,
+        "svg-large": 6764,
+        "svg-medium": 6764,
+        "svg-small": 6764
+      },
+      "min_measurements_per_workload_required": 25,
+      "required_non_missing_columns": [
+        "workload_id",
+        "config_id",
+        "time",
+        "iosCreateImagesetFolders",
+        "bmp",
+        "gif",
+        "android",
+        "ios",
+        "androidMipmapInsteadOfDrawable",
+        "scaleIsHeightDp",
+        "web",
+        "jpeg",
+        "floor",
+        "win",
+        "antiAliasing",
+        "skipUpscaling",
+        "androidIncludeLdpiTvdpi",
+        "png",
+        "ceil",
+        "round",
+        "threads"
+      ],
+      "rows_after_row_filtering": 81168,
+      "rows_after_workload_filtering": 81168,
+      "rows_before_filtering": 81168,
+      "rows_dropped_by_workload_threshold": 0,
+      "rows_dropped_incomplete_measurements": 0,
+      "workloads_after_row_filtering": 12,
+      "workloads_after_workload_filtering": 12,
+      "workloads_before_filtering": 12,
+      "workloads_dropped_below_min_samples": [],
+      "workloads_with_dropped_measurements": []
+    },
+    "missing_pairs_config_workload": 0,
+    "n_cols": 23,
+    "n_configs": 6764,
+    "n_rows": 81168,
+    "n_workloads": 12,
+    "rows_with_any_missing_feature": 0,
+    "time": {
+      "count": 81168,
+      "max": 59.98,
+      "mean": 4.242445914646167,
+      "median": 1.36,
+      "min": 0.36,
+      "missing": 0
+    }
+  },
+  "raw_paths": {
+    "measurements_csv": "/home/ericz/Documents/Bachelorarbeit/Coding/BachelorarbeitEZ/pipeline/data/raw/dconvert/measurements.csv",
+    "sample_csv": "/home/ericz/Documents/Bachelorarbeit/Coding/BachelorarbeitEZ/pipeline/data/raw/dconvert/sample.csv"
+  },
+  "schema_version": "2026-01-23",
+  "source": "muehlbauer",
+  "system": "dconvert"
+}

@@ -1,0 +1,129 @@
+{
+  "columns": {
+    "feature_columns": [
+      "tiff",
+      "anyScriptOrigin",
+      "validate",
+      "jpg",
+      "png",
+      "onload",
+      "pdf",
+      "dpi",
+      "resolution",
+      "quality",
+      "indexed"
+    ],
+    "id_columns": [
+      "system",
+      "source",
+      "workload_id",
+      "config_id"
+    ],
+    "metric_columns": [
+      "time"
+    ]
+  },
+  "generated_at_utc": "2026-10-12T09:15:21+00:00",
+  "notes": {
+    "units": {
+      "time": "second"
+    }
+  },
+  "output_paths": {
+    "processed_csv": "/home/ericz/Documents/Bachelorarbeit/Coding/BachelorarbeitEZ/pipeline/data/processed/batik.csv"
+  },
+  "quality_checks": {
+    "duplicate_pairs_config_workload": 0,
+    "expected_pairs_config_workload": 21109,
+    "filtering": {
+      "dropped_measurements_per_workload": {},
+      "measurements_per_workload_after_row_filtering": {
+        "corona": 1919,
+        "cranium": 1919,
+        "cubus": 1919,
+        "flame": 1919,
+        "france": 1919,
+        "frisco": 1919,
+        "jelly": 1919,
+        "karte": 1919,
+        "mandelbrot": 1919,
+        "strawberry": 1919,
+        "village": 1919
+      },
+      "measurements_per_workload_after_workload_filtering": {
+        "corona": 1919,
+        "cranium": 1919,
+        "cubus": 1919,
+        "flame": 1919,
+        "france": 1919,
+        "frisco": 1919,
+        "jelly": 1919,
+        "karte": 1919,
+        "mandelbrot": 1919,
+        "strawberry": 1919,
+        "village": 1919
+      },
+      "measurements_per_workload_before_filtering": {
+        "corona": 1919,
+        "cranium": 1919,
+        "cubus": 1919,
+        "flame": 1919,
+        "france": 1919,
+        "frisco": 1919,
+        "jelly": 1919,
+        "karte": 1919,
+        "mandelbrot": 1919,
+        "strawberry": 1919,
+        "village": 1919
+      },
+      "min_measurements_per_workload_required": 25,
+      "required_non_missing_columns": [
+        "workload_id",
+        "config_id",
+        "time",
+        "tiff",
+        "anyScriptOrigin",
+        "validate",
+        "jpg",
+        "png",
+        "onload",
+        "pdf",
+        "dpi",
+        "resolution",
+        "quality",
+        "indexed"
+      ],
+      "rows_after_row_filtering": 21109,
+      "rows_after_workload_filtering": 21109,
+      "rows_before_filtering": 21109,
+      "rows_dropped_by_workload_threshold": 0,
+      "rows_dropped_incomplete_measurements": 0,
+      "workloads_after_row_filtering": 11,
+      "workloads_after_workload_filtering": 11,
+      "workloads_before_filtering": 11,
+      "workloads_dropped_below_min_samples": [],
+      "workloads_with_dropped_measurements": []
+    },
+    "missing_pairs_config_workload": 0,
+    "n_cols": 16,
+    "n_configs": 1919,
+    "n_rows": 21109,
+    "n_workloads": 11,
+    "rows_with_any_missing_feature": 0,
+    "time": {
+      "count": 21109,
+      "max": 23.74,
+      "mean": 3.650865981334976,
+      "median": 2.11,
+      "min": 0.9,
+      "missing": 0
+    }
+  },
+  "raw_paths": {
+    "measurements_csv": "/home/ericz/Documents/Bachelorarbeit/Coding/BachelorarbeitEZ/pipeline/data/raw/batik/measurements.csv",
+    "sample_csv": "/home/ericz/Documents/Bachelorarbeit/Coding/BachelorarbeitEZ/pipeline/data/raw/batik/sample.csv"
+  },
+  "schema_version": "2026-01-23",
+  "source": "muehlbauer",
+  "system": "batik"
+}

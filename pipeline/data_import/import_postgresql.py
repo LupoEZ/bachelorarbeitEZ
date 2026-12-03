@@ -1,14 +1,14 @@
 """Import PostgreSQL ladder measurements into the processed BachelorarbeitEZ schema.
 
-This importer currently targets the aggregated measurement CSV produced by the local
-measurement workflow under `Coding/Experiment-Daten/postgresql/aggregationen/`.
+This importer targets the aggregated measurement CSV under
+`BachelorarbeitEZ/pipeline/data/raw/postgresql-messungen.csv`.
 It normalizes the data to the shared pipeline format and derives one additional
 context column:
 - `workload_ladder = <benchmark>_<ladder_id>`
 
 Outputs:
-- `BachelorarbeitEZ/pipeline/data/processed/postgresql.csv`
-- `BachelorarbeitEZ/pipeline/data/processed/postgresql_metadata.json`
+    - `BachelorarbeitEZ/pipeline/data/processed/postgresql.csv`
+    - `BachelorarbeitEZ/pipeline/data/processed/postgresql_metadata.json`
 """
 
 from __future__ import annotations
@@ -44,9 +44,10 @@ def default_raw_csv() -> Path:
     coding_root = coding_root_from_file(__file__)
     return (
         coding_root
-        / "Experiment-Daten"
-        / "postgresql"
-        / "aggregationen"
+        / "BachelorarbeitEZ"
+        / "pipeline"
+        / "data"
+        / "raw"
         / "postgresql-messungen.csv"
     )
 
