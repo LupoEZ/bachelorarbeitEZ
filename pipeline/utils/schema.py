@@ -40,8 +40,6 @@ ALLOWED_TARGETS: Mapping[str, Sequence[str]] = {
     "batik": ("time",),
     # Mühlbauer dashboard/resources/dconvert/measurements.csv
     "dconvert": ("time",),
-    # Lesoil input_sensitivity/data/lingeling/*.csv
-    "lingeling": ("conflicts", "cps", "reductions"),
     # Eigene PostgreSQL-Messungen
     "postgresql": ("throughput", "energy_total"),
     # Eigene XZ-Messungen
@@ -52,8 +50,6 @@ DEFAULT_TARGET: Mapping[str, str] = {
     "jump3r": "time",
     "batik": "time",
     "dconvert": "time",
-    # pragmatic default; can be overridden per run via target_col
-    "lingeling": "cps",
     "postgresql": "throughput",
     "xz": "time",
 }
