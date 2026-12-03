@@ -6,12 +6,12 @@ Skripte und Artefakte für die `xz`-Messungen auf dem Slurm-Cluster.
 
 - `corpora/` — genutzte Corpora und daraus abgeleitete Workload-Varianten
 - `Sampling/` — Feature-Modell, Sampling-Code und Konfigurations-CSVs
-- `experimente/` — Orchestrator, Runner und Aggregation für die Cluster-Messungen
-- `merging/` — Ersetzen und Vergleichen von Retry-/Remeasure-Zeilen in den konsolidierten Aggregations-CSVs (nicht: Config-CSVs mergen)
+- `experimente/` — Orchestrator, Runner und Aggregation für die Slurm-Cluster-Messungen
+- `merging/` — Ersetzen und Vergleichen von Retry-/Remeasurement-Zeilen in den konsolidierten Aggregations-CSVs
 
 ## Genutzte xz-Version
 
-Messungen liefen mit **xz 5.8.3** (Binary auf dem Cluster unter `~/tools/xz-5.8.3`).
+Messungen liefen mit **xz 5.8.3**
 
 ## Corpora (Quellen)
 
