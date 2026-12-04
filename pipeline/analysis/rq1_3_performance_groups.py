@@ -1,13 +1,13 @@
-"""RQ1.3 performance grouping: Ward cuts and group character metrics.
+"""RQ1.3 grouping helpers: Ward cuts and group character metrics.
 
-Pure computation helpers shared by ``RQ1.3_uq_groups.ipynb``:
+Pure computation helpers shared by ``RQ1.3_uq_groups.ipynb`` (and RQ2.1):
 
-- Ward linkage and fixed-``k`` / searched-``k`` cuts
+- Ward linkage and fixed-``k`` cuts
 - Group characters: intra-correlation ``C_G``, level ``L_G``, transfer ratio ``R_G``
-- Optional relevance comparison between groups (supervisor concept)
 
-Inputs are in-memory DataFrames (Spearman correlation matrix, ``y_true``
-profile matrix). Persistence and plotting stay in the notebook.
+Inputs are in-memory DataFrames (Spearman correlation matrix and a metric
+profile matrix, typically ``Inter``). Persistence and plotting stay in the
+notebooks.
 
 Concept notes: ``analysis_notebooks/rq1.3_dokumentation.md``.
 """
@@ -15,26 +15,18 @@ Concept notes: ``analysis_notebooks/rq1.3_dokumentation.md``.
 from __future__ import annotations
 
 import re
-from itertools import combinations
 from typing import Any
 
 import numpy as np
 import pandas as pd
 from scipy.cluster.hierarchy import cut_tree, linkage
 
-# Default parameters for transfer ratios and relevance search
-# (see rq1.3_dokumentation.md). Notebooks may override when calling.
+# Default parameters for transfer ratios (see rq1.3_dokumentation.md).
+# Notebooks may override when calling.
 DEFAULT_RATIO_DRAWS = 10
 DEFAULT_RATIO_MAX = 10.0
 DEFAULT_SEED = 177
-DEFAULT_EPS = 1e-12
-DEFAULT_X_C = 0.15
-DEFAULT_X_L = 1.5
-DEFAULT_X_R = 0.25
-DEFAULT_M = 2
 DEFAULT_C_MIN = 0.5
-
-HIGHER_IS_BETTER_TARGETS = frozenset({"throughput"})
 
 # Lesoil-style fixed cluster counts used when describing plotted groups.
 FIXED_K_CONFIG: dict[str, dict[str, int]] = {
@@ -68,12 +60,6 @@ def slugify_path_part(value: str) -> str:
     slug = re.sub(r"[^A-Za-z0-9._-]+", "_", str(value).strip())
     slug = re.sub(r"_+", "_", slug).strip("._-")
     return slug or "unnamed"
-
-
-def target_higher_is_better(target_col: str) -> bool:
-    """Return whether larger ``y_true`` values are better for this target."""
-
-    return str(target_col) in HIGHER_IS_BETTER_TARGETS
 
 
 def get_fixed_k_for_scope(system: str, scope_key: str) -> int:
@@ -192,26 +178,6 @@ def load_metric_profile_matrix(
     return profile_df
 
 
-def load_performance_profile_matrix(
-    sample_df: pd.DataFrame,
-    *,
-    system: str,
-    scope_key: str,
-    workloads: list[str],
-    run_key: str = "",
-) -> pd.DataFrame:
-    """Build workload x config matrix of measured ``y_true`` values."""
-
-    return load_metric_profile_matrix(
-        sample_df,
-        system=system,
-        scope_key=scope_key,
-        workloads=workloads,
-        metric_col="y_true",
-        run_key=run_key,
-    )
-
-
 def mean_intra_correlation(corr_matrix_df: pd.DataFrame, members: list[str]) -> float:
     """Mean pairwise Spearman correlation inside a group (exclude diagonal)."""
 
@@ -224,7 +190,7 @@ def mean_intra_correlation(corr_matrix_df: pd.DataFrame, members: list[str]) -> 
 
 
 def mean_performance_level(profile_df: pd.DataFrame, members: list[str]) -> float:
-    """Mean over workloads of each workload's mean ``y_true``."""
+    """Mean over workloads of each workload's mean profile value."""
 
     levels = profile_df.loc[members].mean(axis=1)
     return float(levels.mean())
@@ -384,189 +350,3 @@ def build_fixed_k_group_table(
             }
         )
     return pd.DataFrame(rows)
-
-
-def compare_group_pair(
-    metrics_a: pd.Series,
-    metrics_b: pd.Series,
-    *,
-    x_c: float = DEFAULT_X_C,
-    x_l: float = DEFAULT_X_L,
-    x_r: float = DEFAULT_X_R,
-    m: int = DEFAULT_M,
-    eps: float = DEFAULT_EPS,
-) -> dict[str, Any]:
-    """Apply the three-character difference rule to one group pair."""
-
-    delta_c = abs(float(metrics_a["C_G"]) - float(metrics_b["C_G"]))
-    l_a = abs(float(metrics_a["L_G"]))
-    l_b = abs(float(metrics_b["L_G"]))
-    delta_l = max(l_a, l_b) / (min(l_a, l_b) + eps)
-
-    r_a = float(metrics_a["R_G"])
-    r_b = float(metrics_b["R_G"])
-    if np.isnan(r_a) or np.isnan(r_b):
-        delta_r = float("nan")
-        diff_r = False
-    else:
-        delta_r = abs(r_a - r_b)
-        diff_r = bool(delta_r >= x_r)
-
-    diff_c = bool(delta_c >= x_c)
-    diff_l = bool(delta_l >= x_l)
-    n_diff = int(diff_c) + int(diff_l) + int(diff_r)
-
-    return {
-        "delta_C": delta_c,
-        "delta_L": delta_l,
-        "delta_R": delta_r,
-        "diff_C": diff_c,
-        "diff_L": diff_l,
-        "diff_R": diff_r,
-        "n_diff_characters": n_diff,
-        "relevantly_different": bool(n_diff >= m),
-    }
-
-
-def evaluate_k_cut(
-    *,
-    links,
-    corr_matrix_df: pd.DataFrame,
-    profile_df: pd.DataFrame,
-    workloads: list[str],
-    k: int,
-    higher_is_better: bool,
-    rng: np.random.Generator,
-    x_c: float = DEFAULT_X_C,
-    x_l: float = DEFAULT_X_L,
-    x_r: float = DEFAULT_X_R,
-    m: int = DEFAULT_M,
-    c_min: float = DEFAULT_C_MIN,
-    n_draws: int = DEFAULT_RATIO_DRAWS,
-    ratio_max: float = DEFAULT_RATIO_MAX,
-    eps: float = DEFAULT_EPS,
-) -> dict[str, Any]:
-    """Evaluate one ``k``-cut: metrics, pairwise comparisons, validity."""
-
-    group_to_members = cut_groups_from_links(links, workloads=workloads, n_clusters=k)
-    metrics_df = compute_group_character_metrics(
-        corr_matrix_df=corr_matrix_df,
-        profile_df=profile_df,
-        group_to_members=group_to_members,
-        higher_is_better=higher_is_better,
-        rng=rng,
-        n_draws=n_draws,
-        ratio_max=ratio_max,
-        c_min=c_min,
-    )
-    metrics_by_id = metrics_df.set_index("group_id")
-
-    all_coherent = bool(metrics_df["coherent"].all())
-    pair_rows: list[dict[str, Any]] = []
-    for group_a, group_b in combinations(sorted(group_to_members), 2):
-        pair = compare_group_pair(
-            metrics_by_id.loc[group_a],
-            metrics_by_id.loc[group_b],
-            x_c=x_c,
-            x_l=x_l,
-            x_r=x_r,
-            m=m,
-            eps=eps,
-        )
-        pair_rows.append(
-            {
-                "k": k,
-                "group_a": int(group_a),
-                "group_b": int(group_b),
-                **pair,
-            }
-        )
-
-    pair_df = pd.DataFrame(pair_rows)
-    all_pairs_different = (
-        bool(pair_df["relevantly_different"].all()) if not pair_df.empty else False
-    )
-    valid = bool(all_coherent and all_pairs_different)
-
-    return {
-        "k": k,
-        "valid": valid,
-        "all_coherent": all_coherent,
-        "all_pairs_different": all_pairs_different,
-        "group_to_members": group_to_members,
-        "metrics_df": metrics_df,
-        "pair_df": pair_df,
-    }
-
-
-def find_best_performance_grouping(
-    *,
-    corr_matrix_df: pd.DataFrame,
-    profile_df: pd.DataFrame,
-    higher_is_better: bool,
-    seed: int = DEFAULT_SEED,
-    x_c: float = DEFAULT_X_C,
-    x_l: float = DEFAULT_X_L,
-    x_r: float = DEFAULT_X_R,
-    m: int = DEFAULT_M,
-    c_min: float = DEFAULT_C_MIN,
-    n_draws: int = DEFAULT_RATIO_DRAWS,
-    ratio_max: float = DEFAULT_RATIO_MAX,
-    eps: float = DEFAULT_EPS,
-) -> dict[str, Any]:
-    """Search largest valid ``k`` in ``2..floor(n/2)`` on a shared Ward linkage."""
-
-    workloads = [str(w) for w in corr_matrix_df.index.tolist()]
-    n_workloads = len(workloads)
-    k_max = n_workloads // 2
-    links = build_ward_linkage(corr_matrix_df)
-    rng = np.random.default_rng(seed)
-
-    evaluated: list[dict[str, Any]] = []
-    best: dict[str, Any] | None = None
-
-    if k_max < 2:
-        return {
-            "links": links,
-            "workloads": workloads,
-            "k_max": k_max,
-            "best_k": None,
-            "has_relevant_groups": False,
-            "evaluated": evaluated,
-            "best_result": None,
-        }
-
-    for k in range(2, k_max + 1):
-        result = evaluate_k_cut(
-            links=links,
-            corr_matrix_df=corr_matrix_df,
-            profile_df=profile_df,
-            workloads=workloads,
-            k=k,
-            higher_is_better=higher_is_better,
-            rng=rng,
-            x_c=x_c,
-            x_l=x_l,
-            x_r=x_r,
-            m=m,
-            c_min=c_min,
-            n_draws=n_draws,
-            ratio_max=ratio_max,
-            eps=eps,
-        )
-        evaluated.append(result)
-        if result["valid"]:
-            best = result
-        else:
-            # Stop at first invalid cut; keep the last valid best (if any).
-            break
-
-    return {
-        "links": links,
-        "workloads": workloads,
-        "k_max": k_max,
-        "best_k": None if best is None else int(best["k"]),
-        "has_relevant_groups": best is not None,
-        "evaluated": evaluated,
-        "best_result": best,
-    }

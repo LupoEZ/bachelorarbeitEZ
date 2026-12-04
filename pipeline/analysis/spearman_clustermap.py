@@ -1735,64 +1735,6 @@ def display_spearman_offdiag_summary(
     return display_spearman_summary_table([row], context=context)
 
 
-def plot_performance_clustermap(
-    *,
-    system: str,
-    target_col: str,
-    scope_key: str,
-    corr_matrix_df: pd.DataFrame,
-    save_dir: Path,
-    links=None,
-    show: bool = True,
-) -> Path:
-    """Plot and save one performance Spearman clustermap (RQ1.3 layout)."""
-
-    save_dir = Path(save_dir)
-    figure_path = (
-        save_dir
-        / (
-            f"{slugify_path_part(system)}__{slugify_path_part(target_col)}__"
-            f"{slugify_path_part(scope_key)}__performance_clustermap.png"
-        )
-    )
-    plot_spearman_clustermap(
-        corr_matrix_df,
-        title="",
-        links=links,
-        axis_label="workload_id",
-        save_path=figure_path,
-        show=show,
-    )
-    return figure_path
-
-
-def plot_uncertainty_clustermap(
-    *,
-    run_key: str,
-    scope_key: str,
-    corr_matrix_df: pd.DataFrame,
-    save_dir: Path,
-    links=None,
-    show: bool = True,
-) -> Path:
-    """Plot and save one uncertainty Spearman clustermap (RQ1.3 layout)."""
-
-    save_dir = Path(save_dir)
-    figure_path = (
-        save_dir
-        / f"{slugify_path_part(run_key)}__{slugify_path_part(scope_key)}__uncertainty_clustermap.png"
-    )
-    plot_spearman_clustermap(
-        corr_matrix_df,
-        title="",
-        links=links,
-        axis_label="workload_id",
-        save_path=figure_path,
-        show=show,
-    )
-    return figure_path
-
-
 def show_spearman_model_cp_grid_from_matrices(
     jobs: Sequence[Mapping[str, Any]],
     *,

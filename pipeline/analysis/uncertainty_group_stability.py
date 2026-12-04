@@ -1,11 +1,9 @@
 """Uncertainty group stability across Model×CP partitions (RQ1.3).
 
 Compares Ward group assignments for the same system × target × scope under
-multiple Model×CP runs:
-
-- Co-membership ``m_ij``: share of partitions where workloads ``i`` and ``j``
-  share a group (values in ``{0, 0.25, 0.5, 0.75, 1}`` for four partitions)
-- Pairwise Adjusted Rand Index (ARI) between partitions, plus their mean
+multiple Model×CP runs via co-membership ``m_ij``: share of partitions where
+workloads ``i`` and ``j`` share a group (values in ``{0, 0.25, 0.5, 0.75, 1}``
+for four partitions).
 
 Workloads already removed before analysis (data cleanup) are simply absent
 from that partition's labels. Stability metrics therefore use the
@@ -19,7 +17,6 @@ Used by ``analysis_notebooks/RQ1_3_uq_groups.ipynb``.
 
 from __future__ import annotations
 
-from itertools import combinations
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -33,54 +30,6 @@ from analysis.rq1_3_performance_groups import build_ward_linkage, cut_groups_fro
 
 # Discrete m_ij levels for exactly four Model×CP partitions.
 MIJ_LEVELS_FOUR: tuple[float, ...] = (0.0, 0.25, 0.5, 0.75, 1.0)
-
-
-def _comb2(n: int | float) -> float:
-    """Return ``C(n, 2) = n*(n-1)/2`` (0 if ``n < 2``)."""
-
-    n_f = float(n)
-    if n_f < 2.0:
-        return 0.0
-    return n_f * (n_f - 1.0) / 2.0
-
-
-def adjusted_rand_index(
-    labels_a: Sequence[Any] | np.ndarray | pd.Series,
-    labels_b: Sequence[Any] | np.ndarray | pd.Series,
-) -> float:
-    """Adjusted Rand Index between two labelings of the same objects.
-
-    Implements Hubert & Arabie (1985) via a contingency table. Label ids need
-    not match across partitions. Returns 1.0 for identical partitions (up to
-    relabeling), ~0 for chance agreement, and can be negative.
-    """
-
-    a = np.asarray(labels_a)
-    b = np.asarray(labels_b)
-    if a.shape != b.shape:
-        raise ValueError(
-            f"Label length mismatch for ARI: {a.shape} vs {b.shape}."
-        )
-    n = int(a.size)
-    if n < 2:
-        return 1.0
-
-    contingency = pd.crosstab(pd.Series(a), pd.Series(b))
-    n_ij = contingency.to_numpy(dtype=float)
-    sum_comb_nij = float(sum(_comb2(v) for v in n_ij.ravel()))
-    sum_comb_a = float(sum(_comb2(v) for v in n_ij.sum(axis=1)))
-    sum_comb_b = float(sum(_comb2(v) for v in n_ij.sum(axis=0)))
-    comb_n = _comb2(n)
-    if comb_n == 0.0:
-        return 1.0
-
-    expected = (sum_comb_a * sum_comb_b) / comb_n
-    max_index = 0.5 * (sum_comb_a + sum_comb_b)
-    denominator = max_index - expected
-    if denominator == 0.0:
-        # Both partitions put every object in its own singleton (or equivalent).
-        return 1.0
-    return float((sum_comb_nij - expected) / denominator)
 
 
 def build_uncertainty_partition_labels(
@@ -243,35 +192,6 @@ def summarize_co_membership_shares(
     return pd.DataFrame(rows)
 
 
-def pairwise_adjusted_rand_table(
-    partitions: Mapping[str, pd.Series],
-) -> pd.DataFrame:
-    """Pairwise ARI for every unordered pair of named partitions."""
-
-    _, aligned = align_partition_labels(partitions)
-    names = list(aligned.keys())
-    rows: list[dict[str, Any]] = []
-    for left, right in combinations(names, 2):
-        ari = adjusted_rand_index(aligned[left], aligned[right])
-        rows.append(
-            {
-                "partition_a": left,
-                "partition_b": right,
-                "ARI": float(ari),
-            }
-        )
-    return pd.DataFrame(rows)
-
-
-def mean_pairwise_ari(partitions: Mapping[str, pd.Series]) -> float:
-    """Mean ARI over all unordered pairs of partitions."""
-
-    table = pairwise_adjusted_rand_table(partitions)
-    if table.empty:
-        return float("nan")
-    return float(table["ARI"].mean())
-
-
 def plot_co_membership_heatmap(
     mij_df: pd.DataFrame,
     *,
@@ -336,7 +256,7 @@ def show_uncertainty_partition_stability(
     save_path: Path | None = None,
     show_heatmap: bool = True,
 ) -> dict[str, Any]:
-    """Compute/display ``m_ij`` shares, pairwise ARI, and optional heatmap.
+    """Compute/display ``m_ij`` shares and optional co-membership heatmap.
 
     Args:
         partitions: Mapping partition name → workload label Series.
@@ -345,11 +265,10 @@ def show_uncertainty_partition_stability(
         show_heatmap: If False, only tables are shown.
 
     Returns:
-        Dict with ``mij_df``, ``mij_shares_df``, ``ari_pairs_df``,
-        ``mean_ari``, and ``save_path``.
+        Dict with ``mij_df``, ``mij_shares_df``, and ``save_path``.
     """
 
-    print(f"Gruppen-Stabilitaet (Co-Membership / ARI) | {context}")
+    print(f"Gruppen-Stabilitaet (Co-Membership) | {context}")
     union_n = len(
         set().union(*(set(s.index.astype(str)) for s in partitions.values()))
     )
@@ -357,18 +276,13 @@ def show_uncertainty_partition_stability(
     mij_shares_df = summarize_co_membership_shares(
         mij_df, n_partitions=len(partitions)
     )
-    ari_pairs_df = pairwise_adjusted_rand_table(partitions)
-    mean_ari = mean_pairwise_ari(partitions)
 
     print(
         f"Workloads={mij_df.shape[0]} (Intersection; Union war {union_n}) | "
-        f"Partitionen={len(partitions)} | "
-        f"mittleres Pairwise-ARI={mean_ari:.4f}"
+        f"Partitionen={len(partitions)}"
     )
     print("Anteil Workload-Paare je m_ij-Stufe:")
     display(mij_shares_df)
-    print("Pairwise ARI (Model×CP-Partitionen):")
-    display(ari_pairs_df)
 
     if show_heatmap:
         plot_co_membership_heatmap(
@@ -383,7 +297,5 @@ def show_uncertainty_partition_stability(
     return {
         "mij_df": mij_df,
         "mij_shares_df": mij_shares_df,
-        "ari_pairs_df": ari_pairs_df,
-        "mean_ari": mean_ari,
         "save_path": save_path,
     }
