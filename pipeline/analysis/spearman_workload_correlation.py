@@ -739,27 +739,6 @@ def build_spearman_thesis_aggregations(
     }
 
 
-def _format_spearman_thesis_clause(
-    *,
-    entity_label: str,
-    mean_rho: float,
-    share_very_low: float,
-    share_moderate: float,
-    share_very_strong: float,
-    lead_in: str | None = None,
-) -> str:
-    """One German clause for mean Spearman ρ and Evans share bins."""
-
-    lead = lead_in if lead_in is not None else f"Bei {entity_label} liegt"
-    return (
-        f"{lead} der mittlere Spearman-ρ im Mittel bei etwa "
-        f"{mean_rho:.2f}; etwa {int(round(100 * share_very_low))}% der "
-        f"Paare fallen in (very) low, etwa "
-        f"{int(round(100 * share_moderate))}% in moderate und etwa "
-        f"{int(round(100 * share_very_strong))}% in (very) strong"
-    )
-
-
 def _prepare_spearman_ladder_thesis_frame(summary_df: pd.DataFrame) -> pd.DataFrame:
     """Compact ladder-scope Spearman rows for thesis-style aggregations.
 
@@ -925,55 +904,6 @@ def merge_rq1_2_into_spearman_ladder_aggregations(
             group_cols=group_cols,
         )
     return merged
-
-
-def format_spearman_ladder_thesis_aggregation_texts(
-    aggregations: dict[str, pd.DataFrame],
-) -> dict[str, str]:
-    """German prose for RQ2.1 Scope-crossed Spearman thesis aggregations."""
-
-    def _parts(frame: pd.DataFrame, *, entity_from_row) -> str:
-        clauses = [
-            _format_spearman_thesis_clause(
-                entity_label=entity_from_row(row),
-                mean_rho=float(row["mean"]),
-                share_very_low=float(row["(very) low"]),
-                share_moderate=float(row["moderate"]),
-                share_very_strong=float(row["(very) strong"]),
-            )
-            for _, row in frame.iterrows()
-        ]
-        return ". ".join(clauses) + ("." if clauses else "")
-
-    return {
-        "cp_method_scope": _parts(
-            aggregations["cp_method_scope"],
-            entity_from_row=lambda row: (
-                f"{'Split-Localized-CP' if str(row['cp_method_group']) == 'Split-Localized' else row['cp_method_group']}"
-                f" / Scope={row['Scope']}"
-            ),
-        ),
-        "model_scope": _parts(
-            aggregations["model_scope"],
-            entity_from_row=lambda row: f"{row['model_group']} / Scope={row['Scope']}",
-        ),
-        "system_target_scope": _parts(
-            aggregations["system_target_scope"],
-            entity_from_row=lambda row: (
-                f"{row['System']} / {row['Target']} / Scope={row['Scope']}"
-            ),
-        ),
-        "system_scope": _parts(
-            aggregations["system_scope"],
-            entity_from_row=lambda row: f"{row['System']} / Scope={row['Scope']}",
-        ),
-        "system_ladder_scope": _parts(
-            aggregations["system_ladder_scope"],
-            entity_from_row=lambda row: (
-                f"{row['System']} / {row['Workload-Ladder']} / Scope={row['Scope']}"
-            ),
-        ),
-    }
 
 
 def compute_spearman_pairwise_and_matrices(
