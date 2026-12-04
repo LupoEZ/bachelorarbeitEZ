@@ -358,8 +358,9 @@ def summarize_spearman_corr_distribution(
 ) -> pd.Series:
     """Summarize pairwise Spearman correlations like Lesoil et al. RQ1.
 
-    Metrics (from ``Series.describe`` on selected pairs):
-    ``count``, ``mean`` (Average), ``std``, ``min``, ``Q1``, ``Q2``, ``Q3``, ``max``.
+    Metrics:
+    ``n_workloads`` (matrix size) plus ``mean`` / ``std`` / ``min`` / ``Q1`` /
+    ``Q2`` / ``Q3`` / ``max`` from ``Series.describe`` on selected pairs.
 
     ``pair_scope``:
     - ``all``: strict upper triangle (default, Lesoil)
@@ -375,7 +376,12 @@ def summarize_spearman_corr_distribution(
             f"Unknown pair_scope={pair_scope!r}. "
             f"Expected one of {sorted(SPEARMAN_PAIR_SCOPES)}."
         )
-    return summarize_spearman_corr_values(values, round_digits=round_digits)
+    summary = summarize_spearman_corr_values(values, round_digits=round_digits)
+    summary = summary.drop(labels=["count"], errors="ignore")
+    summary["n_workloads"] = float(corr_matrix_df.shape[0])
+    # Keep n_workloads first to match SPEARMAN_SUMMARY_CORR_COLUMNS order.
+    ordered = ["n_workloads", "mean", "std", "min", "Q1", "Q2", "Q3", "max"]
+    return summary.reindex(ordered)
 
 
 def pct_spearman_p_above_threshold(
@@ -465,7 +471,7 @@ SPEARMAN_SUMMARY_META_COLUMNS: tuple[str, ...] = (
 )
 
 SPEARMAN_SUMMARY_CORR_COLUMNS: tuple[str, ...] = (
-    "count",
+    "n_workloads",
     "mean",
     "std",
     "min",
@@ -623,7 +629,7 @@ def _spearman_model_group_label(model: str) -> str:
 def compact_spearman_summary_for_thesis(summary_df: pd.DataFrame) -> pd.DataFrame:
     """Build a thesis-compact Spearman summary from a full Lesoil-style table.
 
-    Drops ``Metrik``, ``count``, and ``p > 0.05``. Merges Evans bins into
+    Drops ``Metrik``, ``n_workloads``, and ``p > 0.05``. Merges Evans bins into
     ``(very) low`` / ``moderate`` / ``(very) strong``.
     """
 
@@ -752,73 +758,6 @@ def _format_spearman_thesis_clause(
         f"{int(round(100 * share_moderate))}% in moderate und etwa "
         f"{int(round(100 * share_very_strong))}% in (very) strong"
     )
-
-
-def format_spearman_thesis_aggregation_texts(
-    aggregations: dict[str, pd.DataFrame],
-) -> dict[str, str]:
-    """Build short German prose summaries for the four Spearman aggregations."""
-
-    texts: dict[str, str] = {}
-
-    cp_parts: list[str] = []
-    for _, row in aggregations["cp_method"].iterrows():
-        label = str(row["cp_method_group"])
-        entity = "Split-Localized-CP" if label == "Split-Localized" else label
-        lead_in = None
-        if cp_parts and label == "Split-Localized":
-            lead_in = "Dagegen liegt bei Split-Localized-CP"
-        cp_parts.append(
-            _format_spearman_thesis_clause(
-                entity_label=entity,
-                mean_rho=float(row["mean"]),
-                share_very_low=float(row["(very) low"]),
-                share_moderate=float(row["moderate"]),
-                share_very_strong=float(row["(very) strong"]),
-                lead_in=lead_in,
-            )
-        )
-    texts["cp_method"] = ". ".join(cp_parts) + ("." if cp_parts else "")
-
-    model_parts = [
-        _format_spearman_thesis_clause(
-            entity_label=str(row["model_group"]),
-            mean_rho=float(row["mean"]),
-            share_very_low=float(row["(very) low"]),
-            share_moderate=float(row["moderate"]),
-            share_very_strong=float(row["(very) strong"]),
-        )
-        for _, row in aggregations["model"].iterrows()
-    ]
-    texts["model"] = ". ".join(model_parts) + ("." if model_parts else "")
-
-    system_target_parts = [
-        _format_spearman_thesis_clause(
-            entity_label=f"{row['System']} / {row['Target']}",
-            mean_rho=float(row["mean"]),
-            share_very_low=float(row["(very) low"]),
-            share_moderate=float(row["moderate"]),
-            share_very_strong=float(row["(very) strong"]),
-        )
-        for _, row in aggregations["system_target"].iterrows()
-    ]
-    texts["system_target"] = (
-        ". ".join(system_target_parts) + ("." if system_target_parts else "")
-    )
-
-    system_parts = [
-        _format_spearman_thesis_clause(
-            entity_label=str(row["System"]),
-            mean_rho=float(row["mean"]),
-            share_very_low=float(row["(very) low"]),
-            share_moderate=float(row["moderate"]),
-            share_very_strong=float(row["(very) strong"]),
-        )
-        for _, row in aggregations["system"].iterrows()
-    ]
-    texts["system"] = ". ".join(system_parts) + ("." if system_parts else "")
-
-    return texts
 
 
 def _prepare_spearman_ladder_thesis_frame(summary_df: pd.DataFrame) -> pd.DataFrame:

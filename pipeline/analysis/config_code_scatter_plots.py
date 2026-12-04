@@ -285,8 +285,6 @@ def add_rolling_mean(
     return result_df
 
 
-LOG_SCALE_PERFORMANCE_SYSTEMS = frozenset({"jump3r", "batik", "dconvert", "xz"})
-
 # Relative padding around smooth-based y-limits (linear or log space).
 SMOOTH_YLIM_PAD_FRACTION = 0.05
 
@@ -600,45 +598,6 @@ def _style_inter_model_cp_axes_frame(ax: Any) -> None:
     ax.tick_params(colors=INTER_MODEL_CP_SPINE_COLOR)
 
 
-def attach_config_rank_by_reference_performance(
-    performance_df: pd.DataFrame,
-    inter_df: pd.DataFrame,
-    *,
-    group_col: str,
-) -> tuple[pd.DataFrame, pd.DataFrame, list[Any], str]:
-    """Order configs by ascending performance of the alphabetically first group."""
-
-    group_values = sorted(performance_df[group_col].dropna().unique().tolist())
-    if not group_values:
-        raise ValueError("No valid groups for config_rank ordering.")
-
-    reference_group = group_values[0]
-    reference_df = (
-        performance_df.loc[
-            performance_df[group_col] == reference_group,
-            ["config_id", "y_value"],
-        ]
-        .drop_duplicates(subset=["config_id"])
-        .sort_values(["y_value", "config_id"])
-        .reset_index(drop=True)
-    )
-    config_order = reference_df["config_id"].tolist()
-    remaining_configs = sorted(
-        set(performance_df["config_id"].unique()).difference(config_order)
-    )
-    config_order.extend(remaining_configs)
-    config_rank = {config_id: rank for rank, config_id in enumerate(config_order)}
-
-    performance_ranked = performance_df.copy()
-    performance_ranked["config_rank"] = performance_ranked["config_id"].map(config_rank)
-    performance_ranked = performance_ranked.sort_values([group_col, "config_rank"])
-
-    inter_ranked = inter_df.copy()
-    inter_ranked["config_rank"] = inter_ranked["config_id"].map(config_rank)
-    inter_ranked = inter_ranked.sort_values([group_col, "config_rank"])
-    return performance_ranked, inter_ranked, group_values, reference_group
-
-
 def filter_excluded_analysis_ladders(
     sample_df: pd.DataFrame,
     *,
@@ -665,194 +624,6 @@ def filter_excluded_analysis_ladders(
         f"({n_before} -> {len(filtered)} Zeilen)"
     )
     return filtered
-
-
-
-def plot_rank_and_encoded_comparison_grid(
-    *,
-    rank_performance_df: pd.DataFrame,
-    rank_inter_df: pd.DataFrame,
-    encoded_performance_df: pd.DataFrame,
-    encoded_inter_df: pd.DataFrame,
-    hue_col: str,
-    hue_order: Sequence[Any],
-    system_name: str,
-    performance_label: str,
-    inter_label: str,
-    legend_title: str,
-    title: str,
-    rank_x_label: str,
-    encoded_x_col: str,
-    encoded_x_label: str,
-    rank_smooth_window: int,
-    encoded_smooth_window: int,
-    rank_x_col: str = "config_rank",
-    save_path: Path | str | None = None,
-    dpi: int = 200,
-    hue_label_formatter: LabelFormatter | None = None,
-) -> None:
-    """Render a 2x2 Performance/Inter grid: config_rank | Mixed-Radix.
-
-    Layout:
-        top-left / top-right: Performance
-        bottom-left / bottom-right: Inter
-        left column: ``config_rank`` lineplots (raw + smooth)
-        right column: Mixed-Radix scatter + smooth (``encoded_x_col``)
-
-    Rows share a y-axis; each column shares its x-axis. One figure legend.
-    Y-limits follow the smooth curves (plus padding), not raw/scatter outliers.
-    If ``save_path`` is set, write the figure (suffix decides format) and print
-    the path before showing.
-
-    Optional ``hue_label_formatter`` remaps legend/hue labels only.
-    """
-
-    rank_performance_df, plot_hue_col = _with_plot_hue_labels(
-        rank_performance_df,
-        hue_col=hue_col,
-        formatter=hue_label_formatter,
-    )
-    rank_inter_df, _ = _with_plot_hue_labels(
-        rank_inter_df,
-        hue_col=hue_col,
-        formatter=hue_label_formatter,
-    )
-    encoded_performance_df, _ = _with_plot_hue_labels(
-        encoded_performance_df,
-        hue_col=hue_col,
-        formatter=hue_label_formatter,
-    )
-    encoded_inter_df, _ = _with_plot_hue_labels(
-        encoded_inter_df,
-        hue_col=hue_col,
-        formatter=hue_label_formatter,
-    )
-    hue_order_list = _map_hue_order(
-        hue_order,
-        formatter=hue_label_formatter,
-    )
-    rank_performance_df = add_rolling_mean(
-        rank_performance_df,
-        group_col=plot_hue_col,
-        value_col="y_value",
-        out_col="y_value_smooth",
-        window=rank_smooth_window,
-        x_col=rank_x_col,
-    )
-    rank_inter_df = add_rolling_mean(
-        rank_inter_df,
-        group_col=plot_hue_col,
-        value_col="inter_value",
-        out_col="inter_value_smooth",
-        window=rank_smooth_window,
-        x_col=rank_x_col,
-    )
-    encoded_performance_df = add_rolling_mean(
-        encoded_performance_df,
-        group_col=plot_hue_col,
-        value_col="y_value",
-        out_col="y_value_smooth",
-        window=encoded_smooth_window,
-        x_col=encoded_x_col,
-    )
-    encoded_inter_df = add_rolling_mean(
-        encoded_inter_df,
-        group_col=plot_hue_col,
-        value_col="inter_value",
-        out_col="inter_value_smooth",
-        window=encoded_smooth_window,
-        x_col=encoded_x_col,
-    )
-
-    fig, axes = plt.subplots(
-        2,
-        2,
-        sharex="col",
-        sharey="row",
-        figsize=(18, 12),
-        constrained_layout=False,
-    )
-    ax_perf_rank, ax_perf_enc = axes[0]
-    ax_inter_rank, ax_inter_enc = axes[1]
-
-    draw_line_smooth_panel(
-        ax_perf_rank,
-        rank_performance_df,
-        x_col=rank_x_col,
-        y_col="y_value",
-        y_smooth_col="y_value_smooth",
-        hue_col=plot_hue_col,
-        hue_order=hue_order_list,
-        collect_legend=True,
-    )
-    draw_line_smooth_panel(
-        ax_inter_rank,
-        rank_inter_df,
-        x_col=rank_x_col,
-        y_col="inter_value",
-        y_smooth_col="inter_value_smooth",
-        hue_col=plot_hue_col,
-        hue_order=hue_order_list,
-        collect_legend=False,
-    )
-    draw_scatter_smooth_panel(
-        ax_perf_enc,
-        encoded_performance_df,
-        x_col=encoded_x_col,
-        y_col="y_value",
-        y_smooth_col="y_value_smooth",
-        hue_col=plot_hue_col,
-        hue_order=hue_order_list,
-        collect_legend=False,
-    )
-    draw_scatter_smooth_panel(
-        ax_inter_enc,
-        encoded_inter_df,
-        x_col=encoded_x_col,
-        y_col="inter_value",
-        y_smooth_col="inter_value_smooth",
-        hue_col=plot_hue_col,
-        hue_order=hue_order_list,
-        collect_legend=False,
-    )
-
-    use_log = system_name in LOG_SCALE_PERFORMANCE_SYSTEMS
-    if use_log:
-        ax_perf_rank.set_yscale("log")
-    apply_ylim_from_smooth(
-        [ax_perf_rank, ax_perf_enc],
-        [rank_performance_df, encoded_performance_df],
-        y_smooth_col="y_value_smooth",
-        log_scale=use_log,
-    )
-    apply_ylim_from_smooth(
-        [ax_inter_rank, ax_inter_enc],
-        [rank_inter_df, encoded_inter_df],
-        y_smooth_col="inter_value_smooth",
-        log_scale=False,
-    )
-
-    ax_perf_rank.set_title("config_rank")
-    ax_perf_enc.set_title("Mixed-Radix (beobachtete Configs)")
-    ax_perf_rank.set_ylabel(performance_label)
-    ax_perf_enc.set_ylabel("")
-    ax_inter_rank.set_ylabel(inter_label)
-    ax_inter_enc.set_ylabel("")
-    ax_perf_rank.set_xlabel("")
-    ax_perf_enc.set_xlabel("")
-    ax_inter_rank.set_xlabel(rank_x_label)
-    ax_inter_enc.set_xlabel(encoded_x_label)
-
-    _show_figure_with_shared_legend(
-        fig,
-        legend_ax=ax_perf_rank,
-        legend_title=legend_title,
-        n_groups=len(hue_order_list),
-        title=title,
-        axes_to_clear=(ax_perf_rank, ax_perf_enc, ax_inter_rank, ax_inter_enc),
-        save_path=save_path,
-        dpi=dpi,
-    )
 
 
 def plot_encoded_inter_model_cp_grid(
@@ -1156,11 +927,6 @@ def _lookup_for_system(
             f"Known: {sorted(config_code_lookup_by_system)}"
         )
     return config_code_lookup_by_system[system_name]
-
-
-
-
-
 
 
 def _ladders_for_system_runs(
