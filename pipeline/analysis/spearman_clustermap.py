@@ -309,11 +309,6 @@ def heatmap_leaf_order_from_ward_links(links) -> list[int]:
 # Dual-k Ward overlays: smaller k (coarser) black on top; larger k green under.
 N_CLUSTERS_OVERLAY_COLOR_SMALLER_K = "black"
 N_CLUSTERS_OVERLAY_COLOR_LARGER_K = "#FF8000"
-# Legacy alias: (smaller-k color, larger-k color). Prefer ``n_clusters_overlay_specs``.
-N_CLUSTERS_OVERLAY_COLORS: tuple[str, str] = (
-    N_CLUSTERS_OVERLAY_COLOR_SMALLER_K,
-    N_CLUSTERS_OVERLAY_COLOR_LARGER_K,
-)
 # Relative stroke width vs. caller base linewidth (green finer cut is thicker).
 N_CLUSTERS_OVERLAY_LINEWIDTH_SCALE_SMALLER_K = 1.0
 N_CLUSTERS_OVERLAY_LINEWIDTH_SCALE_LARGER_K = 2.0
@@ -1558,71 +1553,6 @@ def plot_spearman_heatmap_grid(
     return fig
 
 
-def plot_spearman_clustermap(
-    corr_matrix_df: pd.DataFrame,
-    *,
-    title: str = "",
-    links=None,
-    axis_label: str = "workload_id",
-    save_path: Path | None = None,
-    show: bool = True,
-    dpi: int = 200,
-) -> Any:
-    """Plot one Ward Spearman clustermap; optionally save to ``save_path``.
-
-    Kept for RQ1.3 single-figure exports (optional title + axis labels via
-    ``sns.clustermap``). Colorbar is inset (~1/4 height) in the masked
-    upper-right triangle.
-    """
-
-    if links is None:
-        links = build_ward_linkage(corr_matrix_df)
-    clustermap_mask = build_leaf_order_triangle_mask(corr_matrix_df, links=links)
-    fig_width = max(7.0, 0.55 * corr_matrix_df.shape[1])
-    fig_height = max(6.0, 0.55 * corr_matrix_df.shape[0])
-
-    cg = sns.clustermap(
-        corr_matrix_df,
-        method="ward",
-        mask=clustermap_mask,
-        cmap="vlag",
-        vmin=-1.0,
-        vmax=1.0,
-        center=0.0,
-        annot=False,
-        linewidths=0.0,
-        figsize=(fig_width, fig_height),
-        xticklabels=True,
-        yticklabels=True,
-        # Disable the default full-height colorbar; inset replaces it below.
-        cbar_pos=None,
-    )
-    if title:
-        cg.ax_heatmap.set_title(title)
-    cg.ax_heatmap.set_xlabel(axis_label)
-    cg.ax_heatmap.set_ylabel(axis_label)
-    plt.setp(cg.ax_heatmap.get_xticklabels(), rotation=60, ha="right")
-    plt.setp(cg.ax_heatmap.get_yticklabels(), rotation=0)
-    _add_spearman_colorbar_inset_triangle(
-        cg.ax_heatmap,
-        height=SPEARMAN_CBAR_INSET_HEIGHT_RQ13,
-        loc="center right",
-        borderpad=SPEARMAN_CBAR_INSET_BORDERPAD_CENTER,
-        y=SPEARMAN_CBAR_INSET_Y_RQ13,
-    )
-
-    if save_path is not None:
-        save_path = Path(save_path)
-        save_path.parent.mkdir(parents=True, exist_ok=True)
-        cg.savefig(save_path, dpi=dpi, bbox_inches="tight")
-        print(f"gespeichert: {save_path}")
-
-    if show:
-        plt.show()
-    plt.close(cg.fig)
-    return cg
-
-
 def display_spearman_summary_table(
     rows: list[dict[str, Any]],
     *,
@@ -1708,31 +1638,6 @@ def display_inter_spearman_matrix_csv_links(
             continue
         print(f"  {panel_label}:")
         display(FileLink(str(csv_path)))
-
-
-def display_spearman_offdiag_summary(
-    *,
-    corr_matrix_df: pd.DataFrame,
-    pvalue_matrix_df: pd.DataFrame,
-    label: str,
-    context: str,
-    system: str = "",
-    target_col: str = "",
-    model: str = "",
-    cp_method: str = "",
-) -> pd.DataFrame:
-    """Show one-row horizontal Spearman summary (compat wrapper)."""
-
-    row = build_spearman_summary_row(
-        system=system,
-        target_col=target_col,
-        model=model,
-        cp_method=cp_method,
-        metric_label=label,
-        corr_matrix_df=corr_matrix_df,
-        pvalue_matrix_df=pvalue_matrix_df,
-    )
-    return display_spearman_summary_table([row], context=context)
 
 
 def show_spearman_model_cp_grid_from_matrices(
@@ -2061,85 +1966,6 @@ def show_spearman_uncertainty_model_cp_grid(
         save_path=save_path,
         model_rows=model_rows,
         entity_label_formatter=entity_label_formatter,
-    )
-
-
-def show_spearman_uncertainty_model_cp_heatmap_grid(
-    jobs: Sequence[Mapping[str, Any]],
-    *,
-    system: str,
-    target_col: str,
-    group_col: str,
-    aggregate: bool,
-    scope_key: str,
-    analysis_scope: str,
-    analysis_scope_value: str,
-    entity_order: Sequence[Any],
-    selected_entities: list[str] | None = None,
-    model_rows: Sequence[tuple[str, str]] | None = None,
-    show_yticklabels: bool = True,
-    save_path: Path | None = None,
-) -> pd.DataFrame | None:
-    """Show 2x2 Inter Spearman heatmaps (Model×CP) with fixed ``entity_order``.
-
-    Same job computation as ``show_spearman_uncertainty_model_cp_grid``, but
-    draws fixed-order heatmaps (no Ward reorder) for ladder checks (RQ2.1).
-    """
-
-    if not jobs:
-        print(
-            f"Ueberspringe Inter Model×CP-Spearman-Heatmap-Grid: keine Jobs | "
-            f"{system} | {target_col}"
-        )
-        return None
-
-    metric_kind = "uncertainty"
-    metric_col = DEFAULT_METRIC_COLUMNS[metric_kind]
-    matrix_jobs: list[dict[str, Any]] = []
-
-    for job in jobs:
-        result = _compute_filtered_spearman_matrices(
-            job["sample_df"],
-            system=system,
-            run_info=job["run_info"],
-            run_key=str(job["run_key"]),
-            scope_key=scope_key,
-            analysis_scope=analysis_scope,
-            analysis_scope_value=analysis_scope_value,
-            metric_kind=metric_kind,
-            metric_col=metric_col,
-            group_col=group_col,
-            aggregate=aggregate,
-            selected_entities=(
-                list(job["selected_entities"])
-                if job.get("selected_entities") is not None
-                else selected_entities
-            ),
-            drop_nan_mode="diagonal_first",
-        )
-        if result is None:
-            continue
-        corr_matrix_df, pvalue_matrix_df = result
-        matrix_jobs.append(
-            {
-                "corr_matrix_df": corr_matrix_df,
-                "pvalue_matrix_df": pvalue_matrix_df,
-                "model": job["model"],
-                "cp_method": job["cp_method"],
-            }
-        )
-
-    return show_spearman_model_cp_heatmap_grid_from_matrices(
-        matrix_jobs,
-        system=system,
-        target_col=target_col,
-        entity_order=entity_order,
-        metric_label=_metric_label(metric_kind),
-        scope_key=scope_key,
-        show_yticklabels=show_yticklabels,
-        style_scale=SPEARMAN_STYLE_SCALE_RQ21_HEATMAP_GRID,
-        save_path=save_path,
-        model_rows=model_rows,
     )
 
 

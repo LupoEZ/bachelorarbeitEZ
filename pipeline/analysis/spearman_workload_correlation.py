@@ -995,34 +995,6 @@ def build_entity_metric_df(
     return metric_df
 
 
-def compute_spearman_corr_matrix(
-    entity_metric_df: pd.DataFrame,
-    *,
-    system: str,
-    run_info: dict[str, Any],
-    run_key: str,
-    scope_key: str,
-    analysis_scope: str,
-    analysis_scope_value: str,
-    metric_kind: str,
-    metric_col: str,
-) -> pd.DataFrame:
-    """Prepare entity metrics and return the square Spearman correlation matrix."""
-
-    _, corr_matrix_df, _ = compute_spearman_pairwise_and_matrices(
-        entity_metric_df,
-        system=system,
-        run_info=run_info,
-        run_key=run_key,
-        scope_key=scope_key,
-        analysis_scope=analysis_scope,
-        analysis_scope_value=analysis_scope_value,
-        metric_kind=metric_kind,
-        metric_col=metric_col,
-    )
-    return corr_matrix_df
-
-
 def drop_incomplete_corr_entities(
     corr_matrix_df: pd.DataFrame,
 ) -> tuple[pd.DataFrame, list[str]]:

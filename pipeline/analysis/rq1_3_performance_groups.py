@@ -43,23 +43,6 @@ FIXED_K_CONFIG: dict[str, dict[str, int]] = {
 }
 
 
-def get_fixed_k_for_scope(system: str, scope_key: str) -> int:
-    """Return the configured fixed ``k`` for one system/scope combination."""
-
-    if system not in FIXED_K_CONFIG:
-        raise KeyError(
-            f"Unknown system={system!r}. Known systems: {sorted(FIXED_K_CONFIG)}"
-        )
-
-    scope_kind = "ladder" if str(scope_key).startswith("ladder::") else "all_workloads"
-    system_config = FIXED_K_CONFIG[system]
-    if scope_kind not in system_config:
-        raise KeyError(
-            f"Missing fixed-k config for system={system!r}, scope_kind={scope_kind!r}."
-        )
-    return int(system_config[scope_kind])
-
-
 def build_ward_linkage(corr_matrix_df: pd.DataFrame):
     """Build the shared Ward linkage used by clustermaps and group cuts."""
 

@@ -84,60 +84,6 @@ DEFAULT_SMOOTH_WINDOW_BY_SYSTEM: dict[str, int] = {
     "xz": 50,
 }
 
-# Default selection used by RQ1.2 random-workload plots (encoded variant).
-DEFAULT_SELECTED_WORKLOADS_BY_SYSTEM: dict[str, tuple[str, ...]] = {
-    "jump3r": (
-        "beethoven.wav",
-        "dual-channel.wav",
-        "helix.wav",
-        "single-channel.wav",
-        "speech.wav",
-        "sweep.wav",
-    ),
-    "batik": (
-        "corona",
-        "cranium",
-        "cubus",
-        "flame",
-        "france",
-        "frisco",
-        "jelly",
-        "karte",
-        "mandelbrot",
-        "strawberry",
-        "village",
-    ),
-    "dconvert": (
-        "jpeg-large",
-        "jpeg-medium",
-        "jpeg-small",
-        "png-large",
-        "png-medium",
-        "png-small",
-        "psd-large",
-        "psd-medium",
-        "psd-small",
-        "svg-large",
-        "svg-medium",
-        "svg-small",
-    ),
-    "postgresql": (
-        "smallbank_weights_balance_mix09",
-        "tpcc_scalefactor_sf16",
-        "tpcc_weights_delivery_mix14",
-        "ycsb_terminals_t28",
-        "voter_terminals_t16",
-        "smallbank_scalefactor_sf04",
-        "ycsb_weights_deleterecord_mix19",
-    ),
-    "xz": (
-        "can_lodo_artificl",
-        "ew8_p090",
-        "sil_loco_swart",
-        "sil_lofo_samba",
-    ),
-}
-
 _PLOT_COMBINATION_COLS = ["system", "target_col", "cp_method", "model"]
 
 
@@ -402,47 +348,6 @@ def apply_ylim_from_smooth(
         return
     for ax in axes:
         ax.set_ylim(*limits)
-
-
-def draw_line_smooth_panel(
-    ax: Any,
-    df: pd.DataFrame,
-    *,
-    x_col: str,
-    y_col: str,
-    y_smooth_col: str,
-    hue_col: str,
-    hue_order: Sequence[Any],
-    collect_legend: bool = False,
-    palette: str = WORKLOAD_HUE_PALETTE,
-) -> None:
-    """Draw raw (transparent) + smoothed line series onto ``ax``."""
-
-    hue_order_list = list(hue_order)
-    sns.lineplot(
-        data=df,
-        x=x_col,
-        y=y_col,
-        hue=hue_col,
-        hue_order=hue_order_list,
-        palette=palette,
-        linewidth=0.8,
-        alpha=0.25,
-        legend=False,
-        ax=ax,
-    )
-    sns.lineplot(
-        data=df,
-        x=x_col,
-        y=y_smooth_col,
-        hue=hue_col,
-        hue_order=hue_order_list,
-        palette=palette,
-        linewidth=2.0,
-        legend=collect_legend,
-        ax=ax,
-    )
-    ax.grid(True, axis="y", alpha=0.3)
 
 
 def draw_scatter_smooth_panel(
