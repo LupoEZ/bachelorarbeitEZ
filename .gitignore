@@ -28,4 +28,8 @@ xz-messungen/tools/**
 xz-messungen/experimente/messungen/**
 xz-messungen/experimente/aggregationen/**
 
+# Energie-Messungs-Repos
+energy-benchmark-edison-master/
+energy-metering-master/
+
 docs/**
